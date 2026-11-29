@@ -108,11 +108,21 @@ export function clearSessionCookie(c: Context): void {
   deleteCookie(c, COOKIE_NAME, { path: '/' });
 }
 
-const PUBLIC_API_PREFIXES = [
-  '/api/health',
-  '/api/auth/',
-  '/api/valets',
-];
+function isPublicApiRequest(c: Context): boolean {
+  const reqPath = c.req.path;
+  if (reqPath === '/api/health' || reqPath.startsWith('/api/auth/')) {
+    return true;
+  }
+  if (c.req.method === 'GET') {
+    if (reqPath === '/api/valets') {
+      return true;
+    }
+    if (/^\/api\/valets\/[^/]+\/avatar\/[^/]+$/.test(reqPath)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export async function authMiddleware(c: Context, next: Next) {
   const reqPath = c.req.path;
@@ -122,10 +132,7 @@ export async function authMiddleware(c: Context, next: Next) {
   if (config.authMode === 'none') {
     return next();
   }
-  const isPublic = PUBLIC_API_PREFIXES.some(
-    (prefix) => reqPath === prefix || reqPath.startsWith(prefix)
-  );
-  if (isPublic) {
+  if (isPublicApiRequest(c)) {
     return next();
   }
   if (!isRequestAuthenticated(c)) {

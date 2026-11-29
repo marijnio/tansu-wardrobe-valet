@@ -31,6 +31,7 @@ interface ValetContextValue {
   loading: boolean;
   authStatus: AuthStatus | null;
   valets: ValetPublicConfig[];
+  visibleValets: ValetPublicConfig[];
   settings: AppSettings | null;
   primaryValet: ValetPublicConfig | null;
   calledInValetId: string | null;
@@ -45,6 +46,7 @@ interface ValetContextValue {
   previewValetTheme: (valetId: string | null) => void;
   callInValet: (valetId: string | null, occasion?: string | null) => void;
   updateAppSettings: (patch: UpdateSettingsInput) => Promise<AppSettings>;
+  refreshValets: () => Promise<ValetPublicConfig[]>;
   refreshSettings: () => Promise<void>;
   refreshCareBadge: () => Promise<void>;
   refreshAuth: () => Promise<void>;
@@ -93,6 +95,19 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     setSettings(s);
   }, []);
 
+  const refreshValets = useCallback(async () => {
+    const res = await api.getValets();
+    setValets(res.valets);
+    if (calledInValetId) {
+      const target = res.valets.find((v) => v.id === calledInValetId);
+      if (!target || target.hidden) {
+        setCalledInValetId(null);
+        setCalledInOccasion(null);
+      }
+    }
+    return res.valets;
+  }, [calledInValetId]);
+
   const loadAuthenticatedData = useCallback(async () => {
     const [vRes, sRes] = await Promise.all([
       api.getValets(),
@@ -126,18 +141,24 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     void refreshAuth();
   }, [refreshAuth]);
 
+  const visibleValets = useMemo(() => {
+    const active = valets.filter((v) => !v.hidden);
+    return active.length > 0 ? active : valets;
+  }, [valets]);
+
   const primaryValet = useMemo(() => {
-    if (valets.length === 0) return null;
+    if (visibleValets.length === 0) return null;
     return (
-      valets.find((v) => v.id === settings?.primary_valet_id) ?? valets[0]!
+      visibleValets.find((v) => v.id === settings?.primary_valet_id) ??
+      visibleValets[0]!
     );
-  }, [valets, settings?.primary_valet_id]);
+  }, [visibleValets, settings?.primary_valet_id]);
 
   const activeValet = useMemo(() => {
-    if (valets.length === 0) return null;
+    if (visibleValets.length === 0) return null;
     const targetId = calledInValetId ?? settings?.primary_valet_id;
-    return valets.find((v) => v.id === targetId) ?? valets[0]!;
-  }, [valets, calledInValetId, settings?.primary_valet_id]);
+    return visibleValets.find((v) => v.id === targetId) ?? visibleValets[0]!;
+  }, [visibleValets, calledInValetId, settings?.primary_valet_id]);
 
   const themedValet = useMemo(() => {
     if (previewId) {
@@ -192,6 +213,7 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     loading,
     authStatus,
     valets,
+    visibleValets,
     settings,
     primaryValet,
     calledInValetId,
@@ -206,6 +228,7 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     previewValetTheme: setPreviewId,
     callInValet,
     updateAppSettings,
+    refreshValets,
     refreshSettings,
     refreshCareBadge,
     refreshAuth: async () => {

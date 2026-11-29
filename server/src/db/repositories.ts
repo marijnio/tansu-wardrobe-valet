@@ -13,6 +13,7 @@ import type {
   TempUnit,
   UpdateGarmentInput,
   UpdateSettingsInput,
+  ValetPreference,
   WeatherSnapshot,
 } from '@tansu/shared';
 import { getDb } from './index.js';
@@ -547,6 +548,64 @@ export function clearDailyPullsForToday(): void {
   const db = getDb();
   const todayKey = new Date().toISOString().slice(0, 10);
   db.prepare('DELETE FROM daily_pulls WHERE date_key = ?').run(todayKey);
+}
+
+export function clearDailyPullsForValet(valetId: string): void {
+  const db = getDb();
+  db.prepare('DELETE FROM daily_pulls WHERE valet_id = ?').run(valetId);
+}
+
+function mapValetPreferenceRow(row: Row): ValetPreference {
+  return {
+    valet_id: String(row.valet_id),
+    direction_notes: String(row.direction_notes ?? ''),
+    hidden: Number(row.hidden) === 1,
+    updated_at: (row.updated_at as string | null) ?? null,
+  };
+}
+
+export function listValetPreferences(): Map<string, ValetPreference> {
+  const db = getDb();
+  const rows = db.prepare('SELECT * FROM valet_preferences').all() as Row[];
+  const map = new Map<string, ValetPreference>();
+  for (const row of rows) {
+    const pref = mapValetPreferenceRow(row);
+    map.set(pref.valet_id, pref);
+  }
+  return map;
+}
+
+export function getValetPreference(valetId: string): ValetPreference | null {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT * FROM valet_preferences WHERE valet_id = ?')
+    .get(valetId) as Row | undefined;
+  return row ? mapValetPreferenceRow(row) : null;
+}
+
+export function upsertValetPreference(
+  valetId: string,
+  values: { direction_notes: string; hidden: boolean }
+): ValetPreference {
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO valet_preferences (valet_id, direction_notes, hidden, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(valet_id) DO UPDATE SET
+       direction_notes = excluded.direction_notes,
+       hidden = excluded.hidden,
+       updated_at = excluded.updated_at`
+  ).run(valetId, values.direction_notes, values.hidden ? 1 : 0, now);
+  return getValetPreference(valetId)!;
+}
+
+export function deleteValetPreference(valetId: string): boolean {
+  const db = getDb();
+  const res = db
+    .prepare('DELETE FROM valet_preferences WHERE valet_id = ?')
+    .run(valetId);
+  return Number(res.changes) > 0;
 }
 
 export function listChatSessions(limit = 30): ChatSession[] {

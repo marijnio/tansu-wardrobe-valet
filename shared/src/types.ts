@@ -69,8 +69,32 @@ export const ValetPublicConfigSchema = z.object({
   theme: ValetThemeSchema,
   microcopy: ValetMicrocopySchema,
   avatar_path: z.string(),
+  direction_notes: z.string().default(''),
+  hidden: z.boolean().default(false),
 });
 export type ValetPublicConfig = z.infer<typeof ValetPublicConfigSchema>;
+
+export const ValetPreferenceSchema = z.object({
+  valet_id: z.string(),
+  direction_notes: z.string(),
+  hidden: z.boolean(),
+  updated_at: z.string().nullable(),
+});
+export type ValetPreference = z.infer<typeof ValetPreferenceSchema>;
+
+export const UpdateValetPreferenceSchema = z.object({
+  direction_notes: z.string().trim().max(600).optional(),
+  hidden: z.boolean().optional(),
+});
+export type UpdateValetPreferenceInput = z.infer<
+  typeof UpdateValetPreferenceSchema
+>;
+
+export const ValetPreferenceDetailSchema = z.object({
+  preference: ValetPreferenceSchema,
+  base_persona: z.string(),
+});
+export type ValetPreferenceDetail = z.infer<typeof ValetPreferenceDetailSchema>;
 
 export const GarmentSchema = z.object({
   id: z.string(),

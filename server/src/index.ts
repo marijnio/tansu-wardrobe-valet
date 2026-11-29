@@ -10,6 +10,7 @@ import { garmentRoutes } from './routes/garments.js';
 import { outfitRoutes } from './routes/outfits.js';
 import { systemRoutes } from './routes/system.js';
 import { valetChatRoutes } from './routes/valetChat.js';
+import { valetRoutes } from './routes/valets.js';
 import { getResolvedLlmSettings } from './services/llm.js';
 
 // Initialize SQLite database & migrations at startup
@@ -28,6 +29,7 @@ app.use('/api/*', authMiddleware);
 // Mount modular API routes under /api
 const api = new Hono();
 api.route('/', systemRoutes);
+api.route('/', valetRoutes);
 api.route('/', garmentRoutes);
 api.route('/', outfitRoutes);
 api.route('/', valetChatRoutes);

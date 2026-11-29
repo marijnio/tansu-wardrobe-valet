@@ -6,21 +6,35 @@ import {
   Sparkles,
   LogOut,
   Check,
+  SlidersHorizontal,
+  Eye,
 } from 'lucide-react';
-import type { GeocodingResult, TempUnit } from '@tansu/shared';
+import type {
+  GeocodingResult,
+  TempUnit,
+  ValetPublicConfig,
+} from '@tansu/shared';
 import { api } from '../api/client';
+import { ValetDirectionModal } from '../components/ValetDirectionModal';
 import { useValet } from '../context/ValetContext';
 
 export function Settings() {
   const {
     valets,
+    visibleValets,
     settings,
     authStatus,
     updateAppSettings,
+    refreshValets,
+    refreshSettings,
     refreshAuth,
     refreshCareBadge,
     showToast,
   } = useValet();
+
+  const [editingValet, setEditingValet] = useState<ValetPublicConfig | null>(
+    null
+  );
 
   const [cityQuery, setCityQuery] = useState(settings?.location_name ?? '');
   const [matches, setMatches] = useState<GeocodingResult[]>([]);
@@ -127,7 +141,20 @@ export function Settings() {
     await refreshAuth();
   };
 
+  const handleBringBackValet = async (v: ValetPublicConfig) => {
+    try {
+      await api.updateValetPreferences(v.id, { hidden: false });
+      await refreshValets();
+      showToast(`${v.name} is back in your active staff.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update valet');
+    }
+  };
+
   if (!settings) return null;
+
+  const activeValets = valets.filter((v) => !v.hidden);
+  const benchedValets = valets.filter((v) => v.hidden);
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -149,22 +176,24 @@ export function Settings() {
         )}
       </div>
 
-      {/* Primary Valet */}
-      <section className="tansu-card p-5 space-y-3.5">
-        <h2 className="text-base font-semibold m-0">Primary wardrobe valet</h2>
+      {/* Valet Staff */}
+      <section className="tansu-card p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold m-0">Valet staff</h2>
+          <p className="text-xs text-muted m-0 mt-0.5">
+            Choose your primary valet, tune their styling direction to your
+            tastes, or bench valets you rarely use.
+          </p>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {valets.map((v) => {
+          {activeValets.map((v) => {
             const selected = settings.primary_valet_id === v.id;
+            const isTuned = Boolean(v.direction_notes?.trim());
             return (
-              <button
+              <div
                 key={v.id}
-                type="button"
-                onClick={() =>
-                  void updateAppSettings({ primary_valet_id: v.id }).then(() =>
-                    showToast(`Primary valet set to ${v.name}.`)
-                  )
-                }
-                className="text-left p-3 rounded-2xl flex items-center gap-3 cursor-pointer transition-all hover:shadow-sm"
+                className="p-3 rounded-2xl flex flex-col gap-2.5 transition-all hover:shadow-sm"
                 style={{
                   backgroundColor: v.theme.surface,
                   color: v.theme.ink,
@@ -173,38 +202,127 @@ export function Settings() {
                     : '1px solid rgba(17, 24, 39, 0.08)',
                 }}
               >
-                <div
-                  className="w-12 h-14 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
-                  style={{
-                    backgroundColor: '#FFFFFF',
-                    border: '1px solid rgba(17, 24, 39, 0.06)',
-                  }}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateAppSettings({ primary_valet_id: v.id }).then(
+                      () => showToast(`Primary valet set to ${v.name}.`)
+                    )
+                  }
+                  className="text-left flex items-center gap-3 cursor-pointer w-full"
                 >
-                  <img
-                    src={`/api/valets/${v.id}/avatar/default`}
-                    alt={v.name}
-                    className="valet-portrait-img w-full h-full object-contain"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm flex items-center gap-1.5">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: v.theme.accent }}
-                      />
-                      {v.name}
-                    </span>
-                    {selected && <Check size={14} />}
+                  <div
+                    className="w-12 h-14 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid rgba(17, 24, 39, 0.06)',
+                    }}
+                  >
+                    <img
+                      src={`/api/valets/${v.id}/avatar/default`}
+                      alt={v.name}
+                      className="valet-portrait-img w-full h-full object-contain"
+                    />
                   </div>
-                  <p className="text-xs opacity-70 truncate m-0 mt-0.5">
-                    {v.tagline}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: v.theme.accent }}
+                        />
+                        <span className="truncate">{v.name}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isTuned && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/85 font-medium">
+                            Tuned
+                          </span>
+                        )}
+                        {selected && <Check size={14} />}
+                      </div>
+                    </div>
+                    <p className="text-xs opacity-75 truncate m-0 mt-0.5">
+                      {v.tagline}
+                    </p>
+                  </div>
+                </button>
+
+                {isTuned && (
+                  <p className="text-[11px] opacity-80 truncate m-0 px-0.5">
+                    “{v.direction_notes}”
                   </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/10">
+                  <span className="text-[11px] opacity-70 font-medium">
+                    {selected ? 'Primary valet' : 'Click card to set primary'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingValet(v)}
+                    className="text-xs px-2.5 py-1 rounded-full bg-white/90 hover:bg-white font-medium inline-flex items-center gap-1 cursor-pointer border border-black/10"
+                  >
+                    <SlidersHorizontal size={11} /> Tune
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
+
+        {benchedValets.length > 0 && (
+          <div className="pt-3 border-t border-[var(--border)] space-y-2.5">
+            <p className="text-xs font-medium text-muted m-0">
+              Benched ({benchedValets.length}) — hidden from Call-In picker
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {benchedValets.map((v) => (
+                <div
+                  key={v.id}
+                  className="p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-10 rounded-lg bg-white border border-[var(--border)] p-0.5 shrink-0 flex items-center justify-center overflow-hidden opacity-75">
+                      <img
+                        src={`/api/valets/${v.id}/avatar/default`}
+                        alt={v.name}
+                        className="valet-portrait-img w-full h-full object-contain"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold m-0 truncate">
+                        {v.name}
+                      </p>
+                      <p className="text-[11px] text-muted m-0 truncate">
+                        {v.tagline}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleBringBackValet(v)}
+                      className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-[11px] bg-white"
+                      title="Bring back to active staff"
+                    >
+                      <Eye size={11} /> Bring back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingValet(v)}
+                      className="tansu-btn tansu-btn-ghost p-1.5 text-[11px]"
+                      title="Tune direction"
+                      aria-label={`Tune ${v.name}`}
+                    >
+                      <SlidersHorizontal size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Location & Rotation Thresholds */}
@@ -386,6 +504,24 @@ export function Settings() {
           </div>
         </section>
       </div>
+
+      {editingValet && (
+        <ValetDirectionModal
+          valet={editingValet}
+          isPrimary={settings.primary_valet_id === editingValet.id}
+          canHide={activeValets.length > 1}
+          nextActiveValetName={
+            visibleValets.find((v) => v.id !== editingValet.id)?.name
+          }
+          llmConfigured={settings.llm_configured}
+          onClose={() => setEditingValet(null)}
+          onSaved={async (msg) => {
+            await Promise.all([refreshValets(), refreshSettings()]);
+            setEditingValet(null);
+            showToast(msg);
+          }}
+        />
+      )}
     </div>
   );
 }

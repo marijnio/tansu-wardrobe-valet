@@ -15,6 +15,9 @@ import type {
   PurchaseCheckResponse,
   UpdateGarmentInput,
   UpdateSettingsInput,
+  UpdateValetPreferenceInput,
+  ValetPreference,
+  ValetPreferenceDetail,
   ValetPublicConfig,
   WeatherSnapshot,
 } from '@tansu/shared';
@@ -66,6 +69,27 @@ export const api = {
     }),
 
   getValets: () => request<{ valets: ValetPublicConfig[] }>('/api/valets'),
+  getValetPreferences: (id: string) =>
+    request<ValetPreferenceDetail>(
+      `/api/valets/${encodeURIComponent(id)}/preferences`
+    ),
+  updateValetPreferences: (id: string, patch: UpdateValetPreferenceInput) =>
+    request<{
+      valet: ValetPublicConfig;
+      preference: ValetPreference;
+      primary_valet_id: string | null;
+      primary_reassigned: boolean;
+    }>(`/api/valets/${encodeURIComponent(id)}/preferences`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  resetValetPreferences: (id: string) =>
+    request<{ valet: ValetPublicConfig; preference: ValetPreference }>(
+      `/api/valets/${encodeURIComponent(id)}/preferences`,
+      {
+        method: 'DELETE',
+      }
+    ),
 
   getSettings: () => request<AppSettings>('/api/settings'),
   updateSettings: (patch: UpdateSettingsInput) =>

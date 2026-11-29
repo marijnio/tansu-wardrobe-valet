@@ -7,7 +7,8 @@ import { ValetAvatarPanel } from '../components/ValetAvatarPanel';
 import { useValet } from '../context/ValetContext';
 
 export function CareRotation() {
-  const { activeValet, refreshCareBadge, showToast } = useValet();
+  const { valets, activeValet, refreshCareBadge, showToast } = useValet();
+  const valetNameById = new Map(valets.map((v) => [v.id, v.name]));
   const [summary, setSummary] = useState<CareSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [washing, setWashing] = useState(false);
@@ -257,7 +258,9 @@ export function CareRotation() {
                         {new Date(log.worn_at).toLocaleDateString()}
                       </span>
                       <span>· {log.occasion}</span>
-                      <span className="capitalize">· Valet: {log.valet_id}</span>
+                      <span>
+                        · Valet: {valetNameById.get(log.valet_id) ?? log.valet_id}
+                      </span>
                       {log.weather_snapshot && (
                         <span>
                           · {log.weather_snapshot.temperature}°

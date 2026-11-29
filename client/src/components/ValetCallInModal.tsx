@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { X, RotateCcw } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { X, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useValet } from '../context/ValetContext';
 
 const OCCASION_PRESETS = [
@@ -12,10 +13,11 @@ const OCCASION_PRESETS = [
 ];
 
 export function ValetCallInModal() {
+  const navigate = useNavigate();
   const {
     callInModalOpen,
     setCallInModalOpen,
-    valets,
+    visibleValets,
     primaryValet,
     activeValet,
     isCalledIn,
@@ -28,7 +30,7 @@ export function ValetCallInModal() {
   if (!callInModalOpen) return null;
 
   const handleSelect = (valetId: string) => {
-    const picked = valets.find((v) => v.id === valetId);
+    const picked = visibleValets.find((v) => v.id === valetId);
     if (!picked) return;
     if (valetId === primaryValet?.id) {
       callInValet(null);
@@ -85,9 +87,10 @@ export function ValetCallInModal() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {valets.map((v) => {
+          {visibleValets.map((v) => {
             const isPrimary = v.id === primaryValet?.id;
             const isCurrent = v.id === activeValet?.id;
+            const isTuned = Boolean(v.direction_notes?.trim());
             return (
               <button
                 key={v.id}
@@ -124,17 +127,24 @@ export function ValetCallInModal() {
                       />
                       {v.name}
                     </span>
-                    <span
-                      className="text-xs px-2 py-0.5 rounded-full font-medium"
-                      style={{
-                        backgroundColor: isCurrent ? v.theme.accent : '#FFFFFF',
-                        color: isCurrent
-                          ? v.theme.accentInk || '#FFFFFF'
-                          : v.theme.ink,
-                      }}
-                    >
-                      {isPrimary ? 'Primary' : isCurrent ? 'On call' : 'Call in'}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isTuned && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/80 font-medium">
+                          Tuned
+                        </span>
+                      )}
+                      <span
+                        className="text-xs px-2 py-0.5 rounded-full font-medium"
+                        style={{
+                          backgroundColor: isCurrent ? v.theme.accent : '#FFFFFF',
+                          color: isCurrent
+                            ? v.theme.accentInk || '#FFFFFF'
+                            : v.theme.ink,
+                        }}
+                      >
+                        {isPrimary ? 'Primary' : isCurrent ? 'On call' : 'Call in'}
+                      </span>
+                    </div>
                   </div>
                   <p className="text-xs opacity-70 mt-0.5 mb-1.5">
                     {v.tagline}
@@ -148,8 +158,20 @@ export function ValetCallInModal() {
           })}
         </div>
 
-        {isCalledIn && primaryValet && (
-          <div className="mt-5 pt-4 border-t border-[var(--border)] flex justify-end">
+        <div className="mt-5 pt-4 border-t border-[var(--border)] flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setCallInModalOpen(false);
+              navigate('/settings');
+            }}
+            className="tansu-btn tansu-btn-ghost px-3 py-2 text-xs"
+          >
+            <SlidersHorizontal size={13} />
+            Tune staff
+          </button>
+
+          {isCalledIn && primaryValet && (
             <button
               type="button"
               onClick={() => {
@@ -162,8 +184,8 @@ export function ValetCallInModal() {
               <RotateCcw size={13} />
               Return to {primaryValet.name}
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

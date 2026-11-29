@@ -1,12 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import {
-  AVATAR_STATES,
-  UpdateSettingsSchema,
-  type AvatarState,
-} from '@tansu/shared';
+import { UpdateSettingsSchema } from '@tansu/shared';
 import { config } from '../config.js';
 import {
   clearDailyPullsForToday,
@@ -22,8 +16,8 @@ import {
 import { callLlmChat, getResolvedLlmSettings } from '../services/llm.js';
 import {
   getDefaultValetId,
-  getPublicValets,
   hasValetId,
+  isValetHidden,
 } from '../services/valets.js';
 import { getWeather, searchLocations } from '../services/weather.js';
 
@@ -58,64 +52,6 @@ systemRoutes.post('/auth/logout', (c) => {
   return c.json({ auth_mode: config.authMode, authenticated: config.authMode === 'none' });
 });
 
-systemRoutes.get('/valets', (c) => {
-  return c.json({ valets: getPublicValets() });
-});
-
-const AVATAR_EXTS: Array<{ ext: string; mime: string }> = [
-  { ext: '.png', mime: 'image/png' },
-  { ext: '.webp', mime: 'image/webp' },
-  { ext: '.jpg', mime: 'image/jpeg' },
-  { ext: '.jpeg', mime: 'image/jpeg' },
-  { ext: '.svg', mime: 'image/svg+xml' },
-];
-
-function findAvatarFile(
-  id: string,
-  state: AvatarState
-): { filePath: string; mime: string } | null {
-  const safeId = path.basename(id);
-  if (!hasValetId(safeId)) return null;
-
-  const searchDirs = [
-    path.join(config.customValetsDir, safeId),
-    path.join(config.clientDistDir, 'assets', 'valets', safeId),
-    path.join(config.clientPublicAssetsDir, 'valets', safeId),
-  ];
-
-  for (const dir of searchDirs) {
-    for (const candidate of AVATAR_EXTS) {
-      const filePath = path.join(dir, `${state}${candidate.ext}`);
-      if (fs.existsSync(filePath)) {
-        return { filePath, mime: candidate.mime };
-      }
-    }
-  }
-  return null;
-}
-
-systemRoutes.get('/valets/:id/avatar/:state', (c) => {
-  const id = c.req.param('id');
-  const rawState = c.req.param('state');
-  const parsedState = z.enum(AVATAR_STATES).safeParse(rawState);
-  const state: AvatarState = parsedState.success ? parsedState.data : 'default';
-
-  const found =
-    findAvatarFile(id, state) ?? findAvatarFile(id, 'default');
-  if (!found) {
-    return c.json({ error: 'Avatar not found' }, 404);
-  }
-
-  const bytes = fs.readFileSync(found.filePath);
-  return new Response(bytes, {
-    status: 200,
-    headers: {
-      'Content-Type': found.mime,
-      'Cache-Control': 'public, max-age=300',
-    },
-  });
-});
-
 systemRoutes.get('/settings', (c) => {
   const settings = getSettings();
   const llm = getResolvedLlmSettings();
@@ -137,11 +73,13 @@ systemRoutes.patch('/settings', async (c) => {
     );
   }
 
-  if (
-    parsed.data.primary_valet_id &&
-    !hasValetId(parsed.data.primary_valet_id)
-  ) {
-    return c.json({ error: 'Unknown valet id' }, 400);
+  if (parsed.data.primary_valet_id) {
+    if (!hasValetId(parsed.data.primary_valet_id)) {
+      return c.json({ error: 'Unknown valet id' }, 400);
+    }
+    if (isValetHidden(parsed.data.primary_valet_id)) {
+      return c.json({ error: 'Cannot set a hidden valet as primary' }, 400);
+    }
   }
 
   const prev = getSettings();

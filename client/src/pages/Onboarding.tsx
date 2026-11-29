@@ -6,7 +6,7 @@ import { useValet } from '../context/ValetContext';
 
 export function Onboarding() {
   const {
-    valets,
+    visibleValets,
     previewValetTheme,
     updateAppSettings,
     refreshCareBadge,
@@ -14,7 +14,7 @@ export function Onboarding() {
   } = useValet();
 
   const [selectedValetId, setSelectedValetId] = useState<string>(
-    valets[0]?.id ?? 'chino'
+    visibleValets[0]?.id ?? 'chino'
   );
   const [cityQuery, setCityQuery] = useState('Tokyo, Japan');
   const [matches, setMatches] = useState<GeocodingResult[]>([]);
@@ -28,7 +28,7 @@ export function Onboarding() {
   const [submitting, setSubmitting] = useState(false);
 
   const selectedValet =
-    valets.find((v) => v.id === selectedValetId) ?? valets[0];
+    visibleValets.find((v) => v.id === selectedValetId) ?? visibleValets[0];
 
   const handleSelectValet = (id: string) => {
     setSelectedValetId(id);
@@ -118,7 +118,7 @@ export function Onboarding() {
               Each valet has their own styling philosophy and palette. You can switch or call in another anytime.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {valets.map((v) => {
+              {visibleValets.map((v) => {
                 const active = v.id === selectedValetId;
                 return (
                   <button

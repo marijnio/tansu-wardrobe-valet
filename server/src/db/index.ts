@@ -122,6 +122,13 @@ function runMigrations(db: DatabaseSync): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS valet_preferences (
+      valet_id TEXT PRIMARY KEY,
+      direction_notes TEXT NOT NULL DEFAULT '',
+      hidden INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   const now = new Date().toISOString();
