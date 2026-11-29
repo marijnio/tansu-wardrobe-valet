@@ -235,11 +235,11 @@ export function ChatDrawer() {
         {/* Drawer Header */}
         <div className="px-4 py-3.5 border-b border-[var(--border)] bg-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="valet-portrait-well w-11 h-12 shrink-0 p-1 flex items-center justify-center">
+            <div className="valet-portrait-well w-11 h-12 shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center">
               <img
                 src={`/api/valets/${activeValet.id}/avatar/${portraitState}`}
                 alt={activeValet.name}
-                className="valet-portrait-img w-full h-full object-contain"
+                className="valet-portrait-img w-full h-full object-contain object-bottom"
               />
             </div>
             <div className="min-w-0">

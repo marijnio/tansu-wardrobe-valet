@@ -2,7 +2,7 @@
   "name": "tansu-wardrobe-valet",
   "version": "1.0.0",
   "private": true,
-  "description": "Tansu — Self-hosted AI capsule wardrobe manager with six manga-styled wardrobe valets",
+  "description": "Tansu — Self-hosted AI capsule wardrobe manager with two manga-styled wardrobe valets",
   "type": "module",
   "workspaces": [
     "shared",

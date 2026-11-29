@@ -31,14 +31,14 @@ export function ValetAvatarPanel({
   return (
     <div className="tansu-card p-4 sm:p-5 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
       <div
-        className={`valet-portrait-well shrink-0 flex items-center justify-center ${
-          compact ? 'w-20 h-24 p-1.5' : 'w-24 h-28 sm:w-28 sm:h-32 p-2'
+        className={`valet-portrait-well shrink-0 flex items-end justify-center ${
+          compact ? 'w-20 h-24 px-1 pt-1 pb-0' : 'w-24 h-28 sm:w-28 sm:h-32 px-1.5 pt-1.5 pb-0'
         }`}
       >
         <img
           src={src}
           alt={`${valet.name} (${state})`}
-          className="valet-portrait-img w-full h-full object-contain block"
+          className="valet-portrait-img w-full h-full object-contain object-bottom block"
         />
       </div>
 

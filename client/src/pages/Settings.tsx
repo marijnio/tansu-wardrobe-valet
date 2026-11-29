@@ -186,7 +186,7 @@ export function Settings() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {activeValets.map((v) => {
             const selected = settings.primary_valet_id === v.id;
             const isTuned = Boolean(v.direction_notes?.trim());
@@ -212,7 +212,7 @@ export function Settings() {
                   className="text-left flex items-center gap-3 cursor-pointer w-full"
                 >
                   <div
-                    className="w-12 h-14 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
+                    className="w-12 h-14 rounded-xl shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center overflow-hidden"
                     style={{
                       backgroundColor: '#FFFFFF',
                       border: '1px solid rgba(17, 24, 39, 0.06)',
@@ -221,7 +221,7 @@ export function Settings() {
                     <img
                       src={`/api/valets/${v.id}/avatar/default`}
                       alt={v.name}
-                      className="valet-portrait-img w-full h-full object-contain"
+                      className="valet-portrait-img w-full h-full object-contain object-bottom"
                     />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -276,18 +276,18 @@ export function Settings() {
             <p className="text-xs font-medium text-muted m-0">
               Benched ({benchedValets.length}) — hidden from Call-In picker
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {benchedValets.map((v) => (
                 <div
                   key={v.id}
                   className="p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-between gap-2.5"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-10 rounded-lg bg-white border border-[var(--border)] p-0.5 shrink-0 flex items-center justify-center overflow-hidden opacity-75">
+                    <div className="w-9 h-10 rounded-lg bg-white border border-[var(--border)] px-0.5 pt-0.5 pb-0 shrink-0 flex items-end justify-center overflow-hidden opacity-75">
                       <img
                         src={`/api/valets/${v.id}/avatar/default`}
                         alt={v.name}
-                        className="valet-portrait-img w-full h-full object-contain"
+                        className="valet-portrait-img w-full h-full object-contain object-bottom"
                       />
                     </div>
                     <div className="min-w-0">

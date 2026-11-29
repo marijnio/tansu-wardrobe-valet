@@ -135,7 +135,7 @@ export function ValetDirectionModal({
         <div className="flex items-start justify-between gap-3 pb-4 mb-4 soft-divider">
           <div className="flex items-center gap-3.5 min-w-0">
             <div
-              className="w-14 h-16 rounded-xl shrink-0 p-1.5 flex items-center justify-center overflow-hidden"
+              className="w-14 h-16 rounded-xl shrink-0 px-1 pt-1 pb-0 flex items-end justify-center overflow-hidden"
               style={{
                 backgroundColor: valet.theme.surface,
                 border: `1.5px solid ${valet.theme.accent}`,
@@ -144,7 +144,7 @@ export function ValetDirectionModal({
               <img
                 src={`/api/valets/${valet.id}/avatar/default`}
                 alt={valet.name}
-                className="valet-portrait-img w-full h-full object-contain"
+                className="valet-portrait-img w-full h-full object-contain object-bottom"
               />
             </div>
             <div className="min-w-0">

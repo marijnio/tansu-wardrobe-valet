@@ -106,7 +106,7 @@ export function ValetCallInModal() {
                 }}
               >
                 <div
-                  className="w-14 h-17 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
+                  className="w-14 h-17 rounded-xl shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center overflow-hidden"
                   style={{
                     backgroundColor: '#FFFFFF',
                     border: '1px solid rgba(17, 24, 39, 0.06)',
@@ -115,7 +115,7 @@ export function ValetCallInModal() {
                   <img
                     src={`/api/valets/${v.id}/avatar/default`}
                     alt={v.name}
-                    className="valet-portrait-img w-full h-full object-contain"
+                    className="valet-portrait-img w-full h-full object-contain object-bottom"
                   />
                 </div>
                 <div className="min-w-0 flex-1">

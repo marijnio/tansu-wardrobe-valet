@@ -90,11 +90,11 @@ export function Onboarding() {
 
             {selectedValet && (
               <div className="flex items-center gap-3 rounded-2xl bg-[var(--bg)] border border-[var(--border)] px-3.5 py-2">
-                <div className="valet-portrait-well w-11 h-13 p-1 flex items-center justify-center">
+                <div className="valet-portrait-well w-11 h-13 px-0.5 pt-0.5 pb-0 flex items-end justify-center">
                   <img
                     src={`/api/valets/${selectedValet.id}/avatar/default`}
                     alt={selectedValet.name}
-                    className="valet-portrait-img w-full h-full object-contain"
+                    className="valet-portrait-img w-full h-full object-contain object-bottom"
                   />
                 </div>
                 <div>
@@ -117,7 +117,7 @@ export function Onboarding() {
             <p className="text-xs text-muted m-0 mb-3.5">
               Each valet has their own styling philosophy and palette. You can switch or call in another anytime.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {visibleValets.map((v) => {
                 const active = v.id === selectedValetId;
                 return (
@@ -135,7 +135,7 @@ export function Onboarding() {
                     }}
                   >
                     <div
-                      className="w-14 h-17 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
+                      className="w-14 h-17 rounded-xl shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center overflow-hidden"
                       style={{
                         backgroundColor: '#FFFFFF',
                         border: '1px solid rgba(17, 24, 39, 0.06)',
@@ -144,7 +144,7 @@ export function Onboarding() {
                       <img
                         src={`/api/valets/${v.id}/avatar/default`}
                         alt={v.name}
-                        className="valet-portrait-img w-full h-full object-contain"
+                        className="valet-portrait-img w-full h-full object-contain object-bottom"
                       />
                     </div>
                     <div className="min-w-0 flex-1">

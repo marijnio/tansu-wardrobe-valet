@@ -608,6 +608,18 @@ export function deleteValetPreference(valetId: string): boolean {
   return Number(res.changes) > 0;
 }
 
+export function pruneUnknownValetPreferences(validValetIds: string[]): number {
+  if (validValetIds.length === 0) return 0;
+  const db = getDb();
+  const placeholders = validValetIds.map(() => '?').join(', ');
+  const res = db
+    .prepare(
+      `DELETE FROM valet_preferences WHERE valet_id NOT IN (${placeholders})`
+    )
+    .run(...validValetIds);
+  return Number(res.changes);
+}
+
 export function listChatSessions(limit = 30): ChatSession[] {
   const db = getDb();
   const rows = db

@@ -12,9 +12,11 @@ import { systemRoutes } from './routes/system.js';
 import { valetChatRoutes } from './routes/valetChat.js';
 import { valetRoutes } from './routes/valets.js';
 import { getResolvedLlmSettings } from './services/llm.js';
+import { reconcileValetRoster } from './services/valets.js';
 
 // Initialize SQLite database & migrations at startup
 getDb();
+reconcileValetRoster();
 
 const app = new Hono();
 

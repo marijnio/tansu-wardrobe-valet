@@ -47,11 +47,11 @@ export function LoginGate() {
 
         {previewValet && (
           <div className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-[var(--bg)] border border-[var(--border)]">
-            <div className="valet-portrait-well w-14 h-16 shrink-0 p-1 flex items-center justify-center">
+            <div className="valet-portrait-well w-14 h-16 shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center">
               <img
                 src={`/api/valets/${previewValet.id}/avatar/default`}
                 alt={previewValet.name}
-                className="valet-portrait-img w-full h-full object-contain"
+                className="valet-portrait-img w-full h-full object-contain object-bottom"
               />
             </div>
             <p className="text-sm text-muted leading-snug m-0">

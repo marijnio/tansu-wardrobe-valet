@@ -15,6 +15,7 @@ import {
   getSettings,
   getValetPreference,
   listValetPreferences,
+  pruneUnknownValetPreferences,
   updateSettings,
   upsertValetPreference,
 } from '../db/repositories.js';
@@ -266,4 +267,18 @@ export function resetValetPreference(valetId: string): {
       updated_at: null,
     },
   };
+}
+
+export function reconcileValetRoster(): void {
+  const { valets } = loadValetsConfig();
+  pruneUnknownValetPreferences(valets.map((v) => v.id));
+
+  const settings = getSettings();
+  if (
+    settings.primary_valet_id &&
+    (!hasValetId(settings.primary_valet_id) ||
+      isValetHidden(settings.primary_valet_id))
+  ) {
+    updateSettings({ primary_valet_id: getDefaultValetId() });
+  }
 }
