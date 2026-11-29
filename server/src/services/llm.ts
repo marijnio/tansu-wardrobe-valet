@@ -121,6 +121,14 @@ export async function callLlmChat(params: {
     body.response_format = { type: 'json_object' };
   }
 
+  if (provider === 'gemini') {
+    if (/^gemini-2\.5-flash/i.test(model)) {
+      body.reasoning_effort = 'none';
+    } else {
+      body.max_tokens = Math.max(maxTokens, 2048);
+    }
+  }
+
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers,
@@ -134,10 +142,19 @@ export async function callLlmChat(params: {
   }
 
   const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      message?: { content?: string };
+      finish_reason?: string;
+    }>;
   };
-  const text = data.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new Error('Empty response from LLM');
+  const choice = data.choices?.[0];
+  const text = choice?.message?.content?.trim();
+  if (!text) {
+    const reason = choice?.finish_reason
+      ? ` (finish_reason=${choice.finish_reason})`
+      : '';
+    throw new Error(`Empty response from LLM${reason}`);
+  }
   return text;
 }
 

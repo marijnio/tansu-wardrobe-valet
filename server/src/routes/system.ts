@@ -122,7 +122,7 @@ systemRoutes.post('/settings/test-llm', async (c) => {
     const reply = await callLlmChat({
       systemPrompt: 'Reply with two words: "Tansu ready."',
       messages: [{ role: 'user', content: 'Ping.' }],
-      maxTokens: 20,
+      maxTokens: 128,
       temperature: 0,
     });
     return c.json({

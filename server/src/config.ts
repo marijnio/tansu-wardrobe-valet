@@ -6,6 +6,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Works identically from server/src/ and server/dist/
 export const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
+const envPath = path.join(REPO_ROOT, '.env');
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile(envPath);
+  } catch (err) {
+    console.warn('[tansu] Failed to load .env file:', err);
+  }
+}
+
 export type AuthMode = 'none' | 'password';
 export type LlmProvider =
   | 'openai'
@@ -47,9 +56,9 @@ export const config = {
   appPassword: process.env.APP_PASSWORD || '',
   sessionSecret: process.env.SESSION_SECRET || '',
   llmProvider: parseLlmProvider(process.env.LLM_PROVIDER),
-  llmApiKey: process.env.LLM_API_KEY || '',
-  llmModel: process.env.LLM_MODEL || '',
-  llmBaseUrl: process.env.LLM_BASE_URL || '',
+  llmApiKey: (process.env.LLM_API_KEY || '').trim(),
+  llmModel: (process.env.LLM_MODEL || '').trim(),
+  llmBaseUrl: (process.env.LLM_BASE_URL || '').trim(),
   valetsConfigPath: path.resolve(
     process.env.VALETS_CONFIG_PATH || path.join(REPO_ROOT, 'config', 'valets.json')
   ),
