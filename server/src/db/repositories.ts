@@ -516,6 +516,19 @@ export function getCachedDailyPull(
   };
 }
 
+export function listCachedDailyPullOccasions(
+  dateKey: string,
+  valetId: string
+): string[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      'SELECT occasion FROM daily_pulls WHERE date_key = ? AND valet_id = ?'
+    )
+    .all(dateKey, valetId) as Row[];
+  return rows.map((r) => String(r.occasion));
+}
+
 export function saveDailyPull(pull: DailyPullResponse): void {
   const db = getDb();
   const id = crypto.randomUUID();

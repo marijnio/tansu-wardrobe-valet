@@ -209,10 +209,14 @@ export const DailyPullResponseSchema = z.object({
   occasion: z.string(),
   weather: WeatherSnapshotSchema,
   recommendations: z.array(OutfitRecommendationSchema),
-  source: z.enum(['llm', 'local_fallback']),
+  source: z.enum(['llm', 'local_fallback', 'none']),
   avatar_state: z.enum(AVATAR_STATES),
   summary_line: z.string(),
   created_at: z.string(),
+  needs_generation: z.boolean().optional(),
+  clean_count: z.number().int().nonnegative().optional(),
+  total_count: z.number().int().nonnegative().optional(),
+  cached_occasions: z.array(z.string()).optional(),
 });
 export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
 

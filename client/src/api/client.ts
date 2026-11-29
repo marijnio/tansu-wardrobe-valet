@@ -226,6 +226,7 @@ export const api = {
     valetId?: string;
     occasion?: string;
     focusGarmentId?: string;
+    mode?: 'llm' | 'local';
   }) =>
     request<DailyPullResponse>('/api/daily-pull/generate', {
       method: 'POST',

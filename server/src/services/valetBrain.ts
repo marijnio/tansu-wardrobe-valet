@@ -70,6 +70,7 @@ export async function generateDailyPull(params: {
   garments: Garment[];
   settings: AppSettings;
   focusGarmentId?: string;
+  mode?: 'llm' | 'local';
 }): Promise<DailyPullResponse> {
   const valet = getValetById(params.valetId);
   const cleanGarments = params.garments.filter(
@@ -98,7 +99,7 @@ export async function generateDailyPull(params: {
     };
   }
 
-  if (isLlmConfigured()) {
+  if (isLlmConfigured() && params.mode !== 'local') {
     try {
       const focusNote = params.focusGarmentId
         ? `Prioritize including garment id "${params.focusGarmentId}" in Outfit #1 if weather allows.`

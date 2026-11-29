@@ -5,6 +5,7 @@ import {
   getCachedDailyPull,
   getGarmentsByIds,
   getSettings,
+  listCachedDailyPullOccasions,
   listGarments,
   listOutfitLogs,
   recordOutfitWear,
@@ -16,7 +17,11 @@ import {
   getCareSummary,
 } from '../services/rotation.js';
 import { generateDailyPull } from '../services/valetBrain.js';
-import { getDefaultValetId, hasValetId } from '../services/valets.js';
+import {
+  getDefaultValetId,
+  getValetById,
+  hasValetId,
+} from '../services/valets.js';
 import { getWeather } from '../services/weather.js';
 
 export const outfitRoutes = new Hono();
@@ -59,14 +64,27 @@ outfitRoutes.get('/daily-pull', async (c) => {
 
   const enriched = enrichGarmentsWithRotation(listGarments(), settings);
   const byId = new Map(enriched.map((g) => [g.id, g]));
+  const activeGarments = enriched.filter((g) => !g.archived);
+  const totalCount = activeGarments.length;
+  const cleanCount = activeGarments.filter(
+    (g) => g.laundry_status === 'clean'
+  ).length;
+  const washCount = activeGarments.filter(
+    (g) => g.laundry_status === 'needs_wash'
+  ).length;
+  const cachedOccasions = listCachedDailyPullOccasions(dateKey, valetId);
 
   const cached = getCachedDailyPull(dateKey, valetId, occasion);
   if (cached) {
     const hydrated = hydrateRecommendations(cached.recommendations, byId);
-    if (hydrated.length > 0 || enriched.filter((g) => g.laundry_status === 'clean').length < 2) {
+    if (hydrated.length > 0) {
       return c.json({
         ...cached,
         recommendations: hydrated,
+        needs_generation: false,
+        clean_count: cleanCount,
+        total_count: totalCount,
+        cached_occasions: cachedOccasions,
       });
     }
   }
@@ -78,18 +96,38 @@ outfitRoutes.get('/daily-pull', async (c) => {
     unit: settings.temp_unit,
   });
 
-  const pull = await generateDailyPull({
-    valetId,
+  const valet = getValetById(valetId);
+  const avatarState =
+    totalCount > 0 && cleanCount < 2
+      ? 'laundry_alert'
+      : weather.is_rainy
+      ? 'weather_rain'
+      : washCount >= 3
+      ? 'laundry_alert'
+      : 'default';
+
+  const summaryLine =
+    totalCount === 0
+      ? valet.microcopy.empty_closet
+      : cleanCount < 2
+      ? valet.microcopy.laundry_alert
+      : `Weather is ${weather.temperature}°${weather.unit} (${weather.condition}). Ready to pull ${occasion} outfits whenever you confirm.`;
+
+  return c.json({
+    date_key: dateKey,
+    valet_id: valetId,
     occasion,
     weather,
-    garments: enriched,
-    settings,
+    recommendations: [],
+    source: 'none',
+    avatar_state: avatarState,
+    summary_line: summaryLine,
+    created_at: new Date().toISOString(),
+    needs_generation: true,
+    clean_count: cleanCount,
+    total_count: totalCount,
+    cached_occasions: cachedOccasions,
   });
-
-  if (pull.recommendations.length > 0) {
-    saveDailyPull(pull);
-  }
-  return c.json(pull);
 });
 
 outfitRoutes.post('/daily-pull/generate', async (c) => {
@@ -99,6 +137,7 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
       valetId: z.string().optional(),
       occasion: z.string().trim().min(1).max(80).default('Everyday'),
       focusGarmentId: z.string().optional(),
+      mode: z.enum(['llm', 'local']).optional(),
     })
     .safeParse(body);
 
@@ -113,6 +152,11 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
       : settings.primary_valet_id ?? getDefaultValetId();
 
   const enriched = enrichGarmentsWithRotation(listGarments(), settings);
+  const activeGarments = enriched.filter((g) => !g.archived);
+  const totalCount = activeGarments.length;
+  const cleanCount = activeGarments.filter(
+    (g) => g.laundry_status === 'clean'
+  ).length;
   const weather = await getWeather({
     locationName: settings.location_name,
     latitude: settings.latitude,
@@ -127,12 +171,20 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     garments: enriched,
     settings,
     focusGarmentId: parsed.data.focusGarmentId,
+    mode: parsed.data.mode,
   });
 
   if (pull.recommendations.length > 0) {
     saveDailyPull(pull);
   }
-  return c.json(pull);
+  const cachedOccasions = listCachedDailyPullOccasions(pull.date_key, valetId);
+  return c.json({
+    ...pull,
+    needs_generation: false,
+    clean_count: cleanCount,
+    total_count: totalCount,
+    cached_occasions: cachedOccasions,
+  });
 });
 
 outfitRoutes.post('/outfits/wear', async (c) => {
