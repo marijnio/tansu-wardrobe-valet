@@ -676,14 +676,20 @@ export async function generateChatReply(params: {
     try {
       const systemPrompt = buildSystemPrompt(
         valet.id,
-        `TASK: Respond to the user in character, strictly grounded in their CURRENT_INVENTORY and CURRENT_WEATHER.
+        `TASK: Have a natural, helpful, in-character wardrobe consultation with the user.
+Answer the actual question they asked — do NOT default to pitching today's outfit or reciting today's weather unless they asked what to wear or weather is directly relevant.
+- If they ask what to add, how to expand their wardrobe, or what gaps they have: analyze CURRENT_INVENTORY (categories, silhouettes, fabrics, warmth/season coverage, color palette, formality range) and suggest 2–4 concrete, versatile additions (silhouette, fabric, color) explaining what existing pieces each one pairs with. Mention real overlap honestly, but actually answer the expansion question rather than refusing it.
+- If they ask general styling, layering, fabric care, color-pairing, or capsule-planning questions: answer directly and thoughtfully, referencing their actual pieces where helpful.
+- If they ask what to wear today / for an occasion / in current weather: build outfits exclusively from clean items in CURRENT_INVENTORY and factor in CURRENT_WEATHER.
+- Only include IDs in referenced_garment_ids for owned items from CURRENT_INVENTORY that you actually mention by name (leave [] if none are specifically referenced).
+
 Output strictly valid JSON:
 {
-  "reply": "2-4 concise in-character sentences (or structured list if asked for packing/combinations).",
-  "referenced_garment_ids": ["exact-uuids-mentioned-or-recommended"],
+  "reply": "In-character response tailored to the question. Keep quick answers brief (2-4 sentences); use concise short paragraphs or simple '-' bullet points when recommending multiple wardrobe additions, gap analyses, or multi-step styling advice.",
+  "referenced_garment_ids": ["exact-uuids-from-CURRENT_INVENTORY-you-mentioned"],
   "avatar_state": "default | weather_rain | laundry_alert | approved | judging"
 }
-CURRENT_WEATHER: ${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit}, ${params.weather.condition}, rainy=${params.weather.is_rainy}.
+CURRENT_WEATHER (reference only when relevant): ${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit}, ${params.weather.condition}, rainy=${params.weather.is_rainy}.
 CURRENT_INVENTORY:
 ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
       );
@@ -700,7 +706,7 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
           { role: 'user', content: params.userMessage },
         ],
         jsonMode: true,
-        maxTokens: 750,
+        maxTokens: 1200,
       });
 
       const parsed = ChatLlmSchema.parse(extractJsonObject(raw));

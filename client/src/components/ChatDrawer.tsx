@@ -338,6 +338,7 @@ export function ChatDrawer() {
                       'What needs washing right now?',
                       'Style my unworn pieces for tonight',
                       'Which shoes work if it rains later?',
+                      'What gaps should I fill in my wardrobe?',
                     ].map((prompt) => (
                       <button
                         key={prompt}
