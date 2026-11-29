@@ -117,30 +117,29 @@ export function GarmentFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="manga-panel bg-[var(--bg)] w-full max-w-lg max-h-[92vh] overflow-y-auto p-5">
-        <div className="flex items-center justify-between pb-3 mb-4 hairline-b">
+    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="tansu-modal w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6">
+        <div className="flex items-center justify-between pb-3.5 mb-4 soft-divider">
           <div>
-            <p className="font-mono-meta text-xs uppercase opacity-70 m-0">
-              CLOSET LEDGER
-            </p>
-            <h2 className="text-lg font-bold m-0">
-              {isEdit ? 'Edit Garment' : 'Log New Piece'}
+            <p className="text-xs font-medium text-muted m-0">Wardrobe</p>
+            <h2 className="text-lg font-semibold m-0">
+              {isEdit ? 'Edit piece' : 'Add a piece'}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="manga-btn manga-btn-surface p-1.5"
+            className="tansu-btn tansu-btn-secondary p-2"
+            aria-label="Close"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {/* Image upload */}
-          <div className="flex items-center gap-3 p-3 border border-[var(--ink)] bg-[var(--surface)]">
-            <div className="w-20 h-20 shrink-0 border border-[var(--ink)] bg-[var(--bg)] overflow-hidden flex items-center justify-center">
+          <div className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-[var(--bg)] border border-[var(--border)]">
+            <div className="w-20 h-20 rounded-xl shrink-0 border border-[var(--border)] bg-white overflow-hidden flex items-center justify-center">
               {previewUrl ? (
                 <img
                   src={previewUrl}
@@ -148,27 +147,27 @@ export function GarmentFormModal({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <Upload size={20} className="opacity-50" />
+                <Upload size={18} className="text-muted" />
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <label className="block font-mono-meta text-xs uppercase mb-1">
-                Garment Photo (optional)
+              <label className="block text-xs font-medium text-muted mb-1.5">
+                Photo (optional)
               </label>
               <input
                 type="file"
                 accept="image/*"
                 onChange={handleFileChange}
-                className="text-xs w-full file:mr-2 file:py-1 file:px-2 file:border file:border-[var(--ink)] file:bg-[var(--bg)] file:font-mono-meta file:text-xs file:cursor-pointer"
+                className="text-xs w-full file:mr-2.5 file:py-1.5 file:px-3 file:rounded-full file:border file:border-[var(--border-strong)] file:bg-white file:text-xs file:font-medium file:cursor-pointer"
               />
-              <p className="font-mono-meta text-[10px] opacity-70 mt-1 mb-0">
-                Optimized locally to WebP on your NAS volume.
+              <p className="text-xs text-muted mt-1.5 mb-0">
+                Saved locally on your NAS as WebP.
               </p>
             </div>
           </div>
 
           <div>
-            <label className="block font-mono-meta text-xs uppercase mb-1">
+            <label className="block text-xs font-medium text-muted mb-1">
               Name *
             </label>
             <input
@@ -177,19 +176,19 @@ export function GarmentFormModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Cropped Duck Canvas Chore Coat"
-              className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input px-3.5 py-2 text-sm"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Category
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as GarmentCategory)}
-                className="w-full px-2.5 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-3 py-2 text-sm capitalize"
               >
                 {GARMENT_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -199,7 +198,7 @@ export function GarmentFormModal({
               </select>
             </div>
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Silhouette
               </label>
               <select
@@ -207,7 +206,7 @@ export function GarmentFormModal({
                 onChange={(e) =>
                   setSilhouette(e.target.value as GarmentSilhouette)
                 }
-                className="w-full px-2.5 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-3 py-2 text-sm capitalize"
               >
                 {GARMENT_SILHOUETTES.map((s) => (
                   <option key={s} value={s}>
@@ -220,8 +219,8 @@ export function GarmentFormModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
-                Fabric / Weight *
+              <label className="block text-xs font-medium text-muted mb-1">
+                Fabric & weight *
               </label>
               <input
                 type="text"
@@ -229,32 +228,32 @@ export function GarmentFormModal({
                 value={fabric}
                 onChange={(e) => setFabric(e.target.value)}
                 placeholder="e.g. 14oz raw denim"
-                className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-3.5 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
-                Colors (comma-separated)
+              <label className="block text-xs font-medium text-muted mb-1">
+                Colors
               </label>
               <input
                 type="text"
                 value={colorsInput}
                 onChange={(e) => setColorsInput(e.target.value)}
                 placeholder="e.g. indigo, ecru"
-                className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-3.5 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Warmth
               </label>
               <select
                 value={warmth}
                 onChange={(e) => setWarmth(e.target.value as GarmentWarmth)}
-                className="w-full px-2 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-2.5 py-2 text-sm capitalize"
               >
                 {GARMENT_WARMTHS.map((w) => (
                   <option key={w} value={w}>
@@ -264,8 +263,8 @@ export function GarmentFormModal({
               </select>
             </div>
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
-                Wears / Wash
+              <label className="block text-xs font-medium text-muted mb-1">
+                Wears / wash
               </label>
               <input
                 type="number"
@@ -273,11 +272,11 @@ export function GarmentFormModal({
                 max={60}
                 value={maxWears}
                 onChange={(e) => setMaxWears(Number(e.target.value))}
-                className="w-full px-2.5 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-3 py-2 text-sm tabular-nums"
               />
             </div>
             <div>
-              <label className="block font-mono-meta text-xs uppercase mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Status
               </label>
               <select
@@ -285,41 +284,41 @@ export function GarmentFormModal({
                 onChange={(e) =>
                   setLaundryStatus(e.target.value as LaundryStatus)
                 }
-                className="w-full px-2 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input px-2.5 py-2 text-sm"
               >
-                <option value="clean">clean</option>
-                <option value="needs_wash">needs_wash</option>
+                <option value="clean">Clean</option>
+                <option value="needs_wash">Needs wash</option>
               </select>
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
+          <label className="flex items-center gap-2.5 text-sm cursor-pointer">
             <input
               type="checkbox"
               checked={weatherSensitive}
               onChange={(e) => setWeatherSensitive(e.target.checked)}
-              className="w-4 h-4 accent-[var(--accent)]"
+              className="w-4 h-4 accent-[var(--accent)] rounded"
             />
-            <span>
-              Weather-sensitive material (protect suede, leather, raw denim from rain)
+            <span className="text-xs text-[var(--ink)]">
+              Weather-sensitive material (protect suede, leather, or raw denim from rain)
             </span>
           </label>
 
           <div>
-            <label className="block font-mono-meta text-xs uppercase mb-1">
-              Care / Styling Notes
+            <label className="block text-xs font-medium text-muted mb-1">
+              Care or styling notes
             </label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Fit notes, break-in state, or pairing reminders..."
-              className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input px-3.5 py-2 text-sm"
             />
           </div>
 
           {error && (
-            <div className="p-2.5 border border-[var(--ink)] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-mono-meta">
+            <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs">
               {error}
             </div>
           )}
@@ -330,7 +329,7 @@ export function GarmentFormModal({
                 type="button"
                 disabled={saving}
                 onClick={handleDelete}
-                className="manga-btn manga-btn-surface px-3 py-2 text-xs text-red-700"
+                className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs text-red-700"
               >
                 <Trash2 size={14} /> Delete
               </button>
@@ -342,16 +341,16 @@ export function GarmentFormModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="manga-btn manga-btn-surface px-4 py-2 text-sm"
+                className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="manga-btn manga-btn-accent px-5 py-2 text-sm"
+                className="tansu-btn tansu-btn-primary px-5 py-2 text-xs"
               >
-                {saving ? 'Saving...' : isEdit ? 'Save Changes' : 'Add Piece'}
+                {saving ? 'Saving...' : isEdit ? 'Save changes' : 'Add piece'}
               </button>
             </div>
           </div>

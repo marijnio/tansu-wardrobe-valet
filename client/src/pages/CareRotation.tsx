@@ -64,12 +64,10 @@ export function CareRotation() {
 
   return (
     <div className="space-y-6">
-      <div className="pb-4 hairline-b">
-        <p className="font-mono-meta text-xs uppercase tracking-wider opacity-70 m-0">
-          ROTATION, LAUNDRY & CARE
-        </p>
-        <h1 className="text-2xl font-bold tracking-tight m-0 mt-0.5">
-          Garment Longevity Ledger
+      <div>
+        <p className="text-xs text-muted m-0">Rotation, laundry & care</p>
+        <h1 className="text-2xl font-semibold tracking-tight m-0 mt-0.5">
+          Garment care
         </h1>
       </div>
 
@@ -77,53 +75,54 @@ export function CareRotation() {
         valet={activeValet}
         state={avatarState}
         briefing={valetNote}
-        tag="CARE CHECK"
+        tag="Care check"
         compact
       >
         {summary && (
-          <div className="flex flex-wrap gap-2 mt-3">
-            <span className="font-mono-meta text-xs px-2 py-1 border border-[var(--ink)] bg-[var(--bg)]">
-              CLEAN: {summary.clean_count}/{summary.total_count}
+          <div className="flex flex-wrap gap-2 mt-3 text-xs tabular-nums">
+            <span className="px-3 py-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+              Clean: {summary.clean_count}/{summary.total_count}
             </span>
-            <span className="font-mono-meta text-xs px-2 py-1 border border-[var(--ink)] bg-[var(--bg)]">
-              LAUNDRY: {summary.needs_wash.length}
+            <span className="px-3 py-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+              Laundry: {summary.needs_wash.length}
             </span>
-            <span className="font-mono-meta text-xs px-2 py-1 border border-[var(--ink)] bg-[var(--bg)]">
-              OVERWORN: {summary.overworn.length}
+            <span className="px-3 py-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+              Needs rest: {summary.overworn.length}
             </span>
-            <span className="font-mono-meta text-xs px-2 py-1 border border-[var(--ink)] bg-[var(--bg)]">
-              DUST COLLECTORS: {summary.dust_collectors.length}
+            <span className="px-3 py-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+              Unworn: {summary.dust_collectors.length}
             </span>
           </div>
         )}
       </ValetAvatarPanel>
 
       {loading || !summary ? (
-        <div className="manga-card p-6 font-mono-meta text-sm text-center">
+        <div className="tansu-card p-6 text-sm text-muted text-center">
           {activeValet.microcopy.loading}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Laundry Basket */}
-          <section className="manga-card p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-2 hairline-b">
-              <h2 className="text-base font-bold m-0 inline-flex items-center gap-2">
-                <Droplets size={16} /> Laundry Basket ({summary.needs_wash.length})
+          <section className="tansu-card p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2 pb-3 soft-divider">
+              <h2 className="text-base font-semibold m-0 inline-flex items-center gap-2">
+                <Droplets size={16} className="text-muted" />
+                Laundry basket ({summary.needs_wash.length})
               </h2>
               {summary.needs_wash.length > 0 && (
                 <button
                   type="button"
                   disabled={washing}
                   onClick={() => void handleWash()}
-                  className="manga-btn manga-btn-accent px-3 py-1 text-xs font-mono-meta uppercase"
+                  className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
                 >
-                  <Check size={13} /> Wash All
+                  <Check size={13} /> Wash all
                 </button>
               )}
             </div>
 
             {summary.needs_wash.length === 0 ? (
-              <p className="text-sm opacity-75 m-0">
+              <p className="text-sm text-muted m-0">
                 Basket is clear. No garments currently waiting for wash.
               </p>
             ) : (
@@ -131,13 +130,13 @@ export function CareRotation() {
                 {summary.needs_wash.map((g) => (
                   <div
                     key={g.id}
-                    className="p-2.5 border border-[var(--ink)] bg-[var(--surface)] flex items-center justify-between gap-2"
+                    className="p-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold m-0 truncate">
+                      <p className="text-sm font-medium m-0 truncate">
                         {g.name}
                       </p>
-                      <p className="font-mono-meta text-[11px] opacity-75 m-0">
+                      <p className="text-xs text-muted m-0 mt-0.5 tabular-nums">
                         {g.fabric} · {g.wears_since_wash}/{g.max_wears_before_wash}{' '}
                         wears
                       </p>
@@ -146,9 +145,9 @@ export function CareRotation() {
                       type="button"
                       disabled={washing}
                       onClick={() => void handleWash([g.id])}
-                      className="manga-btn manga-btn-surface px-2.5 py-1 text-xs font-mono-meta shrink-0"
+                      className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white shrink-0"
                     >
-                      Mark Clean
+                      Mark clean
                     </button>
                   </div>
                 ))}
@@ -157,15 +156,16 @@ export function CareRotation() {
           </section>
 
           {/* Overworn & Resting */}
-          <section className="manga-card p-4 space-y-3">
-            <div className="pb-2 hairline-b">
-              <h2 className="text-base font-bold m-0 inline-flex items-center gap-2">
-                <AlertTriangle size={16} /> Overworn / Needs Rest ({summary.overworn.length})
+          <section className="tansu-card p-5 space-y-3.5">
+            <div className="pb-3 soft-divider">
+              <h2 className="text-base font-semibold m-0 inline-flex items-center gap-2">
+                <AlertTriangle size={16} className="text-muted" />
+                Needs rest ({summary.overworn.length})
               </h2>
             </div>
 
             {summary.overworn.length === 0 ? (
-              <p className="text-sm opacity-75 m-0">
+              <p className="text-sm text-muted m-0">
                 No pieces are being over-rotated right now.
               </p>
             ) : (
@@ -173,16 +173,16 @@ export function CareRotation() {
                 {summary.overworn.map((g) => (
                   <div
                     key={g.id}
-                    className="p-2.5 border border-[var(--ink)] bg-[var(--surface)] flex items-center justify-between gap-2"
+                    className="p-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-between gap-3"
                   >
                     <div>
-                      <p className="text-sm font-semibold m-0">{g.name}</p>
-                      <p className="font-mono-meta text-[11px] opacity-75 m-0">
-                        {g.recent_wears ?? 0} wears recently · Total {g.wear_count}
+                      <p className="text-sm font-medium m-0">{g.name}</p>
+                      <p className="text-xs text-muted m-0 mt-0.5 tabular-nums">
+                        {g.recent_wears ?? 0} wears recently · {g.wear_count} total
                       </p>
                     </div>
-                    <span className="font-mono-meta text-[10px] px-2 py-0.5 border border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)]">
-                      REST
+                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--ink)] text-white font-medium">
+                      Rest
                     </span>
                   </div>
                 ))}
@@ -190,30 +190,31 @@ export function CareRotation() {
             )}
           </section>
 
-          {/* Dust Collectors */}
-          <section className="manga-card p-4 space-y-3 lg:col-span-2">
-            <div className="pb-2 hairline-b">
-              <h2 className="text-base font-bold m-0 inline-flex items-center gap-2">
-                <Clock size={16} /> Dust Collectors ({summary.dust_collectors.length})
+          {/* Unworn Pieces */}
+          <section className="tansu-card p-5 space-y-3.5 lg:col-span-2">
+            <div className="pb-3 soft-divider">
+              <h2 className="text-base font-semibold m-0 inline-flex items-center gap-2">
+                <Clock size={16} className="text-muted" />
+                Unworn pieces ({summary.dust_collectors.length})
               </h2>
             </div>
 
             {summary.dust_collectors.length === 0 ? (
-              <p className="text-sm opacity-75 m-0">
+              <p className="text-sm text-muted m-0">
                 Every clean piece has seen recent rotation.
               </p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {summary.dust_collectors.map((g) => (
                   <div
                     key={g.id}
-                    className="p-3 border border-[var(--ink)] bg-[var(--surface)] flex items-center justify-between gap-3"
+                    className="p-3.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold m-0 truncate">
+                      <p className="text-sm font-medium m-0 truncate">
                         {g.name}
                       </p>
-                      <p className="font-mono-meta text-[11px] opacity-75 m-0">
+                      <p className="text-xs text-muted m-0 mt-0.5 tabular-nums">
                         {g.days_since_worn !== null && g.days_since_worn !== undefined
                           ? `Last worn ${g.days_since_worn} days ago`
                           : 'Never logged'}{' '}
@@ -222,9 +223,9 @@ export function CareRotation() {
                     </div>
                     <Link
                       to={`/?focus=${encodeURIComponent(g.id)}`}
-                      className="manga-btn manga-btn-accent px-3 py-1.5 text-xs font-mono-meta no-underline shrink-0"
+                      className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs no-underline shrink-0"
                     >
-                      <Sparkles size={12} /> Style Today
+                      <Sparkles size={12} /> Style today
                     </Link>
                   </div>
                 ))}
@@ -233,50 +234,46 @@ export function CareRotation() {
           </section>
 
           {/* Outfit History */}
-          <section className="manga-card p-4 space-y-3 lg:col-span-2">
-            <div className="pb-2 hairline-b">
-              <h2 className="text-base font-bold m-0">
-                Recent Outfit Log ({summary.recent_logs.length})
+          <section className="tansu-card p-5 space-y-3.5 lg:col-span-2">
+            <div className="pb-3 soft-divider">
+              <h2 className="text-base font-semibold m-0">
+                Recent outfits ({summary.recent_logs.length})
               </h2>
             </div>
 
             {summary.recent_logs.length === 0 ? (
-              <p className="text-sm opacity-75 m-0">
-                Tap “Wear This” on Daily Pull to start logging outfits.
+              <p className="text-sm text-muted m-0">
+                Tap “Wear this” on Today’s pull to start logging outfits.
               </p>
             ) : (
               <div className="space-y-2.5">
                 {summary.recent_logs.map((log) => (
                   <div
                     key={log.id}
-                    className="p-3 border border-[var(--ink)] bg-[var(--surface)] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    className="p-3.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] space-y-2"
                   >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 font-mono-meta text-[11px]">
-                        <span className="font-semibold uppercase">
-                          {new Date(log.worn_at).toLocaleDateString()}
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums">
+                      <span className="font-semibold text-[var(--ink)]">
+                        {new Date(log.worn_at).toLocaleDateString()}
+                      </span>
+                      <span>· {log.occasion}</span>
+                      <span className="capitalize">· Valet: {log.valet_id}</span>
+                      {log.weather_snapshot && (
+                        <span>
+                          · {log.weather_snapshot.temperature}°
+                          {log.weather_snapshot.unit}
                         </span>
-                        <span>· {log.occasion}</span>
-                        <span className="uppercase opacity-75">
-                          · Valet: {log.valet_id}
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {log.garments.map((g) => (
+                        <span
+                          key={g.id}
+                          className="text-xs px-2.5 py-1 rounded-full bg-white border border-[var(--border)] text-[var(--ink)]"
+                        >
+                          {g.name}
                         </span>
-                        {log.weather_snapshot && (
-                          <span className="opacity-75">
-                            · {log.weather_snapshot.temperature}°
-                            {log.weather_snapshot.unit}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        {log.garments.map((g) => (
-                          <span
-                            key={g.id}
-                            className="font-mono-meta text-[11px] px-2 py-0.5 border border-[var(--ink)] bg-[var(--bg)]"
-                          >
-                            {g.name}
-                          </span>
-                        ))}
-                      </div>
+                      ))}
                     </div>
                   </div>
                 ))}

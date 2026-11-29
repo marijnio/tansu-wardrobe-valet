@@ -37,18 +37,25 @@ function swatchHex(name: string): string {
   return COLOR_MAP[key] || '#9E9B93';
 }
 
+function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 export function GarmentCard({
   garment,
   onToggleLaundry,
   onEdit,
 }: GarmentCardProps) {
   const isWash = garment.laundry_status === 'needs_wash';
+  const primarySwatch = garment.colors[0]
+    ? swatchHex(garment.colors[0])
+    : '#EAE8E1';
 
   return (
-    <article className="manga-card flex flex-col justify-between overflow-hidden">
+    <article className="tansu-card flex flex-col justify-between overflow-hidden">
       <div>
-        {/* Image or editorial fabric swatch placeholder */}
-        <div className="relative aspect-[4/3] border-b border-[var(--ink)] bg-[var(--surface)] overflow-hidden">
+        {/* Image or soft fabric & swatch tile */}
+        <div className="relative aspect-[4/3] bg-[var(--surface)] overflow-hidden border-b border-[var(--border)]">
           {garment.thumb_path || garment.image_path ? (
             <img
               src={garment.thumb_path || garment.image_path || ''}
@@ -57,42 +64,45 @@ export function GarmentCard({
               loading="lazy"
             />
           ) : (
-            <div className="w-full h-full screentone-bg flex flex-col justify-between p-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono-meta text-[10px] uppercase px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--bg)]">
-                  {garment.category}
+            <div className="w-full h-full p-3.5 flex flex-col justify-between bg-[var(--bg)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-white border border-[var(--border)] text-muted font-medium">
+                  {capitalize(garment.category)}
                 </span>
-                <div className="flex -space-x-1">
+                <div className="flex items-center gap-1">
                   {garment.colors.slice(0, 3).map((c) => (
                     <span
                       key={c}
                       title={c}
-                      className="w-4 h-4 border border-[var(--ink)] inline-block"
+                      className="w-4 h-4 rounded-full border border-black/15 inline-block"
                       style={{ backgroundColor: swatchHex(c) }}
                     />
                   ))}
                 </div>
               </div>
-              <div className="font-mono-meta text-[11px] uppercase leading-tight bg-[var(--bg)]/90 border border-[var(--ink)] px-2 py-1.5">
-                {garment.fabric}
+
+              <div className="flex items-center gap-2.5 bg-white/90 rounded-xl px-3 py-2 border border-[var(--border)]">
+                <span
+                  className="w-5 h-5 rounded-md shrink-0 border border-black/10"
+                  style={{ backgroundColor: primarySwatch }}
+                />
+                <span className="text-xs text-[var(--ink)] font-medium truncate">
+                  {garment.fabric}
+                </span>
               </div>
             </div>
           )}
 
-          <div className="absolute top-2 left-2 flex flex-wrap gap-1">
-            {isWash && (
-              <span className="font-mono-meta text-[10px] uppercase px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold">
-                NEEDS WASH
-              </span>
-            )}
+          {/* Status badges */}
+          <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
             {garment.is_overworn && (
-              <span className="font-mono-meta text-[10px] uppercase px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] inline-flex items-center gap-1">
-                <AlertTriangle size={10} /> REST
+              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--ink)] text-white inline-flex items-center gap-1 font-medium">
+                <AlertTriangle size={11} /> Rest
               </span>
             )}
             {garment.is_dust_collector && (
-              <span className="font-mono-meta text-[10px] uppercase px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--bg)] inline-flex items-center gap-1">
-                <Clock size={10} /> UNWORN
+              <span className="text-xs px-2 py-0.5 rounded-full bg-white/95 border border-[var(--border)] text-[var(--ink)] inline-flex items-center gap-1 font-medium">
+                <Clock size={11} /> Unworn
               </span>
             )}
           </div>
@@ -100,43 +110,43 @@ export function GarmentCard({
           <button
             type="button"
             onClick={() => onEdit(garment)}
-            className="absolute top-2 right-2 p-1.5 border border-[var(--ink)] bg-[var(--bg)] hover:bg-[var(--surface)] cursor-pointer"
+            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 border border-[var(--border)] flex items-center justify-center text-[var(--ink)] hover:bg-white cursor-pointer shadow-xs"
             title="Edit garment"
           >
             <Pencil size={13} />
           </button>
         </div>
 
-        {/* Metadata */}
-        <div className="p-3">
-          <h3 className="font-semibold text-sm leading-snug m-0 mb-1">
+        {/* Details */}
+        <div className="p-4">
+          <h3 className="font-semibold text-sm leading-snug m-0 text-[var(--ink)]">
             {garment.name}
           </h3>
-          <p className="font-mono-meta text-[11px] opacity-80 m-0 mb-2">
-            {garment.silhouette} · {garment.fabric}
+          <p className="text-xs text-muted m-0 mt-1">
+            {capitalize(garment.silhouette)} · {garment.fabric}
           </p>
 
-          <div className="flex flex-wrap items-center gap-1.5 font-mono-meta text-[10px]">
-            <span className="px-1.5 py-0.5 border border-[var(--ink)]/30 bg-[var(--surface)]">
-              WEARS: {garment.wear_count}
+          <div className="flex flex-wrap items-center gap-1.5 mt-3 text-xs">
+            <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]">
+              {garment.wear_count} wears
             </span>
-            <span className="px-1.5 py-0.5 border border-[var(--ink)]/30 bg-[var(--surface)]">
-              CYCLE: {garment.wears_since_wash}/{garment.max_wears_before_wash}
+            <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
+              Cycle {garment.wears_since_wash}/{garment.max_wears_before_wash}
             </span>
             {garment.weather_sensitive && (
               <span
-                className="px-1.5 py-0.5 border border-[var(--ink)]/30 bg-[var(--surface)] inline-flex items-center gap-1"
+                className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted inline-flex items-center gap-1"
                 title="Protect from rain"
               >
-                <CloudRain size={10} /> DELICATE
+                <CloudRain size={11} /> Delicate
               </span>
             )}
           </div>
         </div>
       </div>
 
-      <div className="px-3 pb-3 pt-1 flex items-center justify-between gap-2">
-        <span className="font-mono-meta text-[10px] opacity-70 truncate">
+      <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
+        <span className="text-xs text-muted truncate tabular-nums">
           {garment.days_since_worn !== null && garment.days_since_worn !== undefined
             ? garment.days_since_worn === 0
               ? 'Worn today'
@@ -147,14 +157,12 @@ export function GarmentCard({
         <button
           type="button"
           onClick={() => onToggleLaundry(garment)}
-          className={`px-2 py-1 text-[11px] font-mono-meta border border-[var(--ink)] inline-flex items-center gap-1 cursor-pointer ${
-            isWash
-              ? 'bg-[var(--accent)] text-[var(--accent-ink)] font-semibold'
-              : 'bg-[var(--surface)] hover:bg-[var(--ink)] hover:text-[var(--bg)]'
+          className={`tansu-btn px-3 py-1 text-xs ${
+            isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
           }`}
         >
-          <Droplets size={11} />
-          {isWash ? 'Mark Clean' : 'Needs Wash'}
+          <Droplets size={12} />
+          {isWash ? 'Needs wash' : 'Clean'}
         </button>
       </div>
     </article>

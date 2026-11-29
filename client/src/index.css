@@ -3,11 +3,15 @@
 :root {
   --bg: #F4F3EF;
   --surface: #EAE8E1;
+  --card: #FFFFFF;
   --ink: #1A1A1A;
+  --ink-muted: color-mix(in srgb, var(--ink) 62%, transparent);
+  --border: color-mix(in srgb, var(--ink) 9%, transparent);
+  --border-strong: color-mix(in srgb, var(--ink) 16%, transparent);
   --accent: #C83E2B;
   --accent-ink: #FFFFFF;
-  --font-sans: 'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--card));
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
 }
 
 * {
@@ -25,64 +29,106 @@ body {
   transition: background-color 240ms ease, color 240ms ease;
 }
 
-.font-mono-meta {
-  font-family: var(--font-mono);
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-.manga-panel {
-  background-color: var(--surface);
-  border: 1px solid var(--ink);
-  box-shadow: 2px 2px 0 var(--ink);
-  transition: background-color 240ms ease, border-color 240ms ease, box-shadow 150ms ease, transform 150ms ease;
+.text-muted {
+  color: var(--ink-muted);
 }
 
-.manga-card {
-  background-color: var(--bg);
-  border: 1px solid var(--ink);
-  transition: background-color 240ms ease, border-color 240ms ease;
+.tansu-card {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 2px 12px rgba(17, 24, 39, 0.04);
+  transition: background-color 220ms ease, border-color 220ms ease, box-shadow 180ms ease;
 }
 
-.manga-btn {
+.tansu-modal {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  box-shadow: 0 20px 50px rgba(17, 24, 39, 0.14);
+}
+
+.tansu-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  border: 1px solid var(--ink);
+  border-radius: 9999px;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 100ms ease, box-shadow 100ms ease, background-color 180ms ease, color 180ms ease;
+  transition: opacity 150ms ease, background-color 180ms ease, color 180ms ease, transform 120ms ease, border-color 180ms ease;
 }
 
-.manga-btn:hover:not(:disabled) {
-  transform: translate(-1px, -1px);
-  box-shadow: 2px 2px 0 var(--ink);
+.tansu-btn:hover:not(:disabled) {
+  opacity: 0.92;
 }
 
-.manga-btn:active:not(:disabled) {
-  transform: translate(0, 0);
-  box-shadow: none;
+.tansu-btn:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
-.manga-btn:disabled {
+.tansu-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.manga-btn-accent {
+.tansu-btn-primary {
   background-color: var(--accent);
   color: var(--accent-ink);
+  border: 1px solid transparent;
 }
 
-.manga-btn-surface {
+.tansu-btn-secondary {
+  background-color: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+
+.tansu-btn-secondary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--surface) 75%, var(--ink) 6%);
+}
+
+.tansu-btn-ghost {
+  background-color: transparent;
+  color: var(--ink-muted);
+  border: 1px solid transparent;
+}
+
+.tansu-btn-ghost:hover:not(:disabled) {
   background-color: var(--surface);
   color: var(--ink);
 }
 
-.screentone-bg {
-  background-image: radial-gradient(color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px);
-  background-size: 8px 8px;
+.tansu-input {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+  background-color: var(--card);
+  color: var(--ink);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.hairline-b {
-  border-bottom: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+.tansu-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.valet-portrait-well {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  overflow: hidden;
+}
+
+.valet-portrait-img {
+  mix-blend-mode: multiply;
+}
+
+.soft-divider {
+  border-bottom: 1px solid var(--border);
 }

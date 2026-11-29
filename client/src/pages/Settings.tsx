@@ -131,12 +131,10 @@ export function Settings() {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      <div className="flex items-center justify-between pb-4 hairline-b">
+      <div className="flex items-center justify-between">
         <div>
-          <p className="font-mono-meta text-xs uppercase tracking-wider opacity-70 m-0">
-            PREFERENCES & SYSTEM
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight m-0 mt-0.5">
+          <p className="text-xs text-muted m-0">Preferences & system</p>
+          <h1 className="text-2xl font-semibold tracking-tight m-0 mt-0.5">
             Settings
           </h1>
         </div>
@@ -144,7 +142,7 @@ export function Settings() {
           <button
             type="button"
             onClick={handleLogout}
-            className="manga-btn manga-btn-surface px-3 py-1.5 text-xs font-mono-meta"
+            className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white"
           >
             <LogOut size={14} /> Lock / Logout
           </button>
@@ -152,9 +150,9 @@ export function Settings() {
       </div>
 
       {/* Primary Valet */}
-      <section className="manga-card p-4 space-y-3">
-        <h2 className="text-base font-bold m-0">Primary Wardrobe Valet</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+      <section className="tansu-card p-5 space-y-3.5">
+        <h2 className="text-base font-semibold m-0">Primary wardrobe valet</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {valets.map((v) => {
             const selected = settings.primary_valet_id === v.id;
             return (
@@ -166,29 +164,40 @@ export function Settings() {
                     showToast(`Primary valet set to ${v.name}.`)
                   )
                 }
-                className="text-left p-2.5 border flex items-center gap-2.5 cursor-pointer"
+                className="text-left p-3 rounded-2xl flex items-center gap-3 cursor-pointer transition-all hover:shadow-sm"
                 style={{
                   backgroundColor: v.theme.surface,
                   color: v.theme.ink,
-                  borderColor: v.theme.ink,
-                  boxShadow: selected ? `3px 3px 0 ${v.theme.accent}` : undefined,
+                  border: selected
+                    ? `2px solid ${v.theme.accent}`
+                    : '1px solid rgba(17, 24, 39, 0.08)',
                 }}
               >
-                <img
-                  src={`/api/valets/${v.id}/avatar/default`}
-                  alt={v.name}
-                  className="w-11 h-12 border shrink-0"
+                <div
+                  className="w-12 h-14 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
                   style={{
-                    borderColor: v.theme.ink,
-                    backgroundColor: v.theme.bg,
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid rgba(17, 24, 39, 0.06)',
                   }}
-                />
+                >
+                  <img
+                    src={`/api/valets/${v.id}/avatar/default`}
+                    alt={v.name}
+                    className="valet-portrait-img w-full h-full object-contain"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm uppercase">{v.name}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm flex items-center gap-1.5">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: v.theme.accent }}
+                      />
+                      {v.name}
+                    </span>
                     {selected && <Check size={14} />}
                   </div>
-                  <p className="font-mono-meta text-[10px] opacity-80 truncate m-0">
+                  <p className="text-xs opacity-70 truncate m-0 mt-0.5">
                     {v.tagline}
                   </p>
                 </div>
@@ -201,35 +210,35 @@ export function Settings() {
       {/* Location & Rotation Thresholds */}
       <form
         onSubmit={handleSaveThresholds}
-        className="manga-card p-4 space-y-4"
+        className="tansu-card p-5 space-y-4"
       >
-        <h2 className="text-base font-bold m-0">Weather & Rotation Rules</h2>
+        <h2 className="text-base font-semibold m-0">Weather & rotation rules</h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div className="sm:col-span-2 relative">
-            <label className="block font-mono-meta text-xs uppercase mb-1">
-              Weather Location (Open-Meteo)
+            <label className="block text-xs font-medium text-muted mb-1">
+              Weather location (Open-Meteo)
             </label>
             <div className="relative">
               <MapPin
                 size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
               />
               <input
                 type="text"
                 value={cityQuery}
                 onChange={(e) => void handleCitySearch(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input pl-9 pr-3.5 py-2 text-sm"
               />
             </div>
             {matches.length > 0 && (
-              <div className="absolute z-20 left-0 right-0 mt-1 border border-[var(--ink)] bg-[var(--bg)] shadow-md">
+              <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-[var(--border)] bg-white shadow-lg overflow-hidden">
                 {matches.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => void handleSelectCity(m)}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-[var(--surface)] border-b last:border-b-0 border-[var(--ink)]/20 cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 text-xs hover:bg-[var(--surface)] border-b last:border-b-0 border-[var(--border)] cursor-pointer"
                   >
                     {m.label}
                   </button>
@@ -239,13 +248,13 @@ export function Settings() {
           </div>
 
           <div>
-            <label className="block font-mono-meta text-xs uppercase mb-1">
-              Temp Unit
+            <label className="block text-xs font-medium text-muted mb-1">
+              Temperature unit
             </label>
             <select
               value={tempUnit}
               onChange={(e) => setTempUnit(e.target.value as TempUnit)}
-              className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input px-3 py-2 text-sm"
             >
               <option value="C">Celsius (°C)</option>
               <option value="F">Fahrenheit (°F)</option>
@@ -253,10 +262,10 @@ export function Settings() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div>
-            <label className="block font-mono-meta text-xs uppercase mb-1">
-              Overworn Window (days)
+            <label className="block text-xs font-medium text-muted mb-1">
+              Overworn window (days)
             </label>
             <input
               type="number"
@@ -264,12 +273,12 @@ export function Settings() {
               max={30}
               value={overwornWindow}
               onChange={(e) => setOverwornWindow(Number(e.target.value))}
-              className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input px-3.5 py-2 text-sm tabular-nums"
             />
           </div>
           <div>
-            <label className="block font-mono-meta text-xs uppercase mb-1">
-              Overworn Threshold (wears)
+            <label className="block text-xs font-medium text-muted mb-1">
+              Overworn threshold (wears)
             </label>
             <input
               type="number"
@@ -277,12 +286,12 @@ export function Settings() {
               max={14}
               value={overwornThreshold}
               onChange={(e) => setOverwornThreshold(Number(e.target.value))}
-              className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input px-3.5 py-2 text-sm tabular-nums"
             />
           </div>
           <div>
-            <label className="block font-mono-meta text-xs uppercase mb-1">
-              Dust Collector (days unworn)
+            <label className="block text-xs font-medium text-muted mb-1">
+              Unworn alert (days)
             </label>
             <input
               type="number"
@@ -290,7 +299,7 @@ export function Settings() {
               max={365}
               value={dustDays}
               onChange={(e) => setDustDays(Number(e.target.value))}
-              className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input px-3.5 py-2 text-sm tabular-nums"
             />
           </div>
         </div>
@@ -298,32 +307,34 @@ export function Settings() {
         <div className="flex justify-end">
           <button
             type="submit"
-            className="manga-btn manga-btn-accent px-4 py-2 text-xs uppercase font-mono-meta"
+            className="tansu-btn tansu-btn-primary px-5 py-2 text-xs"
           >
-            Save Preferences
+            Save preferences
           </button>
         </div>
       </form>
 
       {/* AI Backend & Data */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <section className="manga-card p-4 space-y-3">
-          <h2 className="text-base font-bold m-0 inline-flex items-center gap-2">
-            <Cpu size={16} /> AI Backend Status
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <section className="tansu-card p-5 space-y-3.5">
+          <h2 className="text-base font-semibold m-0 inline-flex items-center gap-2">
+            <Cpu size={16} className="text-muted" /> AI backend
           </h2>
-          <div className="font-mono-meta text-xs space-y-1 bg-[var(--surface)] p-3 border border-[var(--ink)]">
+          <div className="text-xs space-y-1.5 bg-[var(--bg)] p-3.5 rounded-xl border border-[var(--border)]">
             <p className="m-0">
-              PROVIDER: <strong>{settings.llm_provider}</strong>
+              <span className="text-muted">Provider:</span>{' '}
+              <strong>{settings.llm_provider}</strong>
             </p>
             <p className="m-0">
-              MODEL: <strong>{settings.llm_model}</strong>
+              <span className="text-muted">Model:</span>{' '}
+              <strong>{settings.llm_model}</strong>
             </p>
             <p className="m-0">
-              MODE:{' '}
+              <span className="text-muted">Mode:</span>{' '}
               <strong>
                 {settings.llm_configured
-                  ? 'Live LLM Connected'
-                  : 'Local Rule Fallback (no API key set)'}
+                  ? 'Live LLM connected'
+                  : 'Local rule fallback (no API key set)'}
               </strong>
             </p>
           </div>
@@ -331,16 +342,16 @@ export function Settings() {
             type="button"
             disabled={testingLlm}
             onClick={handleTestLlm}
-            className="manga-btn manga-btn-surface px-3 py-1.5 text-xs font-mono-meta"
+            className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
           >
-            {testingLlm ? 'Testing...' : 'Test LLM Connection'}
+            {testingLlm ? 'Testing...' : 'Test LLM connection'}
           </button>
           {llmTestResult && (
             <p
-              className={`font-mono-meta text-xs m-0 p-2 border border-[var(--ink)] ${
+              className={`text-xs m-0 p-3 rounded-xl border ${
                 llmTestResult.ok
-                  ? 'bg-[var(--surface)]'
-                  : 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                  ? 'bg-[var(--bg)] border-[var(--border)] text-[var(--ink)]'
+                  : 'bg-[var(--accent-soft)] border-[var(--border)] text-[var(--ink)]'
               }`}
             >
               {llmTestResult.message}
@@ -348,27 +359,29 @@ export function Settings() {
           )}
         </section>
 
-        <section className="manga-card p-4 space-y-3">
-          <h2 className="text-base font-bold m-0">Wardrobe Data & Avatars</h2>
-          <p className="text-xs opacity-80 m-0">
-            Drop custom PNG/WebP valet illustrations into{' '}
-            <code className="font-mono-meta">/data/valets/{'{id}'}/{'{state}'}.png</code>{' '}
-            on your NAS volume to replace SVG placeholders automatically.
+        <section className="tansu-card p-5 space-y-3.5">
+          <h2 className="text-base font-semibold m-0">Wardrobe data & artwork</h2>
+          <p className="text-xs text-muted leading-relaxed m-0">
+            Drop custom PNG or WebP valet illustrations into{' '}
+            <code className="px-1.5 py-0.5 rounded bg-[var(--surface)] text-[var(--ink)]">
+              /data/valets/{'{id}'}/{'{state}'}.png
+            </code>{' '}
+            on your NAS volume to replace placeholders automatically.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={handleExportJson}
-              className="manga-btn manga-btn-surface px-3 py-2 text-xs font-mono-meta"
+              className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
             >
               <Download size={14} /> Export JSON
             </button>
             <button
               type="button"
               onClick={handleSeedSample}
-              className="manga-btn manga-btn-surface px-3 py-2 text-xs font-mono-meta"
+              className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
             >
-              <Sparkles size={14} /> Load Sample Capsule
+              <Sparkles size={14} /> Load sample capsule
             </button>
           </div>
         </section>

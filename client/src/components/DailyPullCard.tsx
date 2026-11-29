@@ -10,6 +10,35 @@ interface DailyPullCardProps {
   onWearThis: (rec: OutfitRecommendation) => void;
 }
 
+const COLOR_MAP: Record<string, string> = {
+  black: '#1A1A1A',
+  'faded black': '#3A3A3A',
+  charcoal: '#424549',
+  ecru: '#EFECE2',
+  'off-white': '#F7F5EE',
+  white: '#FFFFFF',
+  bone: '#E6E1D3',
+  stone: '#C8C2B4',
+  khaki: '#B6A789',
+  sand: '#D4C3A3',
+  olive: '#5A6345',
+  moss: '#48523A',
+  indigo: '#283A5E',
+  cobalt: '#2563EB',
+  slate: '#5D6B7A',
+  terracotta: '#C85A3F',
+  tobacco: '#8D5B34',
+  brown: '#6B4423',
+  mustard: '#D4A017',
+  ochre: '#C68B2C',
+  silver: '#B8C0C8',
+};
+
+function swatchHex(colors: string[]): string {
+  const first = colors[0]?.trim().toLowerCase() ?? '';
+  return COLOR_MAP[first] || '#D9D5CC';
+}
+
 export function DailyPullCard({
   recommendation,
   index,
@@ -20,76 +49,76 @@ export function DailyPullCard({
   const garments = recommendation.garments ?? [];
 
   return (
-    <article className="manga-panel bg-[var(--bg)] p-4 flex flex-col justify-between gap-4">
+    <article className="tansu-card p-5 flex flex-col justify-between gap-4">
       <div>
-        <div className="flex items-start justify-between gap-3 pb-3 mb-3 hairline-b">
-          <div>
-            <span className="font-mono-meta text-[11px] uppercase opacity-70">
-              PULL 0{index + 1} // {recommendation.occasion}
-            </span>
-            <h3 className="text-lg font-bold tracking-tight m-0 mt-0.5">
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted tabular-nums">
+                Look {index + 1} · {garments.length} pieces
+              </span>
+              {recommendation.includes_dust_collector && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)] inline-flex items-center gap-1 font-medium">
+                  <Sparkles size={11} /> Rotation rescue
+                </span>
+              )}
+            </div>
+            <h3 className="text-base font-semibold tracking-tight m-0 mt-0.5 text-[var(--ink)]">
               {recommendation.title}
             </h3>
           </div>
-          {recommendation.includes_dust_collector && (
-            <span className="font-mono-meta text-[10px] uppercase px-2 py-0.5 border border-[var(--ink)] bg-[var(--surface)] inline-flex items-center gap-1 shrink-0">
-              <Sparkles size={11} /> RESCUE
-            </span>
-          )}
+
+          <button
+            type="button"
+            disabled={wearing || wornSuccess}
+            onClick={() => onWearThis(recommendation)}
+            className={`tansu-btn px-4 py-1.5 text-xs shrink-0 ${
+              wornSuccess ? 'tansu-btn-secondary' : 'tansu-btn-primary'
+            }`}
+          >
+            <Check size={13} />
+            {wornSuccess ? 'Worn today' : wearing ? 'Saving...' : 'Wear this'}
+          </button>
         </div>
 
-        {/* Garment strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
+        {/* Garment rows */}
+        <div className="space-y-2 mb-3.5">
           {garments.map((g) => (
             <div
               key={g.id}
-              className="border border-[var(--ink)] bg-[var(--surface)] p-2 flex items-center gap-2.5"
+              className="rounded-xl bg-[var(--bg)] border border-[var(--border)] px-3 py-2 flex items-center gap-3"
             >
               {g.thumb_path || g.image_path ? (
                 <img
                   src={g.thumb_path || g.image_path || ''}
                   alt={g.name}
-                  className="w-12 h-12 shrink-0 object-cover border border-[var(--ink)] bg-[var(--bg)]"
+                  className="w-9 h-9 shrink-0 rounded-lg object-cover border border-[var(--border)] bg-white"
                 />
               ) : (
-                <div className="w-12 h-12 shrink-0 border border-[var(--ink)] bg-[var(--bg)] screentone-bg flex items-center justify-center font-mono-meta text-[9px] uppercase text-center px-1">
-                  {g.category}
-                </div>
+                <span
+                  className="w-9 h-9 shrink-0 rounded-lg border border-black/10"
+                  style={{ backgroundColor: swatchHex(g.colors) }}
+                  title={g.category}
+                />
               )}
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold truncate m-0">{g.name}</p>
-                <p className="font-mono-meta text-[10px] opacity-75 truncate m-0 mt-0.5">
+                <p className="text-xs font-medium truncate m-0 text-[var(--ink)]">
+                  {g.name}
+                </p>
+                <p className="text-xs text-muted truncate m-0 mt-0.5 capitalize">
                   {g.silhouette} · {g.fabric}
                 </p>
-                <p className="font-mono-meta text-[10px] opacity-65 m-0">
-                  Wears: {g.wear_count}
-                </p>
               </div>
+              <span className="text-xs text-muted tabular-nums shrink-0">
+                {g.wear_count}×
+              </span>
             </div>
           ))}
         </div>
 
-        <p className="text-sm leading-relaxed m-0 opacity-95">
+        <p className="text-xs leading-relaxed m-0 text-muted">
           {recommendation.briefing}
         </p>
-      </div>
-
-      <div className="pt-2 flex items-center justify-between gap-3">
-        <span className="font-mono-meta text-[11px] opacity-70">
-          {garments.length} clean pieces
-        </span>
-
-        <button
-          type="button"
-          disabled={wearing || wornSuccess}
-          onClick={() => onWearThis(recommendation)}
-          className={`manga-btn px-4 py-2 text-xs uppercase tracking-wide ${
-            wornSuccess ? 'manga-btn-surface' : 'manga-btn-accent'
-          }`}
-        >
-          <Check size={14} />
-          {wornSuccess ? 'Logged Today' : wearing ? 'Logging...' : 'Wear This'}
-        </button>
       </div>
     </article>
   );

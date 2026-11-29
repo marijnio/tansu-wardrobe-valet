@@ -11,11 +11,11 @@ interface ValetAvatarPanelProps {
 }
 
 const STATE_LABELS: Record<AvatarState, string> = {
-  default: 'READY',
-  weather_rain: 'RAIN WATCH',
-  laundry_alert: 'LAUNDRY ALERT',
-  approved: 'APPROVED',
-  judging: 'INSPECTING',
+  default: 'On duty',
+  weather_rain: 'Rain watch',
+  laundry_alert: 'Laundry reminder',
+  approved: 'Recommended',
+  judging: 'Closet check',
 };
 
 export function ValetAvatarPanel({
@@ -29,37 +29,35 @@ export function ValetAvatarPanel({
   const src = `/api/valets/${valet.id}/avatar/${state}`;
 
   return (
-    <div className="manga-panel p-3 sm:p-4 flex flex-col sm:flex-row gap-3 sm:gap-4 items-start">
+    <div className="tansu-card p-4 sm:p-5 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
       <div
-        className={`relative shrink-0 border border-[var(--ink)] bg-[var(--bg)] overflow-hidden ${
-          compact ? 'w-20 h-21' : 'w-24 h-25 sm:w-28 sm:h-30'
+        className={`valet-portrait-well shrink-0 flex items-center justify-center ${
+          compact ? 'w-20 h-24 p-1.5' : 'w-24 h-28 sm:w-28 sm:h-32 p-2'
         }`}
       >
         <img
           src={src}
-          alt={`${valet.name} — ${state}`}
-          className="w-full h-full object-cover block"
+          alt={`${valet.name} (${state})`}
+          className="valet-portrait-img w-full h-full object-contain block"
         />
       </div>
 
-      <div className="flex-1 min-w-0 w-full">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 hairline-b">
-          <div className="flex items-center gap-2">
-            <span className="font-bold tracking-tight text-base sm:text-lg uppercase">
+      <div className="flex-1 min-w-0 w-full text-center sm:text-left">
+        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2 pb-2.5 mb-2.5 soft-divider">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-base text-[var(--ink)]">
               {valet.name}
             </span>
-            <span className="font-mono-meta text-[11px] px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--bg)]">
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-muted">
               {tag || STATE_LABELS[state]}
             </span>
           </div>
-          <span className="font-mono-meta text-[11px] opacity-75">
-            {valet.tagline}
-          </span>
+          <span className="text-xs text-muted">{valet.tagline}</span>
         </div>
 
         {briefing && (
-          <p className="text-sm sm:text-[15px] leading-relaxed m-0">
-            “{briefing}”
+          <p className="text-sm sm:text-[15px] leading-relaxed text-[var(--ink)] m-0">
+            {briefing}
           </p>
         )}
 

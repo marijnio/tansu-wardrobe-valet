@@ -1,37 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 168" width="160" height="168" role="img" aria-label="Serge (weather_rain)">
-  <defs>
-    <pattern id="dots-serge-weather_rain" width="8" height="8" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#121212" fill-opacity="0.14"/>
-    </pattern>
-  </defs>
-  <rect x="0" y="0" width="160" height="168" fill="#F9F9F7"/>
-  <rect x="8" y="8" width="144" height="152" fill="url(#dots-serge-weather_rain)" stroke="#121212" stroke-width="2"/>
-  <path d="M16 144 L144 144" stroke="#9A8455" stroke-width="4" opacity="0.35"/>
+  <circle cx="80" cy="84" r="64" fill="#9A8455" fill-opacity="0.08"/>
   <!-- Neck & Outfit -->
-  <rect x="70" y="96" width="20" height="20" fill="#F9F9F7" stroke="#121212" stroke-width="2.2"/>
-  <path d="M34 168 L42 114 L66 106 L80 142 L94 106 L118 114 L126 168 Z" fill="#121212" stroke="#121212" stroke-width="2"/><polygon points="66,106 80,142 94,106" fill="#F9F9F7" stroke="#121212" stroke-width="2"/><polygon points="77,114 83,114 84,148 80,154 76,148" fill="#9A8455"/><path d="M58 108 L68 134 L76 132 M102 108 L92 134 L84 132" fill="none" stroke="#ECECE8" stroke-width="2"/>
+  <rect x="70" y="96" width="20" height="20" fill="#F9F9F7" stroke="#121212" stroke-width="1.8"/>
+  <path d="M34 168 L42 114 L66 106 L80 142 L94 106 L118 114 L126 168 Z" fill="#121212" stroke="#121212" stroke-width="1.6"/><polygon points="66,106 80,142 94,106" fill="#F9F9F7" stroke="#121212" stroke-width="1.5"/><polygon points="77,114 83,114 84,148 80,154 76,148" fill="#9A8455"/><path d="M58 108 L68 134 L76 132 M102 108 L92 134 L84 132" fill="none" stroke="#ECECE8" stroke-width="1.6" stroke-linecap="round"/>
   <!-- Head -->
-  <path d="M56 64 C56 44, 104 44, 104 64 L104 82 C104 97, 92 105, 80 105 C68 105, 56 97, 56 82 Z" fill="#F9F9F7" stroke="#121212" stroke-width="2.5"/>
+  <path d="M56 64 C56 44, 104 44, 104 64 L104 82 C104 97, 92 105, 80 105 C68 105, 56 97, 56 82 Z" fill="#F9F9F7" stroke="#121212" stroke-width="1.9"/>
   <!-- Ears -->
-  <path d="M56 72 C51 72, 51 84, 56 84" fill="#F9F9F7" stroke="#121212" stroke-width="2.2"/>
-  <path d="M104 72 C109 72, 109 84, 104 84" fill="#F9F9F7" stroke="#121212" stroke-width="2.2"/>
+  <path d="M56 72 C51 72, 51 84, 56 84" fill="#F9F9F7" stroke="#121212" stroke-width="1.8"/>
+  <path d="M104 72 C109 72, 109 84, 104 84" fill="#F9F9F7" stroke="#121212" stroke-width="1.8"/>
   <!-- Face -->
-  <path d="M63 67 L74 69 M86 69 L97 67" stroke="#121212" stroke-width="2"/>
-  <line x1="65" y1="74" x2="73" y2="74" stroke="#121212" stroke-width="2.4"/><line x1="87" y1="74" x2="95" y2="74" stroke="#121212" stroke-width="2.4"/><circle cx="69" cy="76" r="2" fill="#121212"/><circle cx="91" cy="76" r="2" fill="#121212"/>
+  <path d="M63 67 L74 69 M86 69 L97 67" stroke="#121212" stroke-width="1.6" stroke-linecap="round"/>
+  <line x1="65" y1="74" x2="73" y2="74" stroke="#121212" stroke-width="2" stroke-linecap="round"/><line x1="87" y1="74" x2="95" y2="74" stroke="#121212" stroke-width="2" stroke-linecap="round"/><circle cx="69" cy="76" r="1.8" fill="#121212"/><circle cx="91" cy="76" r="1.8" fill="#121212"/>
   
-  <path d="M80 77 L78 85 L82 86" fill="none" stroke="#121212" stroke-width="1.8" stroke-linecap="round"/>
-  <path d="M74 92 L86 92" stroke="#121212" stroke-width="2.2"/>
+  <path d="M80 77 L78 85 L82 86" fill="none" stroke="#121212" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M74 92 L86 92" stroke="#121212" stroke-width="1.8" stroke-linecap="round"/>
   <!-- Hair & Headwear -->
-  <path d="M54 70 C52 36, 108 32, 106 68 C100 48, 84 44, 66 52 L58 64 Z" fill="#121212"/><path d="M62 44 L98 40" stroke="#ECECE8" stroke-width="1.5"/>
+  <path d="M54 70 C52 36, 108 32, 106 68 C100 48, 84 44, 66 52 L58 64 Z" fill="#121212"/><path d="M62 44 L98 40" stroke="#ECECE8" stroke-width="1.4"/>
   
-  <!-- Manga State Overlay -->
-  <g stroke="#9A8455" stroke-width="2" stroke-linecap="round" opacity="0.85">
-          <line x1="20" y1="18" x2="14" y2="34"/><line x1="34" y1="26" x2="28" y2="42"/>
-          <line x1="138" y1="20" x2="132" y2="36"/><line x1="146" y1="42" x2="140" y2="58"/>
-          <line x1="24" y1="84" x2="18" y2="100"/>
+  <!-- Subtle State Cue -->
+  <g stroke="#9A8455" stroke-width="1.6" stroke-linecap="round" opacity="0.65">
+          <line x1="22" y1="22" x2="18" y2="34"/><line x1="36" y1="30" x2="32" y2="42"/>
+          <line x1="136" y1="24" x2="132" y2="36"/><line x1="142" y1="46" x2="138" y2="58"/>
         </g>
-        <rect x="108" y="12" width="40" height="16" fill="#121212"/><text x="128" y="23" font-family="monospace" font-size="9" font-weight="bold" fill="#FFFFFF" text-anchor="middle">RAIN</text>
-  <!-- Panel Tag -->
-  <rect x="12" y="12" width="42" height="15" fill="#ECECE8" stroke="#121212" stroke-width="1.5"/>
-  <text x="33" y="22.5" font-family="monospace" font-size="8.5" font-weight="bold" fill="#121212" text-anchor="middle">SG-05</text>
 </svg>

@@ -9,6 +9,10 @@ import { GarmentCard } from '../components/GarmentCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
 import { useValet } from '../context/ValetContext';
 
+function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 export function ClosetLedger() {
   const { activeValet, refreshCareBadge, showToast } = useValet();
   const [garments, setGarments] = useState<Garment[]>([]);
@@ -67,54 +71,52 @@ export function ClosetLedger() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 hairline-b">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <p className="font-mono-meta text-xs uppercase tracking-wider opacity-70 m-0">
-            THE CLOSET LEDGER
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight m-0 mt-0.5">
-            Inventory ({garments.length})
+          <p className="text-xs text-muted m-0">Your wardrobe</p>
+          <h1 className="text-2xl font-semibold tracking-tight m-0 mt-0.5 tabular-nums">
+            Closet ({garments.length})
           </h1>
         </div>
 
         <button
           type="button"
           onClick={() => setModalGarment(null)}
-          className="manga-btn manga-btn-accent px-4 py-2 text-xs uppercase tracking-wider self-start sm:self-auto"
+          className="tansu-btn tansu-btn-primary px-4 py-2 text-xs self-start sm:self-auto"
         >
-          <Plus size={15} /> Log Piece
+          <Plus size={14} /> Add piece
         </button>
       </div>
 
       {/* Filters */}
       <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search
               size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
             />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search name, fabric, color..."
-              className="w-full pl-9 pr-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+              className="tansu-input pl-9 pr-3.5 py-2 text-sm"
             />
           </div>
 
           <select
             value={filterMode}
             onChange={(e) => setFilterMode(e.target.value)}
-            className="px-3 py-2 border border-[var(--ink)] bg-[var(--surface)] font-mono-meta text-xs uppercase"
+            className="tansu-input sm:w-48 px-3.5 py-2 text-xs font-medium"
           >
-            <option value="all">All Statuses</option>
-            <option value="clean">Clean Only</option>
-            <option value="needs_wash">Needs Wash</option>
-            <option value="overworn">Overworn / Resting</option>
-            <option value="dust_collector">Dust Collectors</option>
+            <option value="all">All statuses</option>
+            <option value="clean">Clean only</option>
+            <option value="needs_wash">Needs wash</option>
+            <option value="overworn">Needs rest</option>
+            <option value="dust_collector">Unworn pieces</option>
           </select>
         </div>
 
@@ -124,13 +126,13 @@ export function ClosetLedger() {
               key={cat}
               type="button"
               onClick={() => setCategory(cat)}
-              className={`px-3 py-1.5 text-xs font-mono-meta uppercase border border-[var(--ink)] cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                 category === cat
-                  ? 'bg-[var(--ink)] text-[var(--bg)] font-semibold'
-                  : 'bg-[var(--surface)] hover:bg-[var(--bg)]'
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                  : 'bg-white border border-[var(--border)] text-muted hover:text-[var(--ink)]'
               }`}
             >
-              {cat}
+              {capitalize(cat)}
             </button>
           ))}
         </div>
@@ -138,20 +140,20 @@ export function ClosetLedger() {
 
       {/* Grid */}
       {loading ? (
-        <div className="manga-card p-8 text-center font-mono-meta text-sm">
-          {activeValet?.microcopy.loading ?? 'Loading ledger...'}
+        <div className="tansu-card p-8 text-center text-sm text-muted">
+          {activeValet?.microcopy.loading ?? 'Loading wardrobe...'}
         </div>
       ) : garments.length === 0 ? (
-        <div className="manga-panel bg-[var(--surface)] p-8 text-center space-y-3">
-          <p className="text-sm m-0">
+        <div className="tansu-card p-8 text-center space-y-3">
+          <p className="text-sm text-muted m-0">
             {activeValet?.microcopy.empty_closet ?? 'No matching garments.'}
           </p>
           <button
             type="button"
             onClick={() => setModalGarment(null)}
-            className="manga-btn manga-btn-accent px-4 py-2 text-xs uppercase"
+            className="tansu-btn tansu-btn-primary px-4 py-2 text-xs"
           >
-            <Plus size={14} /> Add First Piece
+            <Plus size={14} /> Add first piece
           </button>
         </div>
       ) : (

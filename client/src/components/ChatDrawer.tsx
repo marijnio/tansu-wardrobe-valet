@@ -26,6 +26,12 @@ import { ValetAvatarPanel } from './ValetAvatarPanel';
 
 type DrawerTab = 'chat' | 'packing' | 'purchase';
 
+const VERDICT_LABELS: Record<PurchaseCheckResponse['verdict'], string> = {
+  PASS_DUPLICATE: 'Skip — duplicate',
+  CONSIDER: 'Consider carefully',
+  GENUINE_GAP: 'Genuine gap',
+};
+
 export function ChatDrawer() {
   const { chatOpen, setChatOpen, activeValet, setCallInModalOpen, showToast } =
     useValet();
@@ -81,7 +87,7 @@ export function ChatDrawer() {
           const created = await api.createChatSession({
             valet_id: activeValet.id,
             mode: 'chat',
-            title: `${activeValet.name} Consult`,
+            title: `${activeValet.name} consult`,
           });
           if (!cancelled) {
             setSessions([created.session]);
@@ -104,7 +110,7 @@ export function ChatDrawer() {
     const created = await api.createChatSession({
       valet_id: activeValet.id,
       mode: 'chat',
-      title: `${activeValet.name} Consult`,
+      title: `${activeValet.name} consult`,
     });
     setSessions((prev) => [created.session, ...prev]);
     setActiveSession(created.session);
@@ -216,37 +222,40 @@ export function ChatDrawer() {
     [...messages].reverse().find((m) => m.role === 'assistant')?.avatar_state ??
     'default';
 
+  const portraitState =
+    tab === 'purchase' && purchaseResult
+      ? purchaseResult.avatar_state
+      : tab === 'packing' && packingResult
+      ? packingResult.avatar_state
+      : lastAssistantState;
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/45">
-      <div className="w-full max-w-xl bg-[var(--bg)] border-l border-[var(--ink)] h-full flex flex-col">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-xs">
+      <div className="w-full max-w-xl bg-[var(--bg)] border-l border-[var(--border)] h-full flex flex-col shadow-2xl">
         {/* Drawer Header */}
-        <div className="p-4 border-b border-[var(--ink)] bg-[var(--surface)] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={`/api/valets/${activeValet.id}/avatar/${
-                tab === 'purchase' && purchaseResult
-                  ? purchaseResult.avatar_state
-                  : tab === 'packing' && packingResult
-                  ? packingResult.avatar_state
-                  : lastAssistantState
-              }`}
-              alt={activeValet.name}
-              className="w-10 h-11 border border-[var(--ink)] bg-[var(--bg)] shrink-0"
-            />
+        <div className="px-4 py-3.5 border-b border-[var(--border)] bg-white flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="valet-portrait-well w-11 h-12 shrink-0 p-1 flex items-center justify-center">
+              <img
+                src={`/api/valets/${activeValet.id}/avatar/${portraitState}`}
+                alt={activeValet.name}
+                className="valet-portrait-img w-full h-full object-contain"
+              />
+            </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-bold uppercase text-sm">
+                <span className="font-semibold text-sm text-[var(--ink)]">
                   {activeValet.name}
                 </span>
                 <button
                   type="button"
                   onClick={() => setCallInModalOpen(true)}
-                  className="font-mono-meta text-[10px] underline cursor-pointer opacity-75 hover:opacity-100"
+                  className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface)] text-muted hover:text-[var(--ink)] cursor-pointer"
                 >
-                  Switch / Call In
+                  Switch
                 </button>
               </div>
-              <p className="font-mono-meta text-[11px] opacity-75 truncate m-0">
+              <p className="text-xs text-muted truncate m-0 mt-0.5">
                 {activeValet.tagline}
               </p>
             </div>
@@ -255,47 +264,49 @@ export function ChatDrawer() {
           <button
             type="button"
             onClick={() => setChatOpen(false)}
-            className="manga-btn manga-btn-surface p-1.5"
+            className="tansu-btn tansu-btn-secondary p-2"
             aria-label="Close drawer"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-3 border-b border-[var(--ink)] bg-[var(--bg)]">
-          {(
-            [
-              { id: 'chat', label: 'Valet Chat', Icon: MessageSquare },
-              { id: 'packing', label: 'Packing Mode', Icon: Luggage },
-              { id: 'purchase', label: 'Buy Check?', Icon: ShoppingBag },
-            ] as const
-          ).map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`py-2.5 px-2 text-xs font-mono-meta uppercase flex items-center justify-center gap-1.5 border-r last:border-r-0 border-[var(--ink)] cursor-pointer ${
-                tab === id
-                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] font-semibold'
-                  : 'bg-[var(--bg)] hover:bg-[var(--surface)]'
-              }`}
-            >
-              <Icon size={13} />
-              <span>{label}</span>
-            </button>
-          ))}
+        <div className="px-4 py-2.5 border-b border-[var(--border)] bg-white">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+            {(
+              [
+                { id: 'chat', label: 'Chat', Icon: MessageSquare },
+                { id: 'packing', label: 'Packing', Icon: Luggage },
+                { id: 'purchase', label: 'Buy check?', Icon: ShoppingBag },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`py-1.5 px-2 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  tab === id
+                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                    : 'text-muted hover:text-[var(--ink)]'
+                }`}
+              >
+                <Icon size={13} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Tab Content */}
         {tab === 'chat' && (
           <div className="flex-1 flex flex-col min-h-0">
             {/* Session Strip */}
-            <div className="px-3 py-2 border-b border-[var(--ink)]/20 flex items-center gap-2 overflow-x-auto bg-[var(--surface)]/50">
+            <div className="px-4 py-2 border-b border-[var(--border)] flex items-center gap-1.5 overflow-x-auto bg-white/60">
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="font-mono-meta text-[11px] px-2 py-1 border border-[var(--ink)] bg-[var(--bg)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                className="text-xs px-2.5 py-1 rounded-full border border-[var(--border-strong)] bg-white inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-[var(--surface)]"
               >
                 <Plus size={12} /> New
               </button>
@@ -304,10 +315,10 @@ export function ChatDrawer() {
                   key={s.id}
                   type="button"
                   onClick={() => handleSelectSession(s)}
-                  className={`font-mono-meta text-[11px] px-2 py-1 border border-[var(--ink)] truncate max-w-[140px] shrink-0 cursor-pointer ${
+                  className={`text-xs px-3 py-1 rounded-full truncate max-w-[150px] shrink-0 cursor-pointer ${
                     activeSession?.id === s.id
-                      ? 'bg-[var(--ink)] text-[var(--bg)]'
-                      : 'bg-[var(--bg)]'
+                      ? 'bg-[var(--ink)] text-white font-medium'
+                      : 'bg-white border border-[var(--border)] text-muted'
                   }`}
                 >
                   {s.title}
@@ -318,8 +329,8 @@ export function ChatDrawer() {
             {/* Messages */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.length === 0 && (
-                <div className="p-4 border border-[var(--ink)] bg-[var(--surface)] text-sm">
-                  <p className="m-0 mb-2 font-medium">
+                <div className="tansu-card p-4 text-sm space-y-3">
+                  <p className="m-0 font-medium text-[var(--ink)]">
                     Ask {activeValet.name} anything grounded in your real closet:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
@@ -332,7 +343,7 @@ export function ChatDrawer() {
                         key={prompt}
                         type="button"
                         onClick={() => setInput(prompt)}
-                        className="text-left text-xs font-mono-meta px-2.5 py-1.5 border border-[var(--ink)] bg-[var(--bg)] cursor-pointer hover:bg-[var(--accent)] hover:text-[var(--accent-ink)]"
+                        className="text-left text-xs px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] cursor-pointer hover:bg-[var(--surface)]"
                       >
                         {prompt}
                       </button>
@@ -349,22 +360,25 @@ export function ChatDrawer() {
                   }`}
                 >
                   <div
-                    className={`max-w-[88%] p-3 border border-[var(--ink)] text-sm leading-relaxed ${
+                    className={`max-w-[88%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${
                       m.role === 'user'
-                        ? 'bg-[var(--ink)] text-[var(--bg)]'
-                        : 'bg-[var(--surface)] text-[var(--ink)]'
+                        ? 'bg-[var(--ink)] text-white'
+                        : 'bg-white border border-[var(--border)] text-[var(--ink)] shadow-xs'
                     }`}
                   >
                     <p className="m-0 whitespace-pre-wrap">{m.content}</p>
                     {m.referenced_garments &&
                       m.referenced_garments.length > 0 && (
-                        <div className="mt-2 pt-2 border-t border-[var(--ink)]/20 flex flex-wrap gap-1.5">
+                        <div className="mt-2.5 pt-2.5 border-t border-[var(--border)] flex flex-wrap gap-1.5">
                           {m.referenced_garments.map((g) => (
                             <span
                               key={g.id}
-                              className="font-mono-meta text-[10px] px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--bg)] text-[var(--ink)]"
+                              className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]"
                             >
-                              {g.name} ({g.laundry_status === 'needs_wash' ? 'wash' : 'clean'})
+                              {g.name} ·{' '}
+                              {g.laundry_status === 'needs_wash'
+                                ? 'Needs wash'
+                                : 'Clean'}
                             </span>
                           ))}
                         </div>
@@ -373,7 +387,7 @@ export function ChatDrawer() {
                 </div>
               ))}
               {sending && (
-                <p className="font-mono-meta text-xs opacity-75 m-0">
+                <p className="text-xs text-muted m-0">
                   {activeValet.microcopy.loading}
                 </p>
               )}
@@ -382,19 +396,20 @@ export function ChatDrawer() {
             {/* Input */}
             <form
               onSubmit={handleSend}
-              className="p-3 border-t border-[var(--ink)] bg-[var(--surface)] flex gap-2"
+              className="p-3.5 border-t border-[var(--border)] bg-white flex gap-2"
             >
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={`Ask ${activeValet.name}...`}
-                className="flex-1 px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                className="tansu-input flex-1 px-3.5 py-2 text-sm"
               />
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
-                className="manga-btn manga-btn-accent px-4 py-2 text-sm"
+                className="tansu-btn tansu-btn-primary px-4 py-2 text-sm"
+                aria-label="Send"
               >
                 <Send size={15} />
               </button>
@@ -404,17 +419,17 @@ export function ChatDrawer() {
 
         {tab === 'packing' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            <p className="text-xs font-mono-meta opacity-80 m-0">
+            <p className="text-xs text-muted m-0">
               {activeValet.microcopy.packing_intro}
             </p>
 
             <form
               onSubmit={handlePackingSubmit}
-              className="manga-card p-3.5 space-y-3 bg-[var(--surface)]"
+              className="tansu-card p-4 space-y-3"
             >
               <div className="relative">
-                <label className="block font-mono-meta text-xs uppercase mb-1">
-                  Destination City
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Destination city
                 </label>
                 <input
                   type="text"
@@ -422,10 +437,10 @@ export function ChatDrawer() {
                   value={destination}
                   onChange={(e) => void handleSearchDestination(e.target.value)}
                   placeholder="e.g. Kyoto, Japan"
-                  className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                  className="tansu-input px-3.5 py-2 text-sm"
                 />
                 {destMatches.length > 0 && (
-                  <div className="absolute z-10 left-0 right-0 mt-1 border border-[var(--ink)] bg-[var(--bg)] shadow-md">
+                  <div className="absolute z-10 left-0 right-0 mt-1 rounded-xl border border-[var(--border)] bg-white shadow-lg overflow-hidden">
                     {destMatches.map((loc) => (
                       <button
                         key={loc.id}
@@ -438,7 +453,7 @@ export function ChatDrawer() {
                           });
                           setDestMatches([]);
                         }}
-                        className="w-full text-left px-3 py-2 text-xs hover:bg-[var(--surface)] border-b last:border-b-0 border-[var(--ink)]/20 cursor-pointer"
+                        className="w-full text-left px-3.5 py-2 text-xs hover:bg-[var(--surface)] border-b last:border-b-0 border-[var(--border)] cursor-pointer"
                       >
                         {loc.label}
                       </button>
@@ -449,8 +464,8 @@ export function ChatDrawer() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-mono-meta text-xs uppercase mb-1">
-                    Trip Days
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Trip days
                   </label>
                   <input
                     type="number"
@@ -458,18 +473,18 @@ export function ChatDrawer() {
                     max={21}
                     value={days}
                     onChange={(e) => setDays(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                    className="tansu-input px-3.5 py-2 text-sm tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block font-mono-meta text-xs uppercase mb-1">
-                    Occasion / Pace
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Occasion / pace
                   </label>
                   <input
                     type="text"
                     value={tripOccasion}
                     onChange={(e) => setTripOccasion(e.target.value)}
-                    className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                    className="tansu-input px-3.5 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -477,9 +492,9 @@ export function ChatDrawer() {
               <button
                 type="submit"
                 disabled={packingBusy}
-                className="manga-btn manga-btn-accent w-full py-2 text-xs uppercase tracking-wider"
+                className="tansu-btn tansu-btn-primary w-full py-2.5 text-xs"
               >
-                {packingBusy ? activeValet.microcopy.loading : 'Build Capsule List'}
+                {packingBusy ? activeValet.microcopy.loading : 'Build capsule list'}
               </button>
             </form>
 
@@ -489,20 +504,20 @@ export function ChatDrawer() {
                   valet={activeValet}
                   state={packingResult.avatar_state}
                   briefing={packingResult.briefing}
-                  tag={`${packingResult.days}D CAPSULE`}
+                  tag={`${packingResult.days}d capsule`}
                   compact
                 >
-                  <p className="font-mono-meta text-[11px] opacity-75 mt-2 mb-0">
+                  <p className="text-xs text-muted mt-2 mb-0">
                     {packingResult.weather_summary}
                   </p>
                 </ValetAvatarPanel>
 
                 <div>
-                  <h4 className="font-mono-meta text-xs uppercase mb-2">
+                  <h4 className="text-xs font-semibold text-muted mb-2 tabular-nums">
                     Checklist ({checkedIds.size}/
                     {packingResult.packing_items.length} packed)
                   </h4>
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {packingResult.packing_items.map(({ garment, reason }) => {
                       const packed = checkedIds.has(garment.id);
                       return (
@@ -510,31 +525,29 @@ export function ChatDrawer() {
                           key={garment.id}
                           type="button"
                           onClick={() => togglePacked(garment.id)}
-                          className={`w-full text-left p-2.5 border border-[var(--ink)] flex items-start gap-2.5 cursor-pointer ${
-                            packed
-                              ? 'bg-[var(--surface)] opacity-65'
-                              : 'bg-[var(--bg)]'
+                          className={`w-full text-left p-3 rounded-xl border border-[var(--border)] flex items-start gap-3 cursor-pointer transition-opacity ${
+                            packed ? 'bg-[var(--surface)] opacity-65' : 'bg-white'
                           }`}
                         >
                           {packed ? (
                             <CheckSquare size={16} className="mt-0.5 shrink-0" />
                           ) : (
-                            <Square size={16} className="mt-0.5 shrink-0" />
+                            <Square size={16} className="mt-0.5 shrink-0 text-muted" />
                           )}
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`text-sm font-semibold ${
+                                className={`text-sm font-medium ${
                                   packed ? 'line-through' : ''
                                 }`}
                               >
                                 {garment.name}
                               </span>
-                              <span className="font-mono-meta text-[10px] uppercase">
+                              <span className="text-xs text-muted capitalize">
                                 {garment.category}
                               </span>
                             </div>
-                            <p className="font-mono-meta text-[11px] opacity-75 m-0 mt-0.5">
+                            <p className="text-xs text-muted m-0 mt-0.5">
                               {reason}
                             </p>
                           </div>
@@ -546,19 +559,17 @@ export function ChatDrawer() {
 
                 {packingResult.day_plans.length > 0 && (
                   <div>
-                    <h4 className="font-mono-meta text-xs uppercase mb-2">
-                      Day Combinations
+                    <h4 className="text-xs font-semibold text-muted mb-2">
+                      Day combinations
                     </h4>
                     <div className="space-y-2">
                       {packingResult.day_plans.map((dp) => (
                         <div
                           key={dp.day}
-                          className="p-2.5 border border-[var(--ink)] bg-[var(--surface)] text-xs"
+                          className="p-3 rounded-xl border border-[var(--border)] bg-white text-xs"
                         >
-                          <span className="font-mono-meta font-semibold uppercase">
-                            {dp.label}:
-                          </span>{' '}
-                          {dp.notes}
+                          <span className="font-semibold">{dp.label}:</span>{' '}
+                          <span className="text-muted">{dp.notes}</span>
                         </div>
                       ))}
                     </div>
@@ -571,17 +582,17 @@ export function ChatDrawer() {
 
         {tab === 'purchase' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            <p className="text-xs font-mono-meta opacity-80 m-0">
+            <p className="text-xs text-muted m-0">
               {activeValet.microcopy.purchase_intro}
             </p>
 
             <form
               onSubmit={handlePurchaseSubmit}
-              className="manga-card p-3.5 space-y-3 bg-[var(--surface)]"
+              className="tansu-card p-4 space-y-3"
             >
               <div>
-                <label className="block font-mono-meta text-xs uppercase mb-1">
-                  Piece You’re Considering *
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Piece you’re considering *
                 </label>
                 <input
                   type="text"
@@ -589,13 +600,13 @@ export function ChatDrawer() {
                   value={itemName}
                   onChange={(e) => setItemName(e.target.value)}
                   placeholder="e.g. Olive Canvas Work Jacket"
-                  className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                  className="tansu-input px-3.5 py-2 text-sm"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-mono-meta text-xs uppercase mb-1">
+                  <label className="block text-xs font-medium text-muted mb-1">
                     Category
                   </label>
                   <select
@@ -603,7 +614,7 @@ export function ChatDrawer() {
                     onChange={(e) =>
                       setItemCategory(e.target.value as GarmentCategory)
                     }
-                    className="w-full px-2.5 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                    className="tansu-input px-3 py-2 text-sm capitalize"
                   >
                     {GARMENT_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -613,7 +624,7 @@ export function ChatDrawer() {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-mono-meta text-xs uppercase mb-1">
+                  <label className="block text-xs font-medium text-muted mb-1">
                     Silhouette
                   </label>
                   <select
@@ -621,7 +632,7 @@ export function ChatDrawer() {
                     onChange={(e) =>
                       setItemSilhouette(e.target.value as GarmentSilhouette)
                     }
-                    className="w-full px-2.5 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                    className="tansu-input px-3 py-2 text-sm capitalize"
                   >
                     {GARMENT_SILHOUETTES.map((s) => (
                       <option key={s} value={s}>
@@ -634,7 +645,7 @@ export function ChatDrawer() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-mono-meta text-xs uppercase mb-1">
+                  <label className="block text-xs font-medium text-muted mb-1">
                     Fabric
                   </label>
                   <input
@@ -642,11 +653,11 @@ export function ChatDrawer() {
                     value={itemFabric}
                     onChange={(e) => setItemFabric(e.target.value)}
                     placeholder="e.g. 12oz duck canvas"
-                    className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                    className="tansu-input px-3.5 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block font-mono-meta text-xs uppercase mb-1">
+                  <label className="block text-xs font-medium text-muted mb-1">
                     Color
                   </label>
                   <input
@@ -654,13 +665,13 @@ export function ChatDrawer() {
                     value={itemColor}
                     onChange={(e) => setItemColor(e.target.value)}
                     placeholder="e.g. olive"
-                    className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                    className="tansu-input px-3.5 py-2 text-sm"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-mono-meta text-xs uppercase mb-1">
+                <label className="block text-xs font-medium text-muted mb-1">
                   Why you want it (optional)
                 </label>
                 <input
@@ -668,18 +679,18 @@ export function ChatDrawer() {
                   value={itemNotes}
                   onChange={(e) => setItemNotes(e.target.value)}
                   placeholder="e.g. Need a rain-safe outer layer"
-                  className="w-full px-3 py-2 border border-[var(--ink)] bg-[var(--bg)] text-sm"
+                  className="tansu-input px-3.5 py-2 text-sm"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={purchaseBusy}
-                className="manga-btn manga-btn-accent w-full py-2 text-xs uppercase tracking-wider"
+                className="tansu-btn tansu-btn-primary w-full py-2.5 text-xs"
               >
                 {purchaseBusy
                   ? activeValet.microcopy.loading
-                  : 'Check Against My Closet'}
+                  : 'Check against my closet'}
               </button>
             </form>
 
@@ -689,34 +700,34 @@ export function ChatDrawer() {
                   valet={activeValet}
                   state={purchaseResult.avatar_state}
                   briefing={purchaseResult.reasoning}
-                  tag={purchaseResult.verdict.replace('_', ' ')}
+                  tag={VERDICT_LABELS[purchaseResult.verdict]}
                   compact
                 >
-                  <p className="font-bold text-sm mt-2 mb-0">
+                  <p className="font-semibold text-sm mt-2 mb-0">
                     {purchaseResult.headline}
                   </p>
                 </ValetAvatarPanel>
 
                 {purchaseResult.similar_garments.length > 0 && (
                   <div>
-                    <h4 className="font-mono-meta text-xs uppercase mb-2">
-                      Already Hanging in Your Closet
+                    <h4 className="text-xs font-semibold text-muted mb-2">
+                      Already in your closet
                     </h4>
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {purchaseResult.similar_garments.map((g) => (
                         <div
                           key={g.id}
-                          className="p-2.5 border border-[var(--ink)] bg-[var(--surface)] flex items-center justify-between gap-2"
+                          className="p-3 rounded-xl border border-[var(--border)] bg-white flex items-center justify-between gap-2"
                         >
                           <div>
-                            <p className="text-sm font-semibold m-0">{g.name}</p>
-                            <p className="font-mono-meta text-[11px] opacity-75 m-0">
+                            <p className="text-sm font-medium m-0">{g.name}</p>
+                            <p className="text-xs text-muted m-0 capitalize">
                               {g.silhouette} · {g.fabric} ·{' '}
                               {g.colors.join(', ') || 'neutral'}
                             </p>
                           </div>
-                          <span className="font-mono-meta text-[10px] px-1.5 py-0.5 border border-[var(--ink)] bg-[var(--bg)]">
-                            WEARS: {g.wear_count}
+                          <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] tabular-nums">
+                            {g.wear_count} wears
                           </span>
                         </div>
                       ))}

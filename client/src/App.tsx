@@ -14,8 +14,8 @@ function AppRoutes() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center font-mono-meta text-sm">
-        TANSU // LOADING...
+      <div className="min-h-screen flex items-center justify-center text-sm text-muted">
+        Loading Tansu...
       </div>
     );
   }

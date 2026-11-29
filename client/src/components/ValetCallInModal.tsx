@@ -41,30 +41,30 @@ export function ValetCallInModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="manga-panel bg-[var(--bg)] w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5">
-        <div className="flex items-start justify-between gap-4 pb-3 mb-4 hairline-b">
+    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="tansu-modal w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-6">
+        <div className="flex items-start justify-between gap-4 pb-4 mb-4 soft-divider">
           <div>
-            <p className="font-mono-meta text-xs uppercase tracking-wider opacity-70 m-0">
-              OCCASION CALL-IN
+            <p className="text-xs font-medium text-muted m-0">
+              Occasion call-in
             </p>
-            <h2 className="text-xl font-bold m-0 mt-0.5">
-              Summon a Specialist Valet
+            <h2 className="text-lg font-semibold m-0 mt-0.5">
+              Switch valet for a specific occasion
             </h2>
           </div>
           <button
             type="button"
             onClick={() => setCallInModalOpen(false)}
-            className="manga-btn manga-btn-surface p-1.5"
+            className="tansu-btn tansu-btn-secondary p-2"
             aria-label="Close"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        <div className="mb-4">
-          <label className="block font-mono-meta text-xs uppercase mb-1.5">
-            Occasion Context
+        <div className="mb-5">
+          <label className="block text-xs font-medium text-muted mb-2">
+            Occasion
           </label>
           <div className="flex flex-wrap gap-1.5">
             {OCCASION_PRESETS.map((preset) => (
@@ -72,10 +72,10 @@ export function ValetCallInModal() {
                 key={preset}
                 type="button"
                 onClick={() => setOccasion(preset)}
-                className={`px-2.5 py-1 text-xs font-mono-meta border border-[var(--ink)] cursor-pointer ${
+                className={`px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                   occasion === preset
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)] font-semibold'
-                    : 'bg-[var(--surface)] text-[var(--ink)]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                    : 'bg-[var(--surface)] text-[var(--ink)] hover:opacity-85'
                 }`}
               >
                 {preset}
@@ -93,41 +93,50 @@ export function ValetCallInModal() {
                 key={v.id}
                 type="button"
                 onClick={() => handleSelect(v.id)}
-                className="text-left p-3 border border-[var(--ink)] flex items-start gap-3 cursor-pointer transition-transform hover:-translate-y-0.5"
+                className="text-left p-3.5 rounded-2xl flex items-start gap-3.5 cursor-pointer transition-all hover:shadow-md"
                 style={{
                   backgroundColor: v.theme.surface,
                   color: v.theme.ink,
-                  boxShadow: isCurrent ? `3px 3px 0 ${v.theme.accent}` : undefined,
+                  border: isCurrent
+                    ? `2px solid ${v.theme.accent}`
+                    : '1px solid rgba(17, 24, 39, 0.08)',
                 }}
               >
-                <img
-                  src={`/api/valets/${v.id}/avatar/default`}
-                  alt={v.name}
-                  className="w-14 h-15 shrink-0 border"
+                <div
+                  className="w-14 h-17 rounded-xl shrink-0 p-1 flex items-center justify-center overflow-hidden"
                   style={{
-                    borderColor: v.theme.ink,
-                    backgroundColor: v.theme.bg,
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid rgba(17, 24, 39, 0.06)',
                   }}
-                />
+                >
+                  <img
+                    src={`/api/valets/${v.id}/avatar/default`}
+                    alt={v.name}
+                    className="valet-portrait-img w-full h-full object-contain"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm uppercase">
+                    <span className="font-semibold text-sm flex items-center gap-1.5">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: v.theme.accent }}
+                      />
                       {v.name}
                     </span>
                     <span
-                      className="font-mono-meta text-[10px] px-1.5 py-0.5 border"
+                      className="text-xs px-2 py-0.5 rounded-full font-medium"
                       style={{
-                        borderColor: v.theme.ink,
-                        backgroundColor: isCurrent ? v.theme.accent : v.theme.bg,
+                        backgroundColor: isCurrent ? v.theme.accent : '#FFFFFF',
                         color: isCurrent
                           ? v.theme.accentInk || '#FFFFFF'
                           : v.theme.ink,
                       }}
                     >
-                      {isPrimary ? 'PRIMARY' : isCurrent ? 'ON CALL' : 'CALL IN'}
+                      {isPrimary ? 'Primary' : isCurrent ? 'On call' : 'Call in'}
                     </span>
                   </div>
-                  <p className="font-mono-meta text-[11px] opacity-80 mt-0.5 mb-1">
+                  <p className="text-xs opacity-70 mt-0.5 mb-1.5">
                     {v.tagline}
                   </p>
                   <p className="text-xs leading-snug m-0 opacity-90">
@@ -140,7 +149,7 @@ export function ValetCallInModal() {
         </div>
 
         {isCalledIn && primaryValet && (
-          <div className="mt-4 pt-3 hairline-b border-b-0 flex justify-end">
+          <div className="mt-5 pt-4 border-t border-[var(--border)] flex justify-end">
             <button
               type="button"
               onClick={() => {
@@ -148,10 +157,10 @@ export function ValetCallInModal() {
                 setCallInModalOpen(false);
                 showToast(`Returned to ${primaryValet.name}.`);
               }}
-              className="manga-btn manga-btn-surface px-3 py-1.5 text-xs"
+              className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
             >
-              <RotateCcw size={14} />
-              Return to {primaryValet.name} (Primary)
+              <RotateCcw size={13} />
+              Return to {primaryValet.name}
             </button>
           </div>
         )}
