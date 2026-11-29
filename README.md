@@ -1,4 +1,4 @@
-# Tansu (箪笥) — Self-Hosted AI Wardrobe Valet
+# Tansu (箪笥) — AI Wardrobe Valet
 
 A private, single-container capsule wardrobe manager. Instead of a generic assistant, **Tansu** is staffed by a duo of manga-styled, fabric-named wardrobe valets (**Chino** and **Linen**) defined in [`config/valets.json`](config/valets.json).
 
