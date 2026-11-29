@@ -1,0 +1,161 @@
+import { config } from '../config.js';
+
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+const DEFAULT_MODELS: Record<string, string> = {
+  openai: 'gpt-4o-mini',
+  gemini: 'gemini-2.5-flash',
+  anthropic: 'claude-3-5-haiku-latest',
+  ollama: 'llama3.1',
+  'openai-compatible': 'gpt-4o-mini',
+};
+
+export function getResolvedLlmSettings(): {
+  provider: string;
+  model: string;
+  baseUrl: string;
+  configured: boolean;
+} {
+  const provider = config.llmProvider;
+  const model = config.llmModel || DEFAULT_MODELS[provider] || 'gpt-4o-mini';
+
+  let baseUrl = config.llmBaseUrl.replace(/\/+$/, '');
+  if (!baseUrl) {
+    if (provider === 'openai') baseUrl = 'https://api.openai.com/v1';
+    else if (provider === 'gemini')
+      baseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
+    else if (provider === 'anthropic') baseUrl = 'https://api.anthropic.com/v1';
+    else if (provider === 'ollama') baseUrl = 'http://localhost:11434/v1';
+    else baseUrl = 'http://localhost:11434/v1';
+  }
+
+  const configured =
+    provider === 'ollama'
+      ? Boolean(model)
+      : provider === 'openai-compatible'
+      ? Boolean(config.llmBaseUrl)
+      : Boolean(config.llmApiKey);
+
+  return { provider, model, baseUrl, configured };
+}
+
+export function isLlmConfigured(): boolean {
+  return getResolvedLlmSettings().configured;
+}
+
+export async function callLlmChat(params: {
+  systemPrompt: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  jsonMode?: boolean;
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<string> {
+  const { provider, model, baseUrl, configured } = getResolvedLlmSettings();
+  if (!configured) {
+    throw new Error('LLM backend is not configured');
+  }
+
+  const maxTokens = params.maxTokens ?? 900;
+  const temperature = params.temperature ?? 0.6;
+
+  if (provider === 'anthropic') {
+    const res = await fetch(`${baseUrl}/messages`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': config.llmApiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        temperature,
+        system: params.systemPrompt,
+        messages: params.messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Anthropic API error (${res.status}): ${errText.slice(0, 200)}`);
+    }
+
+    const data = (await res.json()) as {
+      content?: Array<{ type: string; text?: string }>;
+    };
+    const text =
+      data.content
+        ?.filter((b) => b.type === 'text' && b.text)
+        .map((b) => b.text)
+        .join('\n') ?? '';
+    if (!text) throw new Error('Empty response from Anthropic');
+    return text;
+  }
+
+  // OpenAI-compatible path (OpenAI, Gemini OpenAI-compat, Ollama, OpenAI-compatible)
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+  };
+  if (config.llmApiKey) {
+    headers.authorization = `Bearer ${config.llmApiKey}`;
+  }
+
+  const body: Record<string, unknown> = {
+    model,
+    temperature,
+    max_tokens: maxTokens,
+    messages: [
+      { role: 'system', content: params.systemPrompt },
+      ...params.messages,
+    ],
+  };
+
+  if (params.jsonMode && provider !== 'ollama') {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const res = await fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`LLM API error (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const text = data.choices?.[0]?.message?.content?.trim();
+  if (!text) throw new Error('Empty response from LLM');
+  return text;
+}
+
+export function extractJsonObject(raw: string): unknown {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error('Could not parse JSON from LLM output');
+  }
+}

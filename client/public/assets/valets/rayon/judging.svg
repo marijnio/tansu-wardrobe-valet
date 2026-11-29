@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 168" width="160" height="168" role="img" aria-label="Rayon (judging)">
+  <defs>
+    <pattern id="dots-rayon-judging" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#1F1D2B" fill-opacity="0.14"/>
+    </pattern>
+  </defs>
+  <rect x="0" y="0" width="160" height="168" fill="#FAF7F2"/>
+  <rect x="8" y="8" width="144" height="152" fill="url(#dots-rayon-judging)" stroke="#1F1D2B" stroke-width="2"/>
+  <path d="M16 144 L144 144" stroke="#E56B6F" stroke-width="4" opacity="0.35"/>
+  <!-- Neck & Outfit -->
+  <rect x="70" y="96" width="20" height="20" fill="#FAF7F2" stroke="#1F1D2B" stroke-width="2.2"/>
+  <path d="M34 168 L42 114 L64 106 L80 128 L96 106 L118 114 L126 168 Z" fill="#EFE9DF" stroke="#1F1D2B" stroke-width="2.5"/><path d="M64 106 L54 128 L76 130 L80 128 L84 130 L106 128 L96 106" fill="#E56B6F" stroke="#1F1D2B" stroke-width="2.2"/><circle cx="52" cy="144" r="4" fill="none" stroke="#1F1D2B" stroke-width="1.8"/><circle cx="108" cy="138" r="3.5" fill="#E56B6F"/>
+  <!-- Head -->
+  <path d="M56 64 C56 44, 104 44, 104 64 L104 82 C104 97, 92 105, 80 105 C68 105, 56 97, 56 82 Z" fill="#FAF7F2" stroke="#1F1D2B" stroke-width="2.5"/>
+  <!-- Ears -->
+  <path d="M56 72 C51 72, 51 84, 56 84" fill="#FAF7F2" stroke="#1F1D2B" stroke-width="2.2"/>
+  <path d="M104 72 C109 72, 109 84, 104 84" fill="#FAF7F2" stroke="#1F1D2B" stroke-width="2.2"/>
+  <!-- Face -->
+  <path d="M62 67 L75 70 M98 67 L85 70" stroke="#1F1D2B" stroke-width="2.4"/>
+  <rect x="63" y="72" width="12" height="4" fill="#1F1D2B"/><rect x="85" y="72" width="12" height="4" fill="#1F1D2B"/>
+  <rect x="61" y="70" width="16" height="10" rx="2" fill="#E56B6F" fill-opacity="0.25" stroke="#1F1D2B" stroke-width="2"/><rect x="83" y="70" width="16" height="10" rx="2" fill="#E56B6F" fill-opacity="0.25" stroke="#1F1D2B" stroke-width="2"/><line x1="77" y1="74" x2="83" y2="74" stroke="#1F1D2B" stroke-width="2"/>
+  <path d="M80 77 L78 85 L82 86" fill="none" stroke="#1F1D2B" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M74 93 L86 90" stroke="#1F1D2B" stroke-width="2.2"/>
+  <!-- Hair & Headwear -->
+  <path d="M50 76 C46 34, 114 32, 110 76 C106 58, 96 52, 82 56 C68 50, 56 58, 50 76 Z" fill="#1F1D2B"/><path d="M58 46 Q74 34 94 42" fill="none" stroke="#E56B6F" stroke-width="2.5"/>
+  
+  <!-- Manga State Overlay -->
+  <g stroke="#1F1D2B" stroke-width="1.5" opacity="0.45">
+          <line x1="12" y1="20" x2="40" y2="42"/><line x1="12" y1="38" x2="36" y2="52"/>
+          <line x1="148" y1="22" x2="120" y2="44"/><line x1="148" y1="40" x2="124" y2="54"/>
+        </g>
+        <rect x="114" y="12" width="34" height="16" fill="#1F1D2B"/><text x="131" y="23" font-family="monospace" font-size="9" font-weight="bold" fill="#FFFFFF" text-anchor="middle">HMM</text>
+  <!-- Panel Tag -->
+  <rect x="12" y="12" width="42" height="15" fill="#EFE9DF" stroke="#1F1D2B" stroke-width="1.5"/>
+  <text x="33" y="22.5" font-family="monospace" font-size="8.5" font-weight="bold" fill="#1F1D2B" text-anchor="middle">RY-02</text>
+</svg>

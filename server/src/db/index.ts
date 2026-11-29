@@ -1,0 +1,135 @@
+import { DatabaseSync } from 'node:sqlite';
+import { config, ensureDataDirectories } from '../config.js';
+
+let dbInstance: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (dbInstance) return dbInstance;
+
+  ensureDataDirectories();
+  const db = new DatabaseSync(config.dbPath);
+
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+  `);
+
+  runMigrations(db);
+  dbInstance = db;
+  return db;
+}
+
+function runMigrations(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      primary_valet_id TEXT,
+      location_name TEXT NOT NULL DEFAULT 'Tokyo, Japan',
+      latitude REAL NOT NULL DEFAULT 35.6762,
+      longitude REAL NOT NULL DEFAULT 139.6503,
+      temp_unit TEXT NOT NULL DEFAULT 'C' CHECK (temp_unit IN ('C', 'F')),
+      overworn_days_window INTEGER NOT NULL DEFAULT 7,
+      overworn_threshold INTEGER NOT NULL DEFAULT 3,
+      dust_collector_days INTEGER NOT NULL DEFAULT 30,
+      onboarding_completed INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS garments (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('top', 'outerwear', 'bottom', 'footwear', 'accessory')),
+      silhouette TEXT NOT NULL CHECK (silhouette IN ('boxy', 'cropped', 'wide', 'tailored', 'relaxed')),
+      fabric TEXT NOT NULL,
+      warmth TEXT NOT NULL DEFAULT 'mid' CHECK (warmth IN ('light', 'mid', 'heavy')),
+      weather_sensitive INTEGER NOT NULL DEFAULT 0,
+      colors TEXT NOT NULL DEFAULT '[]',
+      image_path TEXT,
+      thumb_path TEXT,
+      wear_count INTEGER NOT NULL DEFAULT 0,
+      wears_since_wash INTEGER NOT NULL DEFAULT 0,
+      max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
+      laundry_status TEXT NOT NULL DEFAULT 'clean' CHECK (laundry_status IN ('clean', 'needs_wash')),
+      last_worn_at TEXT,
+      last_washed_at TEXT,
+      notes TEXT,
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_garments_category ON garments(category);
+    CREATE INDEX IF NOT EXISTS idx_garments_laundry ON garments(laundry_status);
+    CREATE INDEX IF NOT EXISTS idx_garments_archived ON garments(archived);
+
+    CREATE TABLE IF NOT EXISTS outfit_logs (
+      id TEXT PRIMARY KEY,
+      worn_at TEXT NOT NULL,
+      valet_id TEXT NOT NULL,
+      occasion TEXT NOT NULL DEFAULT 'Everyday',
+      briefing TEXT,
+      weather_snapshot TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_outfit_logs_worn_at ON outfit_logs(worn_at DESC);
+
+    CREATE TABLE IF NOT EXISTS outfit_log_items (
+      outfit_log_id TEXT NOT NULL REFERENCES outfit_logs(id) ON DELETE CASCADE,
+      garment_id TEXT NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
+      PRIMARY KEY (outfit_log_id, garment_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_outfit_log_items_garment ON outfit_log_items(garment_id);
+
+    CREATE TABLE IF NOT EXISTS daily_pulls (
+      id TEXT PRIMARY KEY,
+      date_key TEXT NOT NULL,
+      valet_id TEXT NOT NULL,
+      occasion TEXT NOT NULL DEFAULT 'Everyday',
+      weather_snapshot TEXT NOT NULL,
+      recommendations TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'local_fallback',
+      avatar_state TEXT NOT NULL DEFAULT 'default',
+      summary_line TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_pulls_unique
+      ON daily_pulls(date_key, valet_id, occasion);
+
+    CREATE TABLE IF NOT EXISTS chat_sessions (
+      id TEXT PRIMARY KEY,
+      valet_id TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'chat' CHECK (mode IN ('chat', 'packing', 'purchase_check')),
+      title TEXT NOT NULL,
+      metadata TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      structured_data TEXT,
+      avatar_state TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at ASC);
+  `);
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (
+      id, primary_valet_id, location_name, latitude, longitude, temp_unit,
+      overworn_days_window, overworn_threshold, dust_collector_days,
+      onboarding_completed, updated_at
+    ) VALUES (1, NULL, 'Tokyo, Japan', 35.6762, 139.6503, 'C', 7, 3, 30, 0, ?)`
+  ).run(now);
+}

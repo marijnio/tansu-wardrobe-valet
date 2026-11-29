@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #F4F3EF;
+  --surface: #EAE8E1;
+  --ink: #1A1A1A;
+  --accent: #C83E2B;
+  --accent-ink: #FFFFFF;
+  --font-sans: 'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 240ms ease, color 240ms ease;
+}
+
+.font-mono-meta {
+  font-family: var(--font-mono);
+}
+
+.manga-panel {
+  background-color: var(--surface);
+  border: 1px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  transition: background-color 240ms ease, border-color 240ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.manga-card {
+  background-color: var(--bg);
+  border: 1px solid var(--ink);
+  transition: background-color 240ms ease, border-color 240ms ease;
+}
+
+.manga-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border: 1px solid var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 100ms ease, box-shadow 100ms ease, background-color 180ms ease, color 180ms ease;
+}
+
+.manga-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.manga-btn:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: none;
+}
+
+.manga-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.manga-btn-accent {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.manga-btn-surface {
+  background-color: var(--surface);
+  color: var(--ink);
+}
+
+.screentone-bg {
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+
+.hairline-b {
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+}

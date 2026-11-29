@@ -1,0 +1,229 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import type {
+  AppSettings,
+  AuthStatus,
+  UpdateSettingsInput,
+  ValetPublicConfig,
+} from '@tansu/shared';
+import { api } from '../api/client';
+
+function computeContrastInk(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const toLinear = (c: number) =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const lum =
+    0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return lum > 0.45 ? '#1A1A1A' : '#FFFFFF';
+}
+
+interface ValetContextValue {
+  loading: boolean;
+  authStatus: AuthStatus | null;
+  valets: ValetPublicConfig[];
+  settings: AppSettings | null;
+  primaryValet: ValetPublicConfig | null;
+  calledInValetId: string | null;
+  calledInOccasion: string | null;
+  activeValet: ValetPublicConfig | null;
+  isCalledIn: boolean;
+  careBadgeCount: number;
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
+  callInModalOpen: boolean;
+  setCallInModalOpen: (open: boolean) => void;
+  previewValetTheme: (valetId: string | null) => void;
+  callInValet: (valetId: string | null, occasion?: string | null) => void;
+  updateAppSettings: (patch: UpdateSettingsInput) => Promise<AppSettings>;
+  refreshSettings: () => Promise<void>;
+  refreshCareBadge: () => Promise<void>;
+  refreshAuth: () => Promise<void>;
+  toast: string | null;
+  showToast: (msg: string) => void;
+}
+
+const ValetContext = createContext<ValetContextValue | null>(null);
+
+export function ValetProvider({ children }: { children: React.ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [valets, setValets] = useState<ValetPublicConfig[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [calledInValetId, setCalledInValetId] = useState<string | null>(null);
+  const [calledInOccasion, setCalledInOccasion] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [careBadgeCount, setCareBadgeCount] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [callInModalOpen, setCallInModalOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3400);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const refreshCareBadge = useCallback(async () => {
+    try {
+      const summary = await api.getCareSummary();
+      setCareBadgeCount(
+        summary.needs_wash.length + summary.overworn.length
+      );
+    } catch {
+      // Ignore if unauthenticated
+    }
+  }, []);
+
+  const refreshSettings = useCallback(async () => {
+    const s = await api.getSettings();
+    setSettings(s);
+  }, []);
+
+  const loadAuthenticatedData = useCallback(async () => {
+    const [vRes, sRes] = await Promise.all([
+      api.getValets(),
+      api.getSettings(),
+    ]);
+    setValets(vRes.valets);
+    setSettings(sRes);
+    await refreshCareBadge();
+  }, [refreshCareBadge]);
+
+  const refreshAuth = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [auth, vRes] = await Promise.all([
+        api.getAuthStatus(),
+        api.getValets(),
+      ]);
+      setAuthStatus(auth);
+      setValets(vRes.valets);
+      if (auth.authenticated) {
+        const sRes = await api.getSettings();
+        setSettings(sRes);
+        await refreshCareBadge();
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [refreshCareBadge]);
+
+  useEffect(() => {
+    void refreshAuth();
+  }, [refreshAuth]);
+
+  const primaryValet = useMemo(() => {
+    if (valets.length === 0) return null;
+    return (
+      valets.find((v) => v.id === settings?.primary_valet_id) ?? valets[0]!
+    );
+  }, [valets, settings?.primary_valet_id]);
+
+  const activeValet = useMemo(() => {
+    if (valets.length === 0) return null;
+    const targetId = calledInValetId ?? settings?.primary_valet_id;
+    return valets.find((v) => v.id === targetId) ?? valets[0]!;
+  }, [valets, calledInValetId, settings?.primary_valet_id]);
+
+  const themedValet = useMemo(() => {
+    if (previewId) {
+      return valets.find((v) => v.id === previewId) ?? activeValet;
+    }
+    return activeValet;
+  }, [previewId, valets, activeValet]);
+
+  useEffect(() => {
+    if (!themedValet) return;
+    const root = document.documentElement;
+    root.style.setProperty('--bg', themedValet.theme.bg);
+    root.style.setProperty('--surface', themedValet.theme.surface);
+    root.style.setProperty('--ink', themedValet.theme.ink);
+    root.style.setProperty('--accent', themedValet.theme.accent);
+    root.style.setProperty(
+      '--accent-ink',
+      themedValet.theme.accentInk || computeContrastInk(themedValet.theme.accent)
+    );
+  }, [themedValet]);
+
+  const callInValet = useCallback(
+    (valetId: string | null, occasion?: string | null) => {
+      if (!valetId || valetId === primaryValet?.id) {
+        setCalledInValetId(null);
+        setCalledInOccasion(null);
+      } else {
+        setCalledInValetId(valetId);
+        setCalledInOccasion(occasion ?? null);
+      }
+    },
+    [primaryValet?.id]
+  );
+
+  const updateAppSettings = useCallback(
+    async (patch: UpdateSettingsInput) => {
+      const updated = await api.updateSettings(patch);
+      setSettings(updated);
+      if (
+        patch.primary_valet_id &&
+        calledInValetId === patch.primary_valet_id
+      ) {
+        setCalledInValetId(null);
+        setCalledInOccasion(null);
+      }
+      return updated;
+    },
+    [calledInValetId]
+  );
+
+  const value: ValetContextValue = {
+    loading,
+    authStatus,
+    valets,
+    settings,
+    primaryValet,
+    calledInValetId,
+    calledInOccasion,
+    activeValet,
+    isCalledIn: Boolean(calledInValetId && calledInValetId !== primaryValet?.id),
+    careBadgeCount,
+    chatOpen,
+    setChatOpen,
+    callInModalOpen,
+    setCallInModalOpen,
+    previewValetTheme: setPreviewId,
+    callInValet,
+    updateAppSettings,
+    refreshSettings,
+    refreshCareBadge,
+    refreshAuth: async () => {
+      await loadAuthenticatedData();
+      const auth = await api.getAuthStatus();
+      setAuthStatus(auth);
+    },
+    toast,
+    showToast,
+  };
+
+  return (
+    <ValetContext.Provider value={value}>{children}</ValetContext.Provider>
+  );
+}
+
+export function useValet() {
+  const ctx = useContext(ValetContext);
+  if (!ctx) throw new Error('useValet must be used inside ValetProvider');
+  return ctx;
+}

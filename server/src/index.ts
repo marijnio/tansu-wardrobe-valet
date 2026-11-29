@@ -1,0 +1,75 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { Hono } from 'hono';
+import { config } from './config.js';
+import { getDb } from './db/index.js';
+import { authMiddleware } from './middleware/auth.js';
+import { garmentRoutes } from './routes/garments.js';
+import { outfitRoutes } from './routes/outfits.js';
+import { systemRoutes } from './routes/system.js';
+import { valetChatRoutes } from './routes/valetChat.js';
+import { getResolvedLlmSettings } from './services/llm.js';
+
+// Initialize SQLite database & migrations at startup
+getDb();
+
+const app = new Hono();
+
+app.onError((err, c) => {
+  console.error('[tansu-server] Unhandled error:', err);
+  return c.json({ error: 'Internal server error' }, 500);
+});
+
+// Enforce optional password auth across /api/*
+app.use('/api/*', authMiddleware);
+
+// Mount modular API routes under /api
+const api = new Hono();
+api.route('/', systemRoutes);
+api.route('/', garmentRoutes);
+api.route('/', outfitRoutes);
+api.route('/', valetChatRoutes);
+app.route('/api', api);
+
+// Serve static SPA and assets in production when client/dist exists
+if (fs.existsSync(config.clientDistDir)) {
+  app.use(
+    '*',
+    serveStatic({
+      root: path.relative(process.cwd(), config.clientDistDir) || '.',
+    })
+  );
+
+  // SPA fallback for client-side routes (non-/api paths)
+  const indexHtmlPath = path.join(config.clientDistDir, 'index.html');
+  app.get('*', (c) => {
+    if (c.req.path.startsWith('/api')) {
+      return c.json({ error: 'Not found' }, 404);
+    }
+    const html = fs.readFileSync(indexHtmlPath, 'utf8');
+    return c.html(html);
+  });
+} else {
+  // Dev mode fallback when Vite serves the frontend separately
+  app.use(
+    '/assets/*',
+    serveStatic({
+      root: path.relative(
+        process.cwd(),
+        path.join(config.clientPublicAssetsDir, '..')
+      ),
+    })
+  );
+}
+
+const llmInfo = getResolvedLlmSettings();
+console.log(
+  `[tansu] Starting server on port ${config.port} | auth=${config.authMode} | llm=${llmInfo.provider} (${llmInfo.configured ? llmInfo.model : 'local fallback'}) | data=${config.dataDir}`
+);
+
+serve({
+  fetch: app.fetch,
+  port: config.port,
+});

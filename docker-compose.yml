@@ -1,0 +1,26 @@
+services:
+  tansu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tansu-wardrobe-valet
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      PORT: "3000"
+      DATA_DIR: "/data"
+      TRUST_PROXY: "true"
+
+      # Authentication: "none" (default on private LAN) or "password"
+      AUTH_MODE: "${AUTH_MODE:-none}"
+      APP_PASSWORD: "${APP_PASSWORD:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+
+      # LLM Provider: openai | gemini | anthropic | ollama | openai-compatible
+      LLM_PROVIDER: "${LLM_PROVIDER:-openai}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-}"

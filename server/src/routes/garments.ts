@@ -1,0 +1,244 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import {
+  CreateGarmentSchema,
+  UpdateGarmentSchema,
+} from '@tansu/shared';
+import {
+  clearDailyPullsForToday,
+  createGarment,
+  deleteGarment,
+  getGarmentById,
+  getSettings,
+  listGarments,
+  updateGarment,
+} from '../db/repositories.js';
+import { enrichGarmentsWithRotation } from '../services/rotation.js';
+import { seedSampleWardrobe } from '../services/sampleSeed.js';
+import {
+  removeGarmentImages,
+  resolveUploadPath,
+  saveGarmentImage,
+} from '../services/uploads.js';
+import { getDefaultValetId } from '../services/valets.js';
+
+export const garmentRoutes = new Hono();
+
+garmentRoutes.get('/garments', (c) => {
+  const settings = getSettings();
+  let garments = enrichGarmentsWithRotation(listGarments(), settings);
+
+  const category = c.req.query('category');
+  const status = c.req.query('status');
+  const silhouette = c.req.query('silhouette');
+  const flag = c.req.query('flag');
+  const q = c.req.query('q')?.trim().toLowerCase();
+
+  if (category && category !== 'all') {
+    garments = garments.filter((g) => g.category === category);
+  }
+  if (status && status !== 'all') {
+    garments = garments.filter((g) => g.laundry_status === status);
+  }
+  if (silhouette && silhouette !== 'all') {
+    garments = garments.filter((g) => g.silhouette === silhouette);
+  }
+  if (flag === 'overworn') {
+    garments = garments.filter((g) => g.is_overworn);
+  } else if (flag === 'dust_collector') {
+    garments = garments.filter((g) => g.is_dust_collector);
+  } else if (flag === 'weather_sensitive') {
+    garments = garments.filter((g) => g.weather_sensitive);
+  }
+  if (q) {
+    garments = garments.filter(
+      (g) =>
+        g.name.toLowerCase().includes(q) ||
+        g.fabric.toLowerCase().includes(q) ||
+        g.colors.some((col) => col.toLowerCase().includes(q)) ||
+        (g.notes?.toLowerCase().includes(q) ?? false)
+    );
+  }
+
+  return c.json({ garments });
+});
+
+garmentRoutes.post('/garments/seed-sample', (c) => {
+  const settings = getSettings();
+  const valetId = settings.primary_valet_id ?? getDefaultValetId();
+  const result = seedSampleWardrobe(valetId);
+  clearDailyPullsForToday();
+  const garments = enrichGarmentsWithRotation(listGarments(), settings);
+  return c.json({
+    skipped: result.skipped,
+    count: garments.length,
+    garments,
+  });
+});
+
+garmentRoutes.post('/garments', async (c) => {
+  const contentType = c.req.header('content-type') ?? '';
+  let rawPayload: Record<string, unknown> = {};
+  let imageFile: File | null = null;
+
+  if (contentType.includes('multipart/form-data')) {
+    const formData = await c.req.formData();
+    const maybeData = formData.get('data');
+    if (typeof maybeData === 'string') {
+      try {
+        rawPayload = JSON.parse(maybeData) as Record<string, unknown>;
+      } catch {
+        return c.json({ error: 'Invalid JSON in form data field' }, 400);
+      }
+    } else {
+      const colorsRaw = formData.get('colors');
+      let colors: string[] = [];
+      if (typeof colorsRaw === 'string' && colorsRaw.trim()) {
+        try {
+          const parsedColors = JSON.parse(colorsRaw);
+          colors = Array.isArray(parsedColors) ? parsedColors : [];
+        } catch {
+          colors = colorsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+      }
+      rawPayload = {
+        name: formData.get('name'),
+        category: formData.get('category'),
+        silhouette: formData.get('silhouette') || 'relaxed',
+        fabric: formData.get('fabric'),
+        warmth: formData.get('warmth') || 'mid',
+        weather_sensitive: formData.get('weather_sensitive') === 'true',
+        colors,
+        max_wears_before_wash: Number(
+          formData.get('max_wears_before_wash') || 3
+        ),
+        laundry_status: formData.get('laundry_status') || 'clean',
+        notes: formData.get('notes') ? String(formData.get('notes')) : null,
+      };
+    }
+
+    const fileEntry = formData.get('image');
+    if (fileEntry && typeof fileEntry !== 'string' && fileEntry.size > 0) {
+      imageFile = fileEntry;
+    }
+  } else {
+    rawPayload = (await c.req.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+  }
+
+  const parsed = CreateGarmentSchema.safeParse(rawPayload);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid garment payload', details: parsed.error.flatten() },
+      400
+    );
+  }
+
+  let imagePaths: { image_path: string; thumb_path: string } | undefined;
+  if (imageFile) {
+    try {
+      imagePaths = await saveGarmentImage(imageFile);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : 'Image upload failed' },
+        400
+      );
+    }
+  }
+
+  const garment = createGarment(parsed.data, imagePaths);
+  clearDailyPullsForToday();
+  const [enriched] = enrichGarmentsWithRotation([garment], getSettings());
+  return c.json({ garment: enriched }, 201);
+});
+
+garmentRoutes.get('/garments/:id', (c) => {
+  const garment = getGarmentById(c.req.param('id'));
+  if (!garment) return c.json({ error: 'Garment not found' }, 404);
+  const [enriched] = enrichGarmentsWithRotation([garment], getSettings());
+  return c.json({ garment: enriched });
+});
+
+garmentRoutes.patch('/garments/:id', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => null);
+  const parsed = UpdateGarmentSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid garment update', details: parsed.error.flatten() },
+      400
+    );
+  }
+
+  const updated = updateGarment(id, parsed.data);
+  if (!updated) return c.json({ error: 'Garment not found' }, 404);
+  clearDailyPullsForToday();
+  const [enriched] = enrichGarmentsWithRotation([updated], getSettings());
+  return c.json({ garment: enriched });
+});
+
+garmentRoutes.post('/garments/:id/image', async (c) => {
+  const id = c.req.param('id');
+  const existing = getGarmentById(id);
+  if (!existing) return c.json({ error: 'Garment not found' }, 404);
+
+  const formData = await c.req.formData().catch(() => null);
+  const file = formData?.get('image');
+  if (!file || typeof file === 'string') {
+    return c.json({ error: 'Missing image file' }, 400);
+  }
+
+  try {
+    const saved = await saveGarmentImage(file);
+    removeGarmentImages(existing.image_path, existing.thumb_path);
+    const updated = updateGarment(id, saved);
+    const [enriched] = enrichGarmentsWithRotation([updated!], getSettings());
+    return c.json({ garment: enriched });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : 'Image upload failed' },
+      400
+    );
+  }
+});
+
+garmentRoutes.delete('/garments/:id', (c) => {
+  const deleted = deleteGarment(c.req.param('id'));
+  if (!deleted) return c.json({ error: 'Garment not found' }, 404);
+  removeGarmentImages(deleted.image_path, deleted.thumb_path);
+  clearDailyPullsForToday();
+  return c.json({ deleted: true, id: deleted.id });
+});
+
+garmentRoutes.get('/uploads/:filename', (c) => {
+  const filename = c.req.param('filename');
+  const resolved = resolveUploadPath(filename);
+  if (!resolved) {
+    return c.json({ error: 'File not found' }, 404);
+  }
+
+  const ext = path.extname(resolved).toLowerCase();
+  const mime =
+    ext === '.webp'
+      ? 'image/webp'
+      : ext === '.png'
+      ? 'image/png'
+      : ext === '.gif'
+      ? 'image/gif'
+      : 'image/jpeg';
+
+  const bytes = fs.readFileSync(resolved);
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'Content-Type': mime,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+    },
+  });
+});

@@ -1,0 +1,331 @@
+import { z } from 'zod';
+
+export const GARMENT_CATEGORIES = [
+  'top',
+  'outerwear',
+  'bottom',
+  'footwear',
+  'accessory',
+] as const;
+export type GarmentCategory = (typeof GARMENT_CATEGORIES)[number];
+
+export const GARMENT_SILHOUETTES = [
+  'boxy',
+  'cropped',
+  'wide',
+  'tailored',
+  'relaxed',
+] as const;
+export type GarmentSilhouette = (typeof GARMENT_SILHOUETTES)[number];
+
+export const GARMENT_WARMTHS = ['light', 'mid', 'heavy'] as const;
+export type GarmentWarmth = (typeof GARMENT_WARMTHS)[number];
+
+export const LAUNDRY_STATUSES = ['clean', 'needs_wash'] as const;
+export type LaundryStatus = (typeof LAUNDRY_STATUSES)[number];
+
+export const AVATAR_STATES = [
+  'default',
+  'weather_rain',
+  'laundry_alert',
+  'approved',
+  'judging',
+] as const;
+export type AvatarState = (typeof AVATAR_STATES)[number];
+
+export const TEMP_UNITS = ['C', 'F'] as const;
+export type TempUnit = (typeof TEMP_UNITS)[number];
+
+export const CHAT_MODES = ['chat', 'packing', 'purchase_check'] as const;
+export type ChatMode = (typeof CHAT_MODES)[number];
+
+export const ValetThemeSchema = z.object({
+  bg: z.string(),
+  surface: z.string(),
+  ink: z.string(),
+  accent: z.string(),
+  accentInk: z.string().optional(),
+});
+export type ValetTheme = z.infer<typeof ValetThemeSchema>;
+
+export const ValetMicrocopySchema = z.object({
+  loading: z.string(),
+  empty_closet: z.string(),
+  outfit_logged: z.string(),
+  error: z.string(),
+  laundry_alert: z.string(),
+  overworn_alert: z.string(),
+  dust_collector: z.string(),
+  call_in_greeting: z.string(),
+  packing_intro: z.string(),
+  purchase_intro: z.string(),
+});
+export type ValetMicrocopy = z.infer<typeof ValetMicrocopySchema>;
+
+export const ValetPublicConfigSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  tagline: z.string(),
+  theme: ValetThemeSchema,
+  microcopy: ValetMicrocopySchema,
+  avatar_path: z.string(),
+});
+export type ValetPublicConfig = z.infer<typeof ValetPublicConfigSchema>;
+
+export const GarmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: z.enum(GARMENT_CATEGORIES),
+  silhouette: z.enum(GARMENT_SILHOUETTES),
+  fabric: z.string(),
+  warmth: z.enum(GARMENT_WARMTHS),
+  weather_sensitive: z.boolean(),
+  colors: z.array(z.string()),
+  image_path: z.string().nullable(),
+  thumb_path: z.string().nullable(),
+  wear_count: z.number().int().nonnegative(),
+  wears_since_wash: z.number().int().nonnegative(),
+  max_wears_before_wash: z.number().int().positive(),
+  laundry_status: z.enum(LAUNDRY_STATUSES),
+  last_worn_at: z.string().nullable(),
+  last_washed_at: z.string().nullable(),
+  notes: z.string().nullable(),
+  archived: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  // Rotation computed flags (populated on read)
+  recent_wears: z.number().int().nonnegative().optional(),
+  is_overworn: z.boolean().optional(),
+  is_dust_collector: z.boolean().optional(),
+  days_since_worn: z.number().int().nonnegative().nullable().optional(),
+});
+export type Garment = z.infer<typeof GarmentSchema>;
+
+export const CreateGarmentSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(GARMENT_CATEGORIES),
+  silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
+  fabric: z.string().trim().min(1).max(120),
+  warmth: z.enum(GARMENT_WARMTHS).default('mid'),
+  weather_sensitive: z.boolean().default(false),
+  colors: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+  max_wears_before_wash: z.number().int().min(1).max(60).default(3),
+  laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+export type CreateGarmentInput = z.infer<typeof CreateGarmentSchema>;
+
+export const UpdateGarmentSchema = CreateGarmentSchema.partial().extend({
+  wear_count: z.number().int().min(0).optional(),
+  wears_since_wash: z.number().int().min(0).optional(),
+  archived: z.boolean().optional(),
+});
+export type UpdateGarmentInput = z.infer<typeof UpdateGarmentSchema>;
+
+export const WeatherDailyForecastSchema = z.object({
+  date: z.string(),
+  temp_max: z.number(),
+  temp_min: z.number(),
+  precipitation_prob: z.number(),
+  weather_code: z.number(),
+  condition: z.string(),
+  is_rainy: z.boolean(),
+});
+export type WeatherDailyForecast = z.infer<typeof WeatherDailyForecastSchema>;
+
+export const WeatherSnapshotSchema = z.object({
+  location_name: z.string(),
+  latitude: z.number(),
+  longitude: z.number(),
+  unit: z.enum(TEMP_UNITS),
+  temperature: z.number(),
+  apparent_temperature: z.number(),
+  temp_min: z.number(),
+  temp_max: z.number(),
+  precipitation_mm: z.number(),
+  precipitation_prob: z.number(),
+  wind_speed: z.number(),
+  weather_code: z.number(),
+  condition: z.string(),
+  is_rainy: z.boolean(),
+  is_cold: z.boolean(),
+  is_hot: z.boolean(),
+  is_windy: z.boolean(),
+  fetched_at: z.string(),
+  daily: z.array(WeatherDailyForecastSchema).optional(),
+});
+export type WeatherSnapshot = z.infer<typeof WeatherSnapshotSchema>;
+
+export const GeocodingResultSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  country: z.string().optional(),
+  admin1: z.string().optional(),
+  latitude: z.number(),
+  longitude: z.number(),
+  label: z.string(),
+});
+export type GeocodingResult = z.infer<typeof GeocodingResultSchema>;
+
+export const OutfitRecommendationSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  occasion: z.string(),
+  garment_ids: z.array(z.string()),
+  garments: z.array(GarmentSchema).optional(),
+  briefing: z.string(),
+  avatar_state: z.enum(AVATAR_STATES),
+  includes_dust_collector: z.boolean().optional(),
+});
+export type OutfitRecommendation = z.infer<typeof OutfitRecommendationSchema>;
+
+export const DailyPullResponseSchema = z.object({
+  date_key: z.string(),
+  valet_id: z.string(),
+  occasion: z.string(),
+  weather: WeatherSnapshotSchema,
+  recommendations: z.array(OutfitRecommendationSchema),
+  source: z.enum(['llm', 'local_fallback']),
+  avatar_state: z.enum(AVATAR_STATES),
+  summary_line: z.string(),
+  created_at: z.string(),
+});
+export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
+
+export const OutfitLogSchema = z.object({
+  id: z.string(),
+  worn_at: z.string(),
+  valet_id: z.string(),
+  occasion: z.string(),
+  briefing: z.string().nullable(),
+  weather_snapshot: WeatherSnapshotSchema.nullable(),
+  garments: z.array(GarmentSchema),
+  created_at: z.string(),
+});
+export type OutfitLog = z.infer<typeof OutfitLogSchema>;
+
+export const CareSummarySchema = z.object({
+  needs_wash: z.array(GarmentSchema),
+  overworn: z.array(GarmentSchema),
+  dust_collectors: z.array(GarmentSchema),
+  clean_count: z.number().int().nonnegative(),
+  total_count: z.number().int().nonnegative(),
+  recent_logs: z.array(OutfitLogSchema),
+});
+export type CareSummary = z.infer<typeof CareSummarySchema>;
+
+export const AppSettingsSchema = z.object({
+  primary_valet_id: z.string().nullable(),
+  location_name: z.string(),
+  latitude: z.number(),
+  longitude: z.number(),
+  temp_unit: z.enum(TEMP_UNITS),
+  overworn_days_window: z.number().int().min(1).max(30),
+  overworn_threshold: z.number().int().min(1).max(14),
+  dust_collector_days: z.number().int().min(7).max(365),
+  onboarding_completed: z.boolean(),
+  llm_configured: z.boolean().optional(),
+  llm_provider: z.string().optional(),
+  llm_model: z.string().optional(),
+  updated_at: z.string(),
+});
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+export const UpdateSettingsSchema = z.object({
+  primary_valet_id: z.string().min(1).optional(),
+  location_name: z.string().trim().min(1).max(120).optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  temp_unit: z.enum(TEMP_UNITS).optional(),
+  overworn_days_window: z.number().int().min(1).max(30).optional(),
+  overworn_threshold: z.number().int().min(1).max(14).optional(),
+  dust_collector_days: z.number().int().min(7).max(365).optional(),
+  onboarding_completed: z.boolean().optional(),
+});
+export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
+
+export const PackingRequestSchema = z.object({
+  valet_id: z.string().optional(),
+  destination: z.string().trim().min(1).max(120),
+  latitude: z.number().optional(),
+  longitude: z.number().optional(),
+  days: z.number().int().min(1).max(21),
+  occasion: z.string().trim().min(1).max(120).default('General travel'),
+});
+export type PackingRequest = z.infer<typeof PackingRequestSchema>;
+
+export const PackingResponseSchema = z.object({
+  valet_id: z.string(),
+  destination: z.string(),
+  days: z.number().int(),
+  weather_summary: z.string(),
+  briefing: z.string(),
+  avatar_state: z.enum(AVATAR_STATES),
+  packing_items: z.array(
+    z.object({
+      garment: GarmentSchema,
+      reason: z.string(),
+    })
+  ),
+  day_plans: z.array(
+    z.object({
+      day: z.number().int(),
+      label: z.string(),
+      garment_ids: z.array(z.string()),
+      notes: z.string(),
+    })
+  ),
+  source: z.enum(['llm', 'local_fallback']),
+});
+export type PackingResponse = z.infer<typeof PackingResponseSchema>;
+
+export const PurchaseCheckRequestSchema = z.object({
+  valet_id: z.string().optional(),
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(GARMENT_CATEGORIES),
+  silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
+  fabric: z.string().trim().max(120).optional(),
+  color: z.string().trim().max(60).optional(),
+  notes: z.string().trim().max(400).optional(),
+});
+export type PurchaseCheckRequest = z.infer<typeof PurchaseCheckRequestSchema>;
+
+export const PurchaseCheckResponseSchema = z.object({
+  valet_id: z.string(),
+  verdict: z.enum(['PASS_DUPLICATE', 'CONSIDER', 'GENUINE_GAP']),
+  headline: z.string(),
+  reasoning: z.string(),
+  avatar_state: z.enum(AVATAR_STATES),
+  similar_garments: z.array(GarmentSchema),
+  source: z.enum(['llm', 'local_fallback']),
+});
+export type PurchaseCheckResponse = z.infer<typeof PurchaseCheckResponseSchema>;
+
+export const ChatSessionSchema = z.object({
+  id: z.string(),
+  valet_id: z.string(),
+  mode: z.enum(CHAT_MODES),
+  title: z.string(),
+  metadata: z.record(z.unknown()).nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type ChatSession = z.infer<typeof ChatSessionSchema>;
+
+export const ChatMessageSchema = z.object({
+  id: z.string(),
+  session_id: z.string(),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  referenced_garment_ids: z.array(z.string()).optional(),
+  referenced_garments: z.array(GarmentSchema).optional(),
+  avatar_state: z.enum(AVATAR_STATES).nullable().optional(),
+  created_at: z.string(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const AuthStatusSchema = z.object({
+  auth_mode: z.enum(['none', 'password']),
+  authenticated: z.boolean(),
+});
+export type AuthStatus = z.infer<typeof AuthStatusSchema>;
