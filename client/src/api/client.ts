@@ -19,6 +19,8 @@ import type {
   ValetPreference,
   ValetPreferenceDetail,
   ValetPublicConfig,
+  WardrobeImportRequest,
+  WardrobeImportResult,
   WeatherSnapshot,
 } from '@tansu/shared';
 
@@ -170,6 +172,45 @@ export const api = {
       '/api/garments/seed-sample',
       { method: 'POST' }
     ),
+
+  exportWardrobe: async (options?: {
+    includePhotos?: boolean;
+  }): Promise<{ blob: Blob; filename: string }> => {
+    const includePhotos = options?.includePhotos ?? true;
+    const res = await fetch(
+      `/api/wardrobe/export?photos=${includePhotos ? 'true' : 'false'}`,
+      {
+        credentials: 'same-origin',
+      }
+    );
+    if (!res.ok) {
+      let msg = `Export failed (${res.status})`;
+      try {
+        const errBody = (await res.json()) as {
+          error?: string;
+          message?: string;
+        };
+        msg = errBody.error || errBody.message || msg;
+      } catch {
+        // Ignore parse error
+      }
+      throw new ApiError(msg, res.status);
+    }
+
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const filename =
+      match?.[1] ||
+      `tansu-wardrobe-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const blob = await res.blob();
+    return { blob, filename };
+  },
+
+  importWardrobe: (body: WardrobeImportRequest) =>
+    request<WardrobeImportResult>('/api/wardrobe/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   getDailyPull: (params?: { valetId?: string; occasion?: string }) => {
     const sp = new URLSearchParams();

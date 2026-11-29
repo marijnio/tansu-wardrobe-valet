@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import {
   CreateGarmentSchema,
   UpdateGarmentSchema,
+  WardrobeImportRequestSchema,
 } from '@tansu/shared';
 import {
   clearDailyPullsForToday,
@@ -14,6 +15,10 @@ import {
   listGarments,
   updateGarment,
 } from '../db/repositories.js';
+import {
+  exportWardrobeBackup,
+  importWardrobeBackup,
+} from '../services/backup.js';
 import { enrichGarmentsWithRotation } from '../services/rotation.js';
 import { seedSampleWardrobe } from '../services/sampleSeed.js';
 import {
@@ -156,6 +161,48 @@ garmentRoutes.post('/garments', async (c) => {
   clearDailyPullsForToday();
   const [enriched] = enrichGarmentsWithRotation([garment], getSettings());
   return c.json({ garment: enriched }, 201);
+});
+
+garmentRoutes.get('/wardrobe/export', (c) => {
+  const includePhotos = c.req.query('photos') !== 'false';
+  const backup = exportWardrobeBackup({ includePhotos });
+  const filename = `tansu-wardrobe-backup-${new Date()
+    .toISOString()
+    .slice(0, 10)}.json`;
+  return new Response(JSON.stringify(backup, null, 2), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+garmentRoutes.post('/wardrobe/import', async (c) => {
+  const contentLength = Number(c.req.header('content-length') ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > 100 * 1024 * 1024) {
+    return c.json({ error: 'Backup file exceeds 100 MB limit' }, 413);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  if (body === null) {
+    return c.json({ error: 'Invalid JSON backup file' }, 400);
+  }
+
+  const parsed = WardrobeImportRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Invalid wardrobe backup format',
+        details: parsed.error.flatten(),
+      },
+      400
+    );
+  }
+
+  const result = await importWardrobeBackup(parsed.data);
+  return c.json(result);
 });
 
 garmentRoutes.get('/garments/:id', (c) => {

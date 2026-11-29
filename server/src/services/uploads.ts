@@ -28,33 +28,58 @@ function extFromMime(mime: string): string {
   }
 }
 
-export async function saveGarmentImage(file: File): Promise<{
+function mimeFromExt(ext: string): string {
+  switch (ext) {
+    case '.webp':
+      return 'image/webp';
+    case '.png':
+      return 'image/png';
+    case '.gif':
+      return 'image/gif';
+    case '.avif':
+      return 'image/avif';
+    case '.heic':
+    case '.heif':
+      return 'image/heic';
+    default:
+      return 'image/jpeg';
+  }
+}
+
+export async function saveGarmentImageFromBuffer(
+  buffer: Buffer,
+  mimeType: string
+): Promise<{
   image_path: string;
   thumb_path: string;
 }> {
-  if (file.size === 0) {
+  if (buffer.length === 0) {
     throw new Error('Uploaded image is empty');
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
+  if (buffer.length > MAX_UPLOAD_BYTES) {
     throw new Error('Image exceeds 10 MB limit');
   }
-  if (file.type && !ALLOWED_MIME_TYPES.has(file.type)) {
-    throw new Error(`Unsupported image type: ${file.type}`);
+  if (mimeType && !ALLOWED_MIME_TYPES.has(mimeType)) {
+    throw new Error(`Unsupported image type: ${mimeType}`);
   }
 
   ensureDataDirectories();
-  const buffer = Buffer.from(await file.arrayBuffer());
   const id = crypto.randomUUID();
 
   try {
     const mainName = `${id}.webp`;
     const thumbName = `${id}_thumb.webp`;
 
-    await sharp(buffer)
-      .rotate()
-      .resize({ width: 1200, height: 1500, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 84 })
-      .toFile(path.join(config.uploadsDir, mainName));
+    if (mimeType === 'image/webp') {
+      await sharp(buffer).metadata();
+      fs.writeFileSync(path.join(config.uploadsDir, mainName), buffer);
+    } else {
+      await sharp(buffer)
+        .rotate()
+        .resize({ width: 1200, height: 1500, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 84 })
+        .toFile(path.join(config.uploadsDir, mainName));
+    }
 
     await sharp(buffer)
       .rotate()
@@ -68,7 +93,7 @@ export async function saveGarmentImage(file: File): Promise<{
     };
   } catch {
     // Graceful pass-through fallback for formats sharp cannot decode on this host
-    const ext = extFromMime(file.type);
+    const ext = extFromMime(mimeType);
     const rawName = `${id}${ext}`;
     fs.writeFileSync(path.join(config.uploadsDir, rawName), buffer);
     return {
@@ -76,6 +101,38 @@ export async function saveGarmentImage(file: File): Promise<{
       thumb_path: `/api/uploads/${rawName}`,
     };
   }
+}
+
+export async function saveGarmentImage(file: File): Promise<{
+  image_path: string;
+  thumb_path: string;
+}> {
+  const buffer = Buffer.from(await file.arrayBuffer());
+  return saveGarmentImageFromBuffer(buffer, file.type);
+}
+
+export function readGarmentImageForBackup(
+  imagePath: string | null,
+  thumbPath: string | null
+): { mime: string; data: string } | null {
+  for (const apiPath of [imagePath, thumbPath]) {
+    if (!apiPath) continue;
+    const filename = path.basename(apiPath);
+    const resolved = resolveUploadPath(filename);
+    if (!resolved) continue;
+    try {
+      const bytes = fs.readFileSync(resolved);
+      if (bytes.length === 0) continue;
+      const mime = mimeFromExt(path.extname(resolved).toLowerCase());
+      return {
+        mime,
+        data: bytes.toString('base64'),
+      };
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
 }
 
 export function resolveUploadPath(filename: string): string | null {

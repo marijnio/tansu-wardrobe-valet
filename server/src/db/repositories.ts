@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   AppSettings,
   AvatarState,
+  BackupOutfitLog,
   ChatMessage,
   ChatMode,
   ChatSession,
@@ -757,4 +758,47 @@ export function addChatMessage(params: {
     avatar_state: params.avatarState ?? null,
     created_at: now,
   };
+}
+
+export function listAllOutfitLogsForBackup(): BackupOutfitLog[] {
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT * FROM outfit_logs ORDER BY worn_at DESC')
+    .all() as Row[];
+  if (rows.length === 0) return [];
+
+  const joinRows = db
+    .prepare('SELECT outfit_log_id, garment_id FROM outfit_log_items')
+    .all() as Row[];
+
+  const garmentIdsByLog = new Map<string, string[]>();
+  for (const jr of joinRows) {
+    const logId = String(jr.outfit_log_id);
+    const list = garmentIdsByLog.get(logId) ?? [];
+    list.push(String(jr.garment_id));
+    garmentIdsByLog.set(logId, list);
+  }
+
+  return rows.map((row) => {
+    const id = String(row.id);
+    return {
+      id,
+      worn_at: String(row.worn_at),
+      valet_id: String(row.valet_id),
+      occasion: String(row.occasion),
+      briefing: (row.briefing as string | null) ?? null,
+      weather_snapshot: safeJsonParse<WeatherSnapshot | null>(
+        row.weather_snapshot,
+        null
+      ),
+      garment_ids: garmentIdsByLog.get(id) ?? [],
+      created_at: String(row.created_at),
+    };
+  });
+}
+
+export function listOutfitLogIds(): Set<string> {
+  const db = getDb();
+  const rows = db.prepare('SELECT id FROM outfit_logs').all() as Row[];
+  return new Set(rows.map((r) => String(r.id)));
 }

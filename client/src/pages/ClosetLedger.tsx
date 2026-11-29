@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { Archive, Plus, Search } from 'lucide-react';
 import {
   GARMENT_CATEGORIES,
   type Garment,
@@ -7,6 +7,10 @@ import {
 import { api } from '../api/client';
 import { GarmentCard } from '../components/GarmentCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
+import {
+  WardrobeBackupModal,
+  formatImportSummary,
+} from '../components/WardrobeBackupModal';
 import { useValet } from '../context/ValetContext';
 
 function capitalize(word: string): string {
@@ -23,6 +27,7 @@ export function ClosetLedger() {
   const [modalGarment, setModalGarment] = useState<Garment | null | undefined>(
     undefined
   );
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   const loadGarments = useCallback(async () => {
     setLoading(true);
@@ -81,13 +86,22 @@ export function ClosetLedger() {
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalGarment(null)}
-          className="tansu-btn tansu-btn-primary px-4 py-2 text-xs self-start sm:self-auto"
-        >
-          <Plus size={14} /> Add piece
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setBackupModalOpen(true)}
+            className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white"
+          >
+            <Archive size={14} /> Backup
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalGarment(null)}
+            className="tansu-btn tansu-btn-primary px-4 py-2 text-xs"
+          >
+            <Plus size={14} /> Add piece
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -177,6 +191,22 @@ export function ClosetLedger() {
             setModalGarment(undefined);
             void loadGarments();
             void refreshCareBadge();
+          }}
+        />
+      )}
+
+      {backupModalOpen && (
+        <WardrobeBackupModal
+          initialTab="export"
+          onClose={() => setBackupModalOpen(false)}
+          onExported={() => {
+            showToast('Wardrobe backup downloaded.');
+          }}
+          onImported={(result) => {
+            setBackupModalOpen(false);
+            void loadGarments();
+            void refreshCareBadge();
+            showToast(formatImportSummary(result));
           }}
         />
       )}

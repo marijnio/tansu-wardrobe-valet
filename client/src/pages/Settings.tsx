@@ -3,6 +3,7 @@ import {
   MapPin,
   Cpu,
   Download,
+  Upload,
   Sparkles,
   LogOut,
   Check,
@@ -16,6 +17,10 @@ import type {
 } from '@tansu/shared';
 import { api } from '../api/client';
 import { ValetDirectionModal } from '../components/ValetDirectionModal';
+import {
+  WardrobeBackupModal,
+  formatImportSummary,
+} from '../components/WardrobeBackupModal';
 import { useValet } from '../context/ValetContext';
 
 export function Settings() {
@@ -35,6 +40,9 @@ export function Settings() {
   const [editingValet, setEditingValet] = useState<ValetPublicConfig | null>(
     null
   );
+  const [backupModalTab, setBackupModalTab] = useState<
+    'export' | 'import' | null
+  >(null);
 
   const [cityQuery, setCityQuery] = useState(settings?.location_name ?? '');
   const [matches, setMatches] = useState<GeocodingResult[]>([]);
@@ -121,19 +129,6 @@ export function Settings() {
       await refreshCareBadge();
       showToast(`Loaded ${res.count} sample pieces.`);
     }
-  };
-
-  const handleExportJson = async () => {
-    const res = await api.listGarments();
-    const blob = new Blob([JSON.stringify(res.garments, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `tansu-wardrobe-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleLogout = async () => {
@@ -489,10 +484,17 @@ export function Settings() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={handleExportJson}
+              onClick={() => setBackupModalTab('export')}
               className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
             >
-              <Download size={14} /> Export JSON
+              <Download size={14} /> Export backup
+            </button>
+            <button
+              type="button"
+              onClick={() => setBackupModalTab('import')}
+              className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
+            >
+              <Upload size={14} /> Import backup
             </button>
             <button
               type="button"
@@ -519,6 +521,21 @@ export function Settings() {
             await Promise.all([refreshValets(), refreshSettings()]);
             setEditingValet(null);
             showToast(msg);
+          }}
+        />
+      )}
+
+      {backupModalTab !== null && (
+        <WardrobeBackupModal
+          initialTab={backupModalTab}
+          onClose={() => setBackupModalTab(null)}
+          onExported={() => {
+            showToast('Wardrobe backup downloaded.');
+          }}
+          onImported={async (result) => {
+            await refreshCareBadge();
+            setBackupModalTab(null);
+            showToast(formatImportSummary(result));
           }}
         />
       )}

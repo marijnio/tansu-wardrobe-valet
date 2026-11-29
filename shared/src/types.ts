@@ -353,3 +353,80 @@ export const AuthStatusSchema = z.object({
   authenticated: z.boolean(),
 });
 export type AuthStatus = z.infer<typeof AuthStatusSchema>;
+
+export const WARDROBE_BACKUP_FORMAT = 'tansu-wardrobe-backup' as const;
+export const WARDROBE_BACKUP_VERSION = 1 as const;
+export const IMPORT_MODES = ['merge', 'replace'] as const;
+export type WardrobeImportMode = (typeof IMPORT_MODES)[number];
+
+export const BackupImageSchema = z.object({
+  mime: z.string().min(1).max(64),
+  data: z.string().min(1),
+});
+export type BackupImage = z.infer<typeof BackupImageSchema>;
+
+export const BackupGarmentSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(GARMENT_CATEGORIES),
+  silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
+  fabric: z.string().trim().min(1).max(120),
+  warmth: z.enum(GARMENT_WARMTHS).default('mid'),
+  weather_sensitive: z.boolean().default(false),
+  colors: z.array(z.string().trim().max(40)).max(20).default([]),
+  wear_count: z.number().int().min(0).default(0),
+  wears_since_wash: z.number().int().min(0).default(0),
+  max_wears_before_wash: z.number().int().min(1).max(60).default(3),
+  laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
+  last_worn_at: z.string().nullable().optional(),
+  last_washed_at: z.string().nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  archived: z.boolean().default(false),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
+  image: BackupImageSchema.nullable().optional(),
+});
+export type BackupGarment = z.infer<typeof BackupGarmentSchema>;
+
+export const BackupOutfitLogSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  worn_at: z.string().min(1),
+  valet_id: z.string().trim().min(1).max(120),
+  occasion: z.string().trim().min(1).max(120).default('Everyday'),
+  briefing: z.string().nullable().optional(),
+  weather_snapshot: WeatherSnapshotSchema.nullable().optional(),
+  garment_ids: z.array(z.string().min(1)).default([]),
+  created_at: z.string().optional(),
+});
+export type BackupOutfitLog = z.infer<typeof BackupOutfitLogSchema>;
+
+export const WardrobeBackupSchema = z.object({
+  format: z.literal(WARDROBE_BACKUP_FORMAT),
+  version: z.literal(WARDROBE_BACKUP_VERSION),
+  exported_at: z.string(),
+  includes_photos: z.boolean().default(true),
+  garments: z.array(BackupGarmentSchema).max(2000),
+  outfit_logs: z.array(BackupOutfitLogSchema).max(10000).default([]),
+});
+export type WardrobeBackup = z.infer<typeof WardrobeBackupSchema>;
+
+export const WardrobeImportRequestSchema = z.object({
+  mode: z.enum(IMPORT_MODES).default('merge'),
+  backup: z.union([
+    WardrobeBackupSchema,
+    z.array(BackupGarmentSchema).max(2000),
+  ]),
+});
+export type WardrobeImportRequest = z.infer<typeof WardrobeImportRequestSchema>;
+
+export const WardrobeImportResultSchema = z.object({
+  mode: z.enum(IMPORT_MODES),
+  imported_garments: z.number().int().nonnegative(),
+  skipped_garments: z.number().int().nonnegative(),
+  restored_photos: z.number().int().nonnegative(),
+  failed_photos: z.number().int().nonnegative(),
+  imported_outfit_logs: z.number().int().nonnegative(),
+  skipped_outfit_logs: z.number().int().nonnegative(),
+  total_garments: z.number().int().nonnegative(),
+});
+export type WardrobeImportResult = z.infer<typeof WardrobeImportResultSchema>;
