@@ -1,6 +1,6 @@
 # Tansu (箪笥) — Self-Hosted AI Wardrobe Valet
 
-A private, single-container capsule wardrobe manager built for self-hosting (such as Synology NAS Container Manager). Instead of a generic assistant, **Tansu** is staffed by a duo of manga-styled, fabric-named wardrobe valets (**Chino** and **Linen**) defined in [`config/valets.json`](config/valets.json).
+A private, single-container capsule wardrobe manager. Instead of a generic assistant, **Tansu** is staffed by a duo of manga-styled, fabric-named wardrobe valets (**Chino** and **Linen**) defined in [`config/valets.json`](config/valets.json).
 
 <p align="center">
   <img src="docs/images/daily-pull-chino.png" alt="Tansu Today's Pull featuring Chino and weather-aware outfit recommendations" width="100%" />
