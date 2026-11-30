@@ -340,8 +340,15 @@ export const ChatSessionSchema = z.object({
   metadata: z.record(z.unknown()).nullable(),
   created_at: z.string(),
   updated_at: z.string(),
+  message_count: z.number().int().nonnegative().optional(),
+  last_message_preview: z.string().nullable().optional(),
 });
 export type ChatSession = z.infer<typeof ChatSessionSchema>;
+
+export const UpdateChatSessionSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+});
+export type UpdateChatSessionInput = z.infer<typeof UpdateChatSessionSchema>;
 
 export const ChatMessageSchema = z.object({
   id: z.string(),

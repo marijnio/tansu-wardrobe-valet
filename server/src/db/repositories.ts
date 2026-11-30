@@ -637,28 +637,32 @@ export function pruneUnknownValetPreferences(validValetIds: string[]): number {
   return Number(res.changes);
 }
 
-export function listChatSessions(limit = 30): ChatSession[] {
-  const db = getDb();
-  const rows = db
-    .prepare('SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT ?')
-    .all(limit) as Row[];
-  return rows.map((r) => ({
-    id: String(r.id),
-    valet_id: String(r.valet_id),
-    mode: r.mode as ChatMode,
-    title: String(r.title),
-    metadata: safeJsonParse<Record<string, unknown> | null>(r.metadata, null),
-    created_at: String(r.created_at),
-    updated_at: String(r.updated_at),
-  }));
-}
+const CHAT_SESSION_SELECT = `
+  SELECT
+    cs.*,
+    (SELECT COUNT(*) FROM chat_messages cm WHERE cm.session_id = cs.id) AS message_count,
+    (
+      SELECT cm.content
+      FROM chat_messages cm
+      WHERE cm.session_id = cs.id
+      ORDER BY cm.created_at DESC
+      LIMIT 1
+    ) AS last_message_preview
+  FROM chat_sessions cs
+`;
 
-export function getChatSession(id: string): ChatSession | null {
-  const db = getDb();
-  const r = db
-    .prepare('SELECT * FROM chat_sessions WHERE id = ?')
-    .get(id) as Row | undefined;
-  if (!r) return null;
+function mapChatSessionRow(r: Row): ChatSession {
+  let preview: string | null = null;
+  if (typeof r.last_message_preview === 'string') {
+    const collapsed = r.last_message_preview.replace(/\s+/g, ' ').trim();
+    if (collapsed.length > 0) {
+      preview =
+        collapsed.length > 120
+          ? `${collapsed.slice(0, 120).trimEnd()}…`
+          : collapsed;
+    }
+  }
+
   return {
     id: String(r.id),
     valet_id: String(r.valet_id),
@@ -667,7 +671,31 @@ export function getChatSession(id: string): ChatSession | null {
     metadata: safeJsonParse<Record<string, unknown> | null>(r.metadata, null),
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
+    message_count: Number(r.message_count ?? 0),
+    last_message_preview: preview,
   };
+}
+
+export function listChatSessions(limit = 100, valetId?: string): ChatSession[] {
+  const db = getDb();
+  const rows = valetId
+    ? (db
+        .prepare(
+          `${CHAT_SESSION_SELECT} WHERE cs.valet_id = ? ORDER BY cs.updated_at DESC LIMIT ?`
+        )
+        .all(valetId, limit) as Row[])
+    : (db
+        .prepare(`${CHAT_SESSION_SELECT} ORDER BY cs.updated_at DESC LIMIT ?`)
+        .all(limit) as Row[]);
+  return rows.map(mapChatSessionRow);
+}
+
+export function getChatSession(id: string): ChatSession | null {
+  const db = getDb();
+  const r = db
+    .prepare(`${CHAT_SESSION_SELECT} WHERE cs.id = ?`)
+    .get(id) as Row | undefined;
+  return r ? mapChatSessionRow(r) : null;
 }
 
 export function createChatSession(params: {
@@ -680,7 +708,7 @@ export function createChatSession(params: {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const mode = params.mode ?? 'chat';
-  const title = params.title ?? 'Wardrobe Consult';
+  const title = params.title ?? 'New chat';
 
   db.prepare(
     `INSERT INTO chat_sessions (id, valet_id, mode, title, metadata, created_at, updated_at)
@@ -696,6 +724,18 @@ export function createChatSession(params: {
   );
 
   return getChatSession(id)!;
+}
+
+export function updateChatSession(
+  id: string,
+  patch: { title: string }
+): ChatSession | null {
+  const db = getDb();
+  const res = db
+    .prepare('UPDATE chat_sessions SET title = ? WHERE id = ?')
+    .run(patch.title, id);
+  if (Number(res.changes) === 0) return null;
+  return getChatSession(id);
 }
 
 export function deleteChatSession(id: string): boolean {

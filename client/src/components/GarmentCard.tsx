@@ -1,11 +1,19 @@
 import React from 'react';
-import { Droplets, AlertTriangle, Clock, CloudRain, Pencil } from 'lucide-react';
+import {
+  Droplets,
+  AlertTriangle,
+  Clock,
+  CloudRain,
+  Pencil,
+  Check,
+} from 'lucide-react';
 import type { Garment } from '@tansu/shared';
 
 interface GarmentCardProps {
   garment: Garment;
   onToggleLaundry: (garment: Garment) => void;
   onEdit: (garment: Garment) => void;
+  togglingLaundry?: boolean;
 }
 
 const COLOR_MAP: Record<string, string> = {
@@ -45,6 +53,7 @@ export function GarmentCard({
   garment,
   onToggleLaundry,
   onEdit,
+  togglingLaundry = false,
 }: GarmentCardProps) {
   const isWash = garment.laundry_status === 'needs_wash';
   const primarySwatch = garment.colors[0]
@@ -95,6 +104,11 @@ export function GarmentCard({
 
           {/* Status badges */}
           <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
+            {isWash && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] inline-flex items-center gap-1 font-medium">
+                <Droplets size={11} /> Needs wash
+              </span>
+            )}
             {garment.is_overworn && (
               <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--ink)] text-white inline-flex items-center gap-1 font-medium">
                 <AlertTriangle size={11} /> Rest
@@ -156,13 +170,20 @@ export function GarmentCard({
 
         <button
           type="button"
+          disabled={togglingLaundry}
           onClick={() => onToggleLaundry(garment)}
+          title={isWash ? 'Mark as clean' : 'Mark as dirty'}
+          aria-label={
+            isWash
+              ? `Mark ${garment.name} as clean`
+              : `Mark ${garment.name} as dirty`
+          }
           className={`tansu-btn px-3 py-1 text-xs ${
             isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
           }`}
         >
-          <Droplets size={12} />
-          {isWash ? 'Needs wash' : 'Clean'}
+          {isWash ? <Check size={12} /> : <Droplets size={12} />}
+          {isWash ? 'Mark clean' : 'Mark dirty'}
         </button>
       </div>
     </article>

@@ -361,6 +361,7 @@ const ChatLlmSchema = z.object({
   reply: z.string(),
   referenced_garment_ids: z.array(z.string()).catch([]),
   avatar_state: z.enum(AVATAR_STATES).catch('default'),
+  session_title: z.string().optional().catch(undefined),
 });
 
 export async function generateChatReply(params: {
@@ -369,13 +370,19 @@ export async function generateChatReply(params: {
   userMessage: string;
   garments: Garment[];
   weather: WeatherSnapshot;
+  needsTitle?: boolean;
 }): Promise<{
   content: string;
   referencedGarmentIds: string[];
   avatarState: AvatarState;
+  sessionTitle?: string;
 }> {
   const valet = getValetById(params.valetId);
   const byId = new Map(params.garments.map((g) => [g.id, g]));
+
+  const titleFieldInstruction = params.needsTitle
+    ? `,\n  "session_title": "Concise 2-5 word topic title in sentence case summarizing the user's question (plain text, no quotes, do not include your own name, e.g. 'Essential dad wardrobe pieces' or 'Rainy commute footwear')"`
+    : '';
 
   const systemPrompt = buildSystemPrompt(
     valet.id,
@@ -391,7 +398,7 @@ Output strictly valid JSON:
 {
   "reply": "In-character response tailored to the question. Keep quick answers brief (2-4 sentences); use concise short paragraphs or simple '-' bullet points when recommending multiple wardrobe additions, gap analyses, or multi-step styling advice.",
   "referenced_garment_ids": ["exact-uuids-from-CURRENT_INVENTORY-you-mentioned"],
-  "avatar_state": "default | weather_rain | laundry_alert | approved | judging"
+  "avatar_state": "default | weather_rain | laundry_alert | approved | judging"${titleFieldInstruction}
 }
 CURRENT_WEATHER (reference only when relevant): ${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit}, ${params.weather.condition}, rainy=${params.weather.is_rainy}.
 CURRENT_INVENTORY:
@@ -422,5 +429,6 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
     content: parsed.reply,
     referencedGarmentIds: validRefs,
     avatarState: parsed.avatar_state,
+    sessionTitle: parsed.session_title,
   };
 }

@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { config, ensureDataDirectories } from '../config.js';
+import { deriveChatTitleFromMessage } from '../services/chatTitles.js';
 
 let dbInstance: DatabaseSync | null = null;
 
@@ -138,6 +139,45 @@ function runMigrations(db: DatabaseSync): void {
     db.exec(
       "ALTER TABLE settings ADD COLUMN custom_occasions TEXT NOT NULL DEFAULT '[]';"
     );
+  }
+
+  // Remove empty legacy ghost sessions with generic consult titles
+  db.exec(`
+    DELETE FROM chat_sessions
+    WHERE id NOT IN (SELECT DISTINCT session_id FROM chat_messages)
+      AND (
+        lower(trim(title)) = 'wardrobe consult'
+        OR lower(trim(title)) LIKE '% consult'
+      );
+  `);
+
+  // Backfill non-empty generic consult sessions from their earliest user message
+  const genericSessions = db
+    .prepare(
+      `SELECT id FROM chat_sessions
+       WHERE lower(trim(title)) = 'wardrobe consult'
+          OR lower(trim(title)) LIKE '% consult'`
+    )
+    .all() as Array<{ id: string }>;
+
+  if (genericSessions.length > 0) {
+    const getFirstUserMsg = db.prepare(
+      `SELECT content FROM chat_messages
+       WHERE session_id = ? AND role = 'user'
+       ORDER BY created_at ASC
+       LIMIT 1`
+    );
+    const updateSessionTitle = db.prepare(
+      'UPDATE chat_sessions SET title = ? WHERE id = ?'
+    );
+    for (const s of genericSessions) {
+      const firstMsg = getFirstUserMsg.get(s.id) as
+        | { content?: string }
+        | undefined;
+      if (firstMsg?.content) {
+        updateSessionTitle.run(deriveChatTitleFromMessage(firstMsg.content), s.id);
+      }
+    }
   }
 
   const now = new Date().toISOString();
