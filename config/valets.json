@@ -20,6 +20,7 @@
       },
       "microcopy": {
         "loading": "Pulling from the rack...",
+        "chat_loading": "Thinking...",
         "empty_closet": "The rack is empty. Log your core pieces so I have something to work with.",
         "outfit_logged": "Logged. Wear count updated.",
         "error": "Connection dropped. Even a good chore coat snags occasionally.",
@@ -46,6 +47,7 @@
       },
       "microcopy": {
         "loading": "Sorting soft layers for the day...",
+        "chat_loading": "Thinking it over...",
         "empty_closet": "Your closet is quiet right now. Log a few favorite staples whenever you're ready.",
         "outfit_logged": "Noted gently. Enjoy the drape today.",
         "error": "A quiet hiccup on the server. Take a breath and try again shortly.",

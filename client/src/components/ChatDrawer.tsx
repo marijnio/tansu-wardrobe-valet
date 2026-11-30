@@ -331,7 +331,7 @@ export function ChatDrawer() {
               {messages.length === 0 && (
                 <div className="tansu-card p-4 text-sm space-y-3">
                   <p className="m-0 font-medium text-[var(--ink)]">
-                    Ask {activeValet.name} anything grounded in your real closet:
+                    Ask {activeValet.name} anything — outfit ideas, wardrobe gaps, or whatever&apos;s on your mind:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {[
@@ -389,7 +389,7 @@ export function ChatDrawer() {
               ))}
               {sending && (
                 <p className="text-xs text-muted m-0">
-                  {activeValet.microcopy.loading}
+                  {activeValet.microcopy.chat_loading ?? 'Thinking...'}
                 </p>
               )}
             </div>

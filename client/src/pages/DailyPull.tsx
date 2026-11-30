@@ -80,7 +80,7 @@ export function DailyPull() {
     void loadPull();
   }, [loadPull]);
 
-  const handleGenerate = async (mode?: 'llm' | 'local') => {
+  const handleGenerate = async () => {
     if (!activeValet) return;
     setGenerating(true);
     try {
@@ -88,7 +88,6 @@ export function DailyPull() {
         valetId: activeValet.id,
         occasion,
         focusGarmentId,
-        mode,
       });
       setPull(res);
       setConfirmingRefresh(false);
@@ -252,13 +251,7 @@ export function DailyPull() {
             <button
               type="button"
               disabled={generating || loading}
-              onClick={() => {
-                if (llmConfigured) {
-                  setConfirmingRefresh((prev) => !prev);
-                } else {
-                  void handleGenerate('local');
-                }
-              }}
+              onClick={() => setConfirmingRefresh((prev) => !prev)}
               className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white"
               title="Generate fresh pull"
             >
@@ -298,35 +291,21 @@ export function DailyPull() {
             <p className="text-xs text-muted m-0 leading-relaxed">
               {llmConfigured
                 ? `Confirm to send a prompt to ${settings?.llm_model ?? 'your LLM'} (${settings?.llm_provider ?? 'AI'}) featuring your selected piece. No tokens are spent until you confirm.`
-                : 'Confirm to generate outfits featuring your selected piece using local wardrobe rules.'}
+                : 'Configure an LLM provider and API key in .env to generate outfits.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              disabled={generating}
-              onClick={() => void handleGenerate(llmConfigured ? 'llm' : 'local')}
+              disabled={generating || !llmConfigured}
+              onClick={() => void handleGenerate()}
               className="tansu-btn tansu-btn-primary px-4 py-2 text-xs"
             >
               <Sparkles size={14} />
               <span>
-                {generating
-                  ? 'Generating...'
-                  : llmConfigured
-                  ? 'Confirm & generate with AI'
-                  : 'Generate pull'}
+                {generating ? 'Generating...' : 'Confirm & generate with AI'}
               </span>
             </button>
-            {llmConfigured && (
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void handleGenerate('local')}
-                className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
-              >
-                Use local rules (0 tokens)
-              </button>
-            )}
             <button
               type="button"
               disabled={generating}
@@ -346,35 +325,21 @@ export function DailyPull() {
             <p className="text-xs text-muted m-0 leading-relaxed">
               {llmConfigured
                 ? `No pull is cached for ${activeValet.name} · ${occasion} today. Confirm to send a prompt to ${settings?.llm_model ?? 'your LLM'} (${settings?.llm_provider ?? 'AI'}) — nothing is sent automatically.`
-                : `No pull is cached for ${activeValet.name} · ${occasion} today. Generate outfits using local wardrobe rules.`}
+                : `Configure an LLM provider and API key in .env to generate ${occasion} outfits.`}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              disabled={generating}
-              onClick={() => void handleGenerate(llmConfigured ? 'llm' : 'local')}
+              disabled={generating || !llmConfigured}
+              onClick={() => void handleGenerate()}
               className="tansu-btn tansu-btn-primary px-4 py-2 text-xs"
             >
               <Sparkles size={14} />
               <span>
-                {generating
-                  ? 'Generating...'
-                  : llmConfigured
-                  ? 'Confirm & generate with AI'
-                  : 'Generate pull'}
+                {generating ? 'Generating...' : 'Confirm & generate with AI'}
               </span>
             </button>
-            {llmConfigured && (
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void handleGenerate('local')}
-                className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
-              >
-                Use local rules (0 tokens)
-              </button>
-            )}
           </div>
         </section>
       ) : pull && pull.recommendations.length > 0 ? (
@@ -388,22 +353,14 @@ export function DailyPull() {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={generating}
-                  onClick={() => void handleGenerate('llm')}
+                  disabled={generating || !llmConfigured}
+                  onClick={() => void handleGenerate()}
                   className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
                 >
                   <Sparkles size={13} />
                   <span>
                     {generating ? 'Refreshing...' : 'Confirm AI refresh'}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => void handleGenerate('local')}
-                  className="tansu-btn tansu-btn-secondary px-3.5 py-1.5 text-xs bg-white"
-                >
-                  Use local rules (0 tokens)
                 </button>
                 <button
                   type="button"

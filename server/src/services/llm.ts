@@ -1,5 +1,14 @@
 import { config } from '../config.js';
 
+export class LlmError extends Error {
+  status: 400 | 502 | 503;
+  constructor(message: string, status: 400 | 502 | 503 = 502) {
+    super(message);
+    this.name = 'LlmError';
+    this.status = status;
+  }
+}
+
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -55,7 +64,10 @@ export async function callLlmChat(params: {
 }): Promise<string> {
   const { provider, model, baseUrl, configured } = getResolvedLlmSettings();
   if (!configured) {
-    throw new Error('LLM backend is not configured');
+    throw new LlmError(
+      'LLM backend is not configured. Configure your LLM provider and API key in .env.',
+      503
+    );
   }
 
   const maxTokens = params.maxTokens ?? 900;
@@ -79,12 +91,15 @@ export async function callLlmChat(params: {
           content: m.content,
         })),
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(45000),
     });
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`Anthropic API error (${res.status}): ${errText.slice(0, 200)}`);
+      throw new LlmError(
+        `Anthropic API error (${res.status}): ${errText.slice(0, 200)}`,
+        502
+      );
     }
 
     const data = (await res.json()) as {
@@ -95,7 +110,7 @@ export async function callLlmChat(params: {
         ?.filter((b) => b.type === 'text' && b.text)
         .map((b) => b.text)
         .join('\n') ?? '';
-    if (!text) throw new Error('Empty response from Anthropic');
+    if (!text) throw new LlmError('Empty response from Anthropic', 502);
     return text;
   }
 
@@ -134,12 +149,15 @@ export async function callLlmChat(params: {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(45000),
   });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`LLM API error (${res.status}): ${errText.slice(0, 200)}`);
+    throw new LlmError(
+      `LLM API error (${res.status}): ${errText.slice(0, 200)}`,
+      502
+    );
   }
 
   const data = (await res.json()) as {
@@ -154,7 +172,7 @@ export async function callLlmChat(params: {
     const reason = choice?.finish_reason
       ? ` (finish_reason=${choice.finish_reason})`
       : '';
-    throw new Error(`Empty response from LLM${reason}`);
+    throw new LlmError(`Empty response from LLM${reason}`, 502);
   }
   return text;
 }
@@ -172,8 +190,12 @@ export function extractJsonObject(raw: string): unknown {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      } catch {
+        throw new LlmError('Could not parse JSON from LLM output', 502);
+      }
     }
-    throw new Error('Could not parse JSON from LLM output');
+    throw new LlmError('Could not parse JSON from LLM output', 502);
   }
 }

@@ -50,6 +50,7 @@ export type ValetTheme = z.infer<typeof ValetThemeSchema>;
 
 export const ValetMicrocopySchema = z.object({
   loading: z.string(),
+  chat_loading: z.string().optional(),
   empty_closet: z.string(),
   outfit_logged: z.string(),
   error: z.string(),
