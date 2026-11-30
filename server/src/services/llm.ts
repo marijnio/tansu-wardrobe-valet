@@ -125,6 +125,7 @@ export async function callLlmChat(params: {
     if (/^gemini-2\.5-flash/i.test(model)) {
       body.reasoning_effort = 'none';
     } else {
+      body.reasoning_effort = 'low';
       body.max_tokens = Math.max(maxTokens, 2048);
     }
   }
