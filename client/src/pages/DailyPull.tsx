@@ -8,6 +8,8 @@ import {
   Plus,
   Sparkles,
   Droplets,
+  Bookmark,
+  X,
 } from 'lucide-react';
 import type { DailyPullResponse, OutfitRecommendation } from '@tansu/shared';
 import { api } from '../api/client';
@@ -32,11 +34,15 @@ export function DailyPull() {
     activeValet,
     calledInOccasion,
     settings,
+    updateAppSettings,
     refreshCareBadge,
     showToast,
   } = useValet();
 
   const [occasion, setOccasion] = useState(calledInOccasion || 'Everyday');
+  const [customInputOpen, setCustomInputOpen] = useState(false);
+  const [customNote, setCustomNote] = useState('');
+  const [savingPreset, setSavingPreset] = useState(false);
   const [pull, setPull] = useState<DailyPullResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -144,6 +150,71 @@ export function DailyPull() {
 
   if (!activeValet) return null;
 
+  const savedOccasions = settings?.custom_occasions ?? [];
+  const allPresets = [...OCCASIONS, ...savedOccasions];
+  const isCustomActive = !allPresets.includes(occasion);
+
+  const selectOccasion = (next: string) => {
+    if (focusGarmentId) setSearchParams({});
+    setConfirmingRefresh(false);
+    setOccasion(next);
+  };
+
+  const handleApplyCustom = () => {
+    const trimmed = customNote.trim();
+    if (!trimmed) return;
+    if (trimmed.length > 200) {
+      showToast('Keep your day description under 200 characters.');
+      return;
+    }
+    selectOccasion(trimmed);
+    setCustomInputOpen(false);
+  };
+
+  const handleSavePreset = async () => {
+    const target = occasion.trim();
+    if (!target) return;
+    if (target.length > 120) {
+      showToast('Saved presets must be 120 characters or less.');
+      return;
+    }
+    if (allPresets.includes(target)) {
+      return;
+    }
+    if (savedOccasions.length >= 12) {
+      showToast('You can save up to 12 custom day presets.');
+      return;
+    }
+    setSavingPreset(true);
+    try {
+      await updateAppSettings({
+        custom_occasions: [...savedOccasions, target],
+      });
+      showToast('Custom day preset saved.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to save preset'
+      );
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleRemovePreset = async (presetToRemove: string) => {
+    const nextList = savedOccasions.filter((p) => p !== presetToRemove);
+    try {
+      await updateAppSettings({ custom_occasions: nextList });
+      if (occasion === presetToRemove) {
+        selectOccasion('Everyday');
+      }
+      showToast('Preset removed.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to remove preset'
+      );
+    }
+  };
+
   const llmConfigured = Boolean(settings?.llm_configured);
   const weather = pull?.weather;
   const dateLabel = new Date().toLocaleDateString(undefined, {
@@ -207,18 +278,14 @@ export function DailyPull() {
 
         {/* Occasion Pill Strip */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-white border border-[var(--border)]">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-white border border-[var(--border)]">
             {OCCASIONS.map((occ) => {
               const isCached = pull?.cached_occasions?.includes(occ) ?? false;
               return (
                 <button
                   key={occ}
                   type="button"
-                  onClick={() => {
-                    if (focusGarmentId) setSearchParams({});
-                    setConfirmingRefresh(false);
-                    setOccasion(occ);
-                  }}
+                  onClick={() => selectOccasion(occ)}
                   title={
                     isCached
                       ? 'Cached today — no tokens needed'
@@ -245,6 +312,85 @@ export function DailyPull() {
                 </button>
               );
             })}
+
+            {savedOccasions.map((occ) => {
+              const isCached = pull?.cached_occasions?.includes(occ) ?? false;
+              const isSelected = occasion === occ;
+              return (
+                <span
+                  key={occ}
+                  className={`inline-flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                    isSelected
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                      : 'bg-[var(--surface)] text-[var(--ink)]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectOccasion(occ)}
+                    title={
+                      isCached
+                        ? 'Cached today — no tokens needed'
+                        : 'Saved custom day — click to select'
+                    }
+                    className="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit font-inherit"
+                  >
+                    <span className="max-w-[160px] truncate">{occ}</span>
+                    {isCached && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isSelected
+                            ? 'bg-[var(--accent-ink)]'
+                            : 'bg-[var(--accent)]'
+                        }`}
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemovePreset(occ)}
+                    aria-label={`Remove ${occ}`}
+                    title="Remove saved preset"
+                    className="p-0.5 rounded-full hover:bg-black/10 cursor-pointer bg-transparent border-0 text-inherit opacity-70 hover:opacity-100"
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              );
+            })}
+
+            {isCustomActive && (
+              <span className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full text-xs font-medium bg-[var(--accent)] text-[var(--accent-ink)]">
+                <span className="max-w-[180px] truncate" title={occasion}>
+                  {occasion}
+                </span>
+                {occasion.length <= 120 && (
+                  <button
+                    type="button"
+                    disabled={savingPreset}
+                    onClick={() => void handleSavePreset()}
+                    title="Save as preset"
+                    aria-label="Save as preset"
+                    className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer bg-transparent border-0 text-inherit opacity-85 hover:opacity-100"
+                  >
+                    <Bookmark size={11} />
+                  </button>
+                )}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCustomInputOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                customInputOpen
+                  ? 'bg-[var(--ink)] text-white'
+                  : 'text-muted hover:text-[var(--ink)]'
+              }`}
+            >
+              <Plus size={12} />
+              <span>Custom</span>
+            </button>
           </div>
 
           {hasPull && (
@@ -253,17 +399,52 @@ export function DailyPull() {
               disabled={generating || loading}
               onClick={() => setConfirmingRefresh((prev) => !prev)}
               className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white"
-              title="Generate fresh pull"
+              title="Ask your valet for new outfit ideas (uses AI)"
             >
               <RefreshCw
                 size={13}
                 className={generating ? 'animate-spin' : ''}
               />
-              <span>Refresh</span>
+              <span>New outfits</span>
             </button>
           )}
         </div>
       </section>
+
+      {customInputOpen && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleApplyCustom();
+          }}
+          className="flex items-center gap-2 max-w-xl"
+        >
+          <input
+            type="text"
+            autoFocus
+            value={customNote}
+            onChange={(e) => setCustomNote(e.target.value)}
+            maxLength={200}
+            placeholder="Describe your day (e.g. Kids at home, forest walk, coffee at grandparents)"
+            className="tansu-input flex-1 text-xs bg-white"
+          />
+          <button
+            type="submit"
+            disabled={!customNote.trim()}
+            className="tansu-btn tansu-btn-primary px-3.5 py-2 text-xs shrink-0"
+          >
+            Set day
+          </button>
+          <button
+            type="button"
+            onClick={() => setCustomInputOpen(false)}
+            className="tansu-btn tansu-btn-ghost p-2 shrink-0"
+            aria-label="Cancel custom day"
+          >
+            <X size={14} />
+          </button>
+        </form>
+      )}
 
       {/* Active Valet Briefing */}
       <ValetAvatarPanel

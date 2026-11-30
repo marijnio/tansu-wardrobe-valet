@@ -253,6 +253,7 @@ export const AppSettingsSchema = z.object({
   overworn_threshold: z.number().int().min(1).max(14),
   dust_collector_days: z.number().int().min(7).max(365),
   onboarding_completed: z.boolean(),
+  custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
   llm_configured: z.boolean().optional(),
   llm_provider: z.string().optional(),
   llm_model: z.string().optional(),
@@ -270,6 +271,7 @@ export const UpdateSettingsSchema = z.object({
   overworn_threshold: z.number().int().min(1).max(14).optional(),
   dust_collector_days: z.number().int().min(7).max(365).optional(),
   onboarding_completed: z.boolean().optional(),
+  custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 

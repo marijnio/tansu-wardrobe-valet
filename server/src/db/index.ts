@@ -131,6 +131,15 @@ function runMigrations(db: DatabaseSync): void {
     );
   `);
 
+  const settingsCols = db
+    .prepare('PRAGMA table_info(settings)')
+    .all() as Array<{ name: string }>;
+  if (!settingsCols.some((c) => c.name === 'custom_occasions')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN custom_occasions TEXT NOT NULL DEFAULT '[]';"
+    );
+  }
+
   const now = new Date().toISOString();
   db.prepare(
     `INSERT OR IGNORE INTO settings (

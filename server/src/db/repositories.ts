@@ -41,6 +41,7 @@ function mapSettingsRow(row: Row): AppSettings {
     overworn_threshold: Number(row.overworn_threshold ?? 3),
     dust_collector_days: Number(row.dust_collector_days ?? 30),
     onboarding_completed: Number(row.onboarding_completed) === 1,
+    custom_occasions: safeJsonParse<string[]>(row.custom_occasions, []),
     updated_at: String(row.updated_at),
   };
 }
@@ -98,6 +99,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       overworn_threshold = ?,
       dust_collector_days = ?,
       onboarding_completed = ?,
+      custom_occasions = ?,
       updated_at = ?
     WHERE id = 1`
   ).run(
@@ -110,6 +112,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     next.overworn_threshold,
     next.dust_collector_days,
     next.onboarding_completed ? 1 : 0,
+    JSON.stringify(next.custom_occasions ?? []),
     now
   );
 

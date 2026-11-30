@@ -135,7 +135,7 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
   const parsed = z
     .object({
       valetId: z.string().optional(),
-      occasion: z.string().trim().min(1).max(80).default('Everyday'),
+      occasion: z.string().trim().min(1).max(200).default('Everyday'),
       focusGarmentId: z.string().optional(),
     })
     .safeParse(body);
@@ -191,7 +191,7 @@ outfitRoutes.post('/outfits/wear', async (c) => {
     .object({
       garmentIds: z.array(z.string()).min(1),
       valetId: z.string().optional(),
-      occasion: z.string().trim().min(1).max(80).default('Everyday'),
+      occasion: z.string().trim().min(1).max(200).default('Everyday'),
       briefing: z.string().max(600).nullable().optional(),
     })
     .safeParse(body);
