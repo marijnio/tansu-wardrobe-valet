@@ -56,6 +56,8 @@ export function mapGarmentRow(row: Row): Garment {
     warmth: row.warmth as Garment['warmth'],
     weather_sensitive: Number(row.weather_sensitive) === 1,
     colors: safeJsonParse<string[]>(row.colors, []),
+    size: (row.size as string | null) ?? null,
+    store_url: (row.store_url as string | null) ?? null,
     image_path: (row.image_path as string | null) ?? null,
     thumb_path: (row.thumb_path as string | null) ?? null,
     wear_count: Number(row.wear_count ?? 0),
@@ -167,10 +169,10 @@ export function createGarment(
   db.prepare(
     `INSERT INTO garments (
       id, name, category, silhouette, fabric, warmth, weather_sensitive,
-      colors, image_path, thumb_path, wear_count, wears_since_wash,
+      colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
       max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
       notes, archived, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
   ).run(
     id,
     input.name,
@@ -180,6 +182,8 @@ export function createGarment(
     input.warmth,
     input.weather_sensitive ? 1 : 0,
     JSON.stringify(input.colors),
+    input.size ?? null,
+    input.store_url ?? null,
     extra?.image_path ?? null,
     extra?.thumb_path ?? null,
     extra?.wear_count ?? 0,
@@ -220,6 +224,9 @@ export function updateGarment(
         ? patch.weather_sensitive
         : existing.weather_sensitive,
     colors: patch.colors ?? existing.colors,
+    size: patch.size !== undefined ? patch.size : existing.size,
+    store_url:
+      patch.store_url !== undefined ? patch.store_url : existing.store_url,
     image_path:
       patch.image_path !== undefined ? patch.image_path : existing.image_path,
     thumb_path:
@@ -249,7 +256,7 @@ export function updateGarment(
   db.prepare(
     `UPDATE garments SET
       name = ?, category = ?, silhouette = ?, fabric = ?, warmth = ?,
-      weather_sensitive = ?, colors = ?, image_path = ?, thumb_path = ?,
+      weather_sensitive = ?, colors = ?, size = ?, store_url = ?, image_path = ?, thumb_path = ?,
       wear_count = ?, wears_since_wash = ?, max_wears_before_wash = ?,
       laundry_status = ?, last_washed_at = ?, notes = ?, archived = ?,
       updated_at = ?
@@ -262,6 +269,8 @@ export function updateGarment(
     next.warmth,
     next.weather_sensitive ? 1 : 0,
     JSON.stringify(next.colors),
+    next.size,
+    next.store_url,
     next.image_path,
     next.thumb_path,
     next.wear_count,

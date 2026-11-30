@@ -97,6 +97,34 @@ export const ValetPreferenceDetailSchema = z.object({
 });
 export type ValetPreferenceDetail = z.infer<typeof ValetPreferenceDetailSchema>;
 
+export const OptionalSizeSchema = z
+  .string()
+  .trim()
+  .max(40)
+  .transform((val) => (val === '' ? null : val))
+  .nullable()
+  .optional();
+
+export const OptionalStoreUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .transform((val) => (val === '' ? null : val))
+  .nullable()
+  .optional()
+  .refine(
+    (val) => {
+      if (val === undefined || val === null) return true;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Store URL must be a valid http:// or https:// URL' }
+  );
+
 export const GarmentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -106,6 +134,8 @@ export const GarmentSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS),
   weather_sensitive: z.boolean(),
   colors: z.array(z.string()),
+  size: z.string().nullable(),
+  store_url: z.string().nullable(),
   image_path: z.string().nullable(),
   thumb_path: z.string().nullable(),
   wear_count: z.number().int().nonnegative(),
@@ -134,6 +164,8 @@ export const CreateGarmentSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
   weather_sensitive: z.boolean().default(false),
   colors: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+  size: OptionalSizeSchema,
+  store_url: OptionalStoreUrlSchema,
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
   laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
   notes: z.string().trim().max(500).nullable().optional(),
@@ -388,6 +420,8 @@ export const BackupGarmentSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
   weather_sensitive: z.boolean().default(false),
   colors: z.array(z.string().trim().max(40)).max(20).default([]),
+  size: OptionalSizeSchema,
+  store_url: OptionalStoreUrlSchema,
   wear_count: z.number().int().min(0).default(0),
   wears_since_wash: z.number().int().min(0).default(0),
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),

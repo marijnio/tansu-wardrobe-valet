@@ -6,6 +6,7 @@ import {
   CloudRain,
   Pencil,
   Check,
+  ExternalLink,
 } from 'lucide-react';
 import type { Garment } from '@tansu/shared';
 
@@ -49,6 +50,22 @@ function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
+function parseSafeStoreLink(
+  raw: string | null | undefined
+): { href: string; label: string } | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const label = parsed.hostname.replace(/^www\./i, '') || 'Store';
+    return { href: parsed.href, label };
+  } catch {
+    return null;
+  }
+}
+
 export function GarmentCard({
   garment,
   onToggleLaundry,
@@ -56,6 +73,7 @@ export function GarmentCard({
   togglingLaundry = false,
 }: GarmentCardProps) {
   const isWash = garment.laundry_status === 'needs_wash';
+  const storeLink = parseSafeStoreLink(garment.store_url);
   const primarySwatch = garment.colors[0]
     ? swatchHex(garment.colors[0])
     : '#EAE8E1';
@@ -141,6 +159,11 @@ export function GarmentCard({
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5 mt-3 text-xs">
+            {garment.size && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-[var(--ink)] font-medium">
+                Size {garment.size}
+              </span>
+            )}
             <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]">
               {garment.wear_count} wears
             </span>
@@ -154,6 +177,18 @@ export function GarmentCard({
               >
                 <CloudRain size={11} /> Delicate
               </span>
+            )}
+            {storeLink && (
+              <a
+                href={storeLink.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={storeLink.href}
+                className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted hover:text-[var(--ink)] hover:border-[var(--border-strong)] inline-flex items-center gap-1 max-w-[160px] no-underline transition-colors"
+              >
+                <ExternalLink size={11} className="shrink-0" />
+                <span className="truncate">{storeLink.label}</span>
+              </a>
             )}
           </div>
         </div>

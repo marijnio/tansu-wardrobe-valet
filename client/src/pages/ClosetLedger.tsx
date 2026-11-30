@@ -125,7 +125,7 @@ export function ClosetLedger() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, fabric, color..."
+              placeholder="Search name, size, fabric, color..."
               className="tansu-input pl-9 pr-3.5 py-2 text-sm"
             />
           </div>

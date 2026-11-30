@@ -46,6 +46,8 @@ function runMigrations(db: DatabaseSync): void {
       warmth TEXT NOT NULL DEFAULT 'mid' CHECK (warmth IN ('light', 'mid', 'heavy')),
       weather_sensitive INTEGER NOT NULL DEFAULT 0,
       colors TEXT NOT NULL DEFAULT '[]',
+      size TEXT,
+      store_url TEXT,
       image_path TEXT,
       thumb_path TEXT,
       wear_count INTEGER NOT NULL DEFAULT 0,
@@ -139,6 +141,16 @@ function runMigrations(db: DatabaseSync): void {
     db.exec(
       "ALTER TABLE settings ADD COLUMN custom_occasions TEXT NOT NULL DEFAULT '[]';"
     );
+  }
+
+  const garmentCols = db
+    .prepare('PRAGMA table_info(garments)')
+    .all() as Array<{ name: string }>;
+  if (!garmentCols.some((c) => c.name === 'size')) {
+    db.exec('ALTER TABLE garments ADD COLUMN size TEXT;');
+  }
+  if (!garmentCols.some((c) => c.name === 'store_url')) {
+    db.exec('ALTER TABLE garments ADD COLUMN store_url TEXT;');
   }
 
   // Remove empty legacy ghost sessions with generic consult titles

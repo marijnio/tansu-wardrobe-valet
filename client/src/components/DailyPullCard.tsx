@@ -39,6 +39,10 @@ function swatchHex(colors: string[]): string {
   return COLOR_MAP[first] || '#D9D5CC';
 }
 
+function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 export function DailyPullCard({
   recommendation,
   index,
@@ -105,8 +109,9 @@ export function DailyPullCard({
                 <p className="text-xs font-medium truncate m-0 text-[var(--ink)]">
                   {g.name}
                 </p>
-                <p className="text-xs text-muted truncate m-0 mt-0.5 capitalize">
-                  {g.silhouette} · {g.fabric}
+                <p className="text-xs text-muted truncate m-0 mt-0.5">
+                  {capitalize(g.silhouette)} · {g.fabric}
+                  {g.size ? ` · Size ${g.size}` : ''}
                 </p>
               </div>
               <span className="text-xs text-muted tabular-nums shrink-0">

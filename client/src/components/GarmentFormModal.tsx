@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Upload, Trash2, Clipboard, Check } from 'lucide-react';
+import { X, Upload, Trash2, Clipboard, Check, ExternalLink } from 'lucide-react';
 import {
   GARMENT_CATEGORIES,
   GARMENT_SILHOUETTES,
@@ -25,6 +25,39 @@ const PREFERRED_IMAGE_MIMES = [
   'image/gif',
   'image/avif',
 ];
+
+const SIZE_PLACEHOLDERS: Record<GarmentCategory, string> = {
+  top: 'e.g. M, L, 48',
+  outerwear: 'e.g. M, L, 48',
+  bottom: 'e.g. 32x30, M, 48',
+  footwear: 'e.g. EU 43, US 10',
+  accessory: 'e.g. One size, M',
+};
+
+function normalizeStoreUrl(raw: string): { value: string | null; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { value: null };
+  }
+  const candidate = !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)
+    ? `https://${trimmed}`
+    : trimmed;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.hostname.includes('.')
+    ) {
+      return { value: candidate };
+    }
+  } catch {
+    // Fall through to validation error
+  }
+  return {
+    value: null,
+    error: 'Please enter a valid http:// or https:// store URL.',
+  };
+}
 
 function extFromMime(mime: string): string {
   switch (mime) {
@@ -99,6 +132,8 @@ export function GarmentFormModal({
   const [colorsInput, setColorsInput] = useState(
     garment?.colors.join(', ') ?? ''
   );
+  const [size, setSize] = useState(garment?.size ?? '');
+  const [storeUrl, setStoreUrl] = useState(garment?.store_url ?? '');
   const [maxWears, setMaxWears] = useState(
     garment?.max_wears_before_wash ?? 3
   );
@@ -285,6 +320,13 @@ export function GarmentFormModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const normalizedStoreUrl = normalizeStoreUrl(storeUrl);
+    if (normalizedStoreUrl.error) {
+      setError(normalizedStoreUrl.error);
+      return;
+    }
+
     setSaving(true);
 
     const colors = colorsInput
@@ -300,6 +342,8 @@ export function GarmentFormModal({
       warmth,
       weather_sensitive: weatherSensitive,
       colors,
+      size: size.trim() ? size.trim() : null,
+      store_url: normalizedStoreUrl.value,
       max_wears_before_wash: Number(maxWears) || 3,
       laundry_status: laundryStatus,
       notes: notes.trim() ? notes.trim() : null,
@@ -523,6 +567,53 @@ export function GarmentFormModal({
                 />
               </div>
             </div>
+
+            {(() => {
+              const previewStoreUrl = normalizeStoreUrl(storeUrl).value;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      Size
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={size}
+                      onChange={(e) => setSize(e.target.value)}
+                      placeholder={SIZE_PLACEHOLDERS[category]}
+                      className="tansu-input px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-medium text-muted m-0">
+                        Store URL (optional)
+                      </label>
+                      {previewStoreUrl && (
+                        <a
+                          href={previewStoreUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline no-underline"
+                        >
+                          Open <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="url"
+                      maxLength={500}
+                      value={storeUrl}
+                      onChange={(e) => setStoreUrl(e.target.value)}
+                      placeholder="https://store.example.com/product"
+                      className="tansu-input px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-3 gap-3">
               <div>

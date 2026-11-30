@@ -35,6 +35,8 @@ export function exportWardrobeBackup(options?: {
     warmth: g.warmth,
     weather_sensitive: g.weather_sensitive,
     colors: g.colors,
+    size: g.size,
+    store_url: g.store_url,
     wear_count: g.wear_count,
     wears_since_wash: g.wears_since_wash,
     max_wears_before_wash: g.max_wears_before_wash,
@@ -69,6 +71,8 @@ interface PreparedGarment {
   warmth: BackupGarment['warmth'];
   weather_sensitive: boolean;
   colors: string[];
+  size: string | null;
+  store_url: string | null;
   image_path: string | null;
   thumb_path: string | null;
   wear_count: number;
@@ -128,6 +132,8 @@ export async function importWardrobeBackup(
       .map((c) => c.trim())
       .filter(Boolean)
       .slice(0, 8);
+    const size = g.size?.trim() ? g.size.trim() : null;
+    const storeUrl = g.store_url?.trim() ? g.store_url.trim() : null;
     const notes = g.notes?.trim() ? g.notes.trim() : null;
     const createdAt = g.created_at ?? now;
     const updatedAt = g.updated_at ?? createdAt;
@@ -156,6 +162,8 @@ export async function importWardrobeBackup(
       warmth: g.warmth,
       weather_sensitive: g.weather_sensitive,
       colors,
+      size,
+      store_url: storeUrl,
       image_path: imagePath,
       thumb_path: thumbPath,
       wear_count: g.wear_count,
@@ -189,10 +197,10 @@ export async function importWardrobeBackup(
     const insertGarmentStmt = db.prepare(
       `INSERT INTO garments (
         id, name, category, silhouette, fabric, warmth, weather_sensitive,
-        colors, image_path, thumb_path, wear_count, wears_since_wash,
+        colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
         max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
         notes, archived, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const g of preparedGarments) {
@@ -205,6 +213,8 @@ export async function importWardrobeBackup(
         g.warmth,
         g.weather_sensitive ? 1 : 0,
         JSON.stringify(g.colors),
+        g.size,
+        g.store_url,
         g.image_path,
         g.thumb_path,
         g.wear_count,
