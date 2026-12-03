@@ -20,6 +20,7 @@ export function ValetCallInModal() {
     visibleValets,
     primaryValet,
     activeValet,
+    settings,
     isCalledIn,
     callInValet,
     showToast,
@@ -29,6 +30,11 @@ export function ValetCallInModal() {
 
   if (!callInModalOpen) return null;
 
+  const presets = Array.from(
+    new Set([...OCCASION_PRESETS, ...(settings?.custom_occasions ?? [])])
+  );
+  const resolvedOccasion = occasion.trim() || 'Everyday';
+
   const handleSelect = (valetId: string) => {
     const picked = visibleValets.find((v) => v.id === valetId);
     if (!picked) return;
@@ -36,8 +42,8 @@ export function ValetCallInModal() {
       callInValet(null);
       showToast(`Returned to ${picked.name}.`);
     } else {
-      callInValet(valetId, occasion);
-      showToast(`${picked.name} called in for ${occasion}.`);
+      callInValet(valetId, resolvedOccasion);
+      showToast(`${picked.name} called in for ${resolvedOccasion}.`);
     }
     setCallInModalOpen(false);
   };
@@ -64,12 +70,12 @@ export function ValetCallInModal() {
           </button>
         </div>
 
-        <div className="mb-5">
-          <label className="block text-xs font-medium text-muted mb-2">
+        <div className="mb-5 space-y-2.5">
+          <label className="block text-xs font-medium text-muted">
             Occasion
           </label>
           <div className="flex flex-wrap gap-1.5">
-            {OCCASION_PRESETS.map((preset) => (
+            {presets.map((preset) => (
               <button
                 key={preset}
                 type="button"
@@ -84,6 +90,14 @@ export function ValetCallInModal() {
               </button>
             ))}
           </div>
+          <input
+            type="text"
+            value={occasion}
+            onChange={(e) => setOccasion(e.target.value)}
+            maxLength={160}
+            placeholder="Or describe a custom day (e.g. At home with kids, forest walk)"
+            className="tansu-input w-full text-xs"
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

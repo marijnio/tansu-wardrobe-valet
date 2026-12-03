@@ -267,7 +267,6 @@ export const api = {
     valetId?: string;
     occasion?: string;
     focusGarmentId?: string;
-    mode?: 'llm' | 'local';
   }) =>
     request<DailyPullResponse>('/api/daily-pull/generate', {
       method: 'POST',
@@ -296,8 +295,10 @@ export const api = {
       }
     ),
 
-  listChatSessions: () =>
-    request<{ sessions: ChatSession[] }>('/api/chat/sessions'),
+  listChatSessions: (valetId?: string) => {
+    const qs = valetId ? `?valet_id=${encodeURIComponent(valetId)}` : '';
+    return request<{ sessions: ChatSession[] }>(`/api/chat/sessions${qs}`);
+  },
 
   createChatSession: (body: {
     valet_id?: string;
@@ -307,6 +308,12 @@ export const api = {
     request<{ session: ChatSession }>('/api/chat/sessions', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  updateChatSession: (id: string, patch: { title: string }) =>
+    request<{ session: ChatSession }>(`/api/chat/sessions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   deleteChatSession: (id: string) =>
@@ -320,13 +327,14 @@ export const api = {
     ),
 
   sendChatMessage: (sessionId: string, content: string, valetId?: string) =>
-    request<{ user_message: ChatMessage; assistant_message: ChatMessage }>(
-      `/api/chat/sessions/${sessionId}/messages`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ content, valet_id: valetId }),
-      }
-    ),
+    request<{
+      session?: ChatSession;
+      user_message: ChatMessage;
+      assistant_message: ChatMessage;
+    }>(`/api/chat/sessions/${sessionId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content, valet_id: valetId }),
+    }),
 
   generatePacking: (body: PackingRequest) =>
     request<PackingResponse>('/api/valet/packing', {

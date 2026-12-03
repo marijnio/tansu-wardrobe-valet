@@ -74,6 +74,7 @@ garmentRoutes.get('/garments', (c) => {
         g.fabric.toLowerCase().includes(q) ||
         g.colors.some((col) => col.toLowerCase().includes(q)) ||
         (g.size?.toLowerCase().includes(q) ?? false) ||
+        (g.store_url?.toLowerCase().includes(q) ?? false) ||
         (g.description?.toLowerCase().includes(q) ?? false) ||
         (g.notes?.toLowerCase().includes(q) ?? false)
     );
@@ -131,17 +132,17 @@ garmentRoutes.post('/garments', async (c) => {
         warmth: formData.get('warmth') || 'mid',
         weather_sensitive: formData.get('weather_sensitive') === 'true',
         colors,
+        size: formData.get('size') ? String(formData.get('size')) : null,
+        store_url: formData.get('store_url')
+          ? String(formData.get('store_url'))
+          : null,
         max_wears_before_wash: Number(
           formData.get('max_wears_before_wash') || 3
         ),
         laundry_status: formData.get('laundry_status') || 'clean',
         notes: formData.get('notes') ? String(formData.get('notes')) : null,
-        size: formData.get('size') ? String(formData.get('size')) : null,
         description: formData.get('description')
           ? String(formData.get('description'))
-          : null,
-        source_url: formData.get('source_url')
-          ? String(formData.get('source_url'))
           : null,
       };
     }

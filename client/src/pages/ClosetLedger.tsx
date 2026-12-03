@@ -28,6 +28,7 @@ export function ClosetLedger() {
     undefined
   );
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
 
   const loadGarments = useCallback(async () => {
     setLoading(true);
@@ -60,7 +61,9 @@ export function ClosetLedger() {
   }, [loadGarments]);
 
   const handleToggleLaundry = async (g: Garment) => {
+    if (togglingIds.has(g.id)) return;
     const nextStatus = g.laundry_status === 'clean' ? 'needs_wash' : 'clean';
+    setTogglingIds((prev) => new Set(prev).add(g.id));
     try {
       await api.updateGarment(g.id, { laundry_status: nextStatus });
       await loadGarments();
@@ -68,10 +71,16 @@ export function ClosetLedger() {
       showToast(
         nextStatus === 'clean'
           ? `${g.name} marked clean.`
-          : `${g.name} moved to laundry basket.`
+          : `${g.name} marked dirty.`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Update failed');
+    } finally {
+      setTogglingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(g.id);
+        return next;
+      });
     }
   };
 
@@ -116,7 +125,7 @@ export function ClosetLedger() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, fabric, color..."
+              placeholder="Search name, size, fabric, color..."
               className="tansu-input pl-9 pr-3.5 py-2 text-sm"
             />
           </div>
@@ -178,6 +187,7 @@ export function ClosetLedger() {
               garment={g}
               onToggleLaundry={handleToggleLaundry}
               onEdit={(item) => setModalGarment(item)}
+              togglingLaundry={togglingIds.has(g.id)}
             />
           ))}
         </div>

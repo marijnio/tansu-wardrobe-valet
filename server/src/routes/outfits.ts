@@ -135,9 +135,8 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
   const parsed = z
     .object({
       valetId: z.string().optional(),
-      occasion: z.string().trim().min(1).max(80).default('Everyday'),
+      occasion: z.string().trim().min(1).max(200).default('Everyday'),
       focusGarmentId: z.string().optional(),
-      mode: z.enum(['llm', 'local']).optional(),
     })
     .safeParse(body);
 
@@ -171,7 +170,6 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     garments: enriched,
     settings,
     focusGarmentId: parsed.data.focusGarmentId,
-    mode: parsed.data.mode,
   });
 
   if (pull.recommendations.length > 0) {
@@ -193,7 +191,7 @@ outfitRoutes.post('/outfits/wear', async (c) => {
     .object({
       garmentIds: z.array(z.string()).min(1),
       valetId: z.string().optional(),
-      occasion: z.string().trim().min(1).max(80).default('Everyday'),
+      occasion: z.string().trim().min(1).max(200).default('Everyday'),
       briefing: z.string().max(600).nullable().optional(),
     })
     .safeParse(body);

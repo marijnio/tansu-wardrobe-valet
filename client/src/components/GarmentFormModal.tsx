@@ -42,6 +42,39 @@ const PREFERRED_IMAGE_MIMES = [
   'image/avif',
 ];
 
+const SIZE_PLACEHOLDERS: Record<GarmentCategory, string> = {
+  top: 'e.g. M, L, 48',
+  outerwear: 'e.g. M, L, 48',
+  bottom: 'e.g. 32x30, M, 48',
+  footwear: 'e.g. EU 43, US 10',
+  accessory: 'e.g. One size, M',
+};
+
+function normalizeStoreUrl(raw: string): { value: string | null; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { value: null };
+  }
+  const candidate = !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)
+    ? `https://${trimmed}`
+    : trimmed;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.hostname.includes('.')
+    ) {
+      return { value: candidate };
+    }
+  } catch {
+    // Fall through to validation error
+  }
+  return {
+    value: null,
+    error: 'Please enter a valid http:// or https:// store URL.',
+  };
+}
+
 function extFromMime(mime: string): string {
   switch (mime) {
     case 'image/webp':
@@ -148,6 +181,8 @@ export function GarmentFormModal({
   const [colorsInput, setColorsInput] = useState(
     garment?.colors.join(', ') ?? ''
   );
+  const [size, setSize] = useState(garment?.size ?? '');
+  const [storeUrl, setStoreUrl] = useState(garment?.store_url ?? '');
   const [maxWears, setMaxWears] = useState(
     garment?.max_wears_before_wash ?? 3
   );
@@ -157,14 +192,12 @@ export function GarmentFormModal({
   const [weatherSensitive, setWeatherSensitive] = useState(
     garment?.weather_sensitive ?? false
   );
-  const [size, setSize] = useState(garment?.size ?? '');
   const [description, setDescription] = useState(garment?.description ?? '');
-  const [sourceUrl, setSourceUrl] = useState(garment?.source_url ?? '');
   const [notes, setNotes] = useState(garment?.notes ?? '');
 
   // Quick URL import state
   const [importOpen, setImportOpen] = useState(!isEdit);
-  const [importUrl, setImportUrl] = useState(garment?.source_url ?? '');
+  const [importUrl, setImportUrl] = useState(garment?.store_url ?? '');
   const [importColor, setImportColor] = useState('');
   const [importSize, setImportSize] = useState(garment?.size ?? '');
   const [rawTextOpen, setRawTextOpen] = useState(false);
@@ -397,9 +430,9 @@ export function GarmentFormModal({
       if (d.notes && (!notes.trim() || !isEdit)) {
         setNotes(d.notes);
       }
-      if (d.source_url) {
-        setSourceUrl(d.source_url);
-        setImportUrl(d.source_url);
+      if (d.store_url) {
+        setStoreUrl(d.store_url);
+        setImportUrl(d.store_url);
       }
 
       setCandidateImages(res.candidate_images);
@@ -433,8 +466,8 @@ export function GarmentFormModal({
     try {
       const res = await api.fetchRemoteImage({
         url: candidate.url,
-        referer: /^https?:\/\//i.test(sourceUrl.trim())
-          ? sourceUrl.trim()
+        referer: /^https?:\/\//i.test(storeUrl.trim())
+          ? storeUrl.trim()
           : /^https?:\/\//i.test(importUrl.trim())
           ? importUrl.trim()
           : undefined,
@@ -464,7 +497,7 @@ export function GarmentFormModal({
       const pendingImage = imageFile
         ? await fileToBackupImage(imageFile).catch(() => null)
         : null;
-      const trimmedSourceUrl = sourceUrl.trim();
+      const normalizedStoreUrl = normalizeStoreUrl(storeUrl).value;
 
       const res = await api.draftGarmentDescription({
         garment_id: garment?.id,
@@ -477,9 +510,7 @@ export function GarmentFormModal({
         colors,
         size: size.trim() || null,
         notes: notes.trim() || null,
-        source_url: /^https?:\/\//i.test(trimmedSourceUrl)
-          ? trimmedSourceUrl
-          : null,
+        store_url: normalizedStoreUrl,
         image: pendingImage,
       });
 
@@ -510,6 +541,13 @@ export function GarmentFormModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const normalizedStoreUrl = normalizeStoreUrl(storeUrl);
+    if (normalizedStoreUrl.error) {
+      setError(normalizedStoreUrl.error);
+      return;
+    }
+
     setSaving(true);
 
     const colors = colorsInput
@@ -517,7 +555,6 @@ export function GarmentFormModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const trimmedSourceUrl = sourceUrl.trim();
     const payload: CreateGarmentInput = {
       name: name.trim(),
       category,
@@ -526,11 +563,11 @@ export function GarmentFormModal({
       warmth,
       weather_sensitive: weatherSensitive,
       colors,
+      size: size.trim() ? size.trim() : null,
+      store_url: normalizedStoreUrl.value,
       max_wears_before_wash: Number(maxWears) || 3,
       laundry_status: laundryStatus,
-      size: size.trim() ? size.trim() : null,
       description: description.trim() ? description.trim() : null,
-      source_url: trimmedSourceUrl ? trimmedSourceUrl : null,
       notes: notes.trim() ? notes.trim() : null,
     };
 
@@ -942,19 +979,54 @@ export function GarmentFormModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">
-                  Size
-                </label>
-                <input
-                  type="text"
-                  value={size}
-                  onChange={(e) => setSize(e.target.value)}
-                  placeholder="e.g. M, 32"
-                  className="tansu-input px-3 py-2 text-sm"
-                />
-              </div>
+            {(() => {
+              const previewStoreUrl = normalizeStoreUrl(storeUrl).value;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      Size
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={size}
+                      onChange={(e) => setSize(e.target.value)}
+                      placeholder={SIZE_PLACEHOLDERS[category]}
+                      className="tansu-input px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-medium text-muted m-0">
+                        Store URL (optional)
+                      </label>
+                      {previewStoreUrl && (
+                        <a
+                          href={previewStoreUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline no-underline"
+                        >
+                          Open <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="url"
+                      maxLength={1000}
+                      value={storeUrl}
+                      onChange={(e) => setStoreUrl(e.target.value)}
+                      placeholder="https://store.example.com/product"
+                      className="tansu-input px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
                   Warmth
@@ -1060,32 +1132,6 @@ export function GarmentFormModal({
                 placeholder="Fit notes, break-in state, or pairing reminders..."
                 className="tansu-input px-3.5 py-2 text-sm"
               />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                Product URL (optional)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="url"
-                  value={sourceUrl}
-                  onChange={(e) => setSourceUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="tansu-input px-3.5 py-2 text-sm flex-1"
-                />
-                {/^https?:\/\//i.test(sourceUrl.trim()) && (
-                  <a
-                    href={sourceUrl.trim()}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Open product page"
-                    className="tansu-btn tansu-btn-secondary p-2.5 shrink-0"
-                  >
-                    <ExternalLink size={14} />
-                  </a>
-                )}
-              </div>
             </div>
 
             {error && (

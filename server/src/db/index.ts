@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { config, ensureDataDirectories } from '../config.js';
+import { deriveChatTitleFromMessage } from '../services/chatTitles.js';
 
 let dbInstance: DatabaseSync | null = null;
 
@@ -45,6 +46,8 @@ export function runMigrations(db: DatabaseSync): void {
       warmth TEXT NOT NULL DEFAULT 'mid' CHECK (warmth IN ('light', 'mid', 'heavy')),
       weather_sensitive INTEGER NOT NULL DEFAULT 0,
       colors TEXT NOT NULL DEFAULT '[]',
+      size TEXT,
+      store_url TEXT,
       image_path TEXT,
       thumb_path TEXT,
       wear_count INTEGER NOT NULL DEFAULT 0,
@@ -54,9 +57,7 @@ export function runMigrations(db: DatabaseSync): void {
       last_worn_at TEXT,
       last_washed_at TEXT,
       notes TEXT,
-      size TEXT,
       description TEXT,
-      source_url TEXT,
       archived INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -134,7 +135,55 @@ export function runMigrations(db: DatabaseSync): void {
     );
   `);
 
+  const settingsCols = db
+    .prepare('PRAGMA table_info(settings)')
+    .all() as Array<{ name: string }>;
+  if (!settingsCols.some((c) => c.name === 'custom_occasions')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN custom_occasions TEXT NOT NULL DEFAULT '[]';"
+    );
+  }
+
   migrateGarmentColumns(db);
+
+  // Remove empty legacy ghost sessions with generic consult titles
+  db.exec(`
+    DELETE FROM chat_sessions
+    WHERE id NOT IN (SELECT DISTINCT session_id FROM chat_messages)
+      AND (
+        lower(trim(title)) = 'wardrobe consult'
+        OR lower(trim(title)) LIKE '% consult'
+      );
+  `);
+
+  // Backfill non-empty generic consult sessions from their earliest user message
+  const genericSessions = db
+    .prepare(
+      `SELECT id FROM chat_sessions
+       WHERE lower(trim(title)) = 'wardrobe consult'
+          OR lower(trim(title)) LIKE '% consult'`
+    )
+    .all() as Array<{ id: string }>;
+
+  if (genericSessions.length > 0) {
+    const getFirstUserMsg = db.prepare(
+      `SELECT content FROM chat_messages
+       WHERE session_id = ? AND role = 'user'
+       ORDER BY created_at ASC
+       LIMIT 1`
+    );
+    const updateSessionTitle = db.prepare(
+      'UPDATE chat_sessions SET title = ? WHERE id = ?'
+    );
+    for (const s of genericSessions) {
+      const firstMsg = getFirstUserMsg.get(s.id) as
+        | { content?: string }
+        | undefined;
+      if (firstMsg?.content) {
+        updateSessionTitle.run(deriveChatTitleFromMessage(firstMsg.content), s.id);
+      }
+    }
+  }
 
   const now = new Date().toISOString();
   db.prepare(
@@ -154,8 +203,8 @@ export function migrateGarmentColumns(db: DatabaseSync): void {
 
   const migrations: Array<[string, string]> = [
     ['size', 'ALTER TABLE garments ADD COLUMN size TEXT'],
+    ['store_url', 'ALTER TABLE garments ADD COLUMN store_url TEXT'],
     ['description', 'ALTER TABLE garments ADD COLUMN description TEXT'],
-    ['source_url', 'ALTER TABLE garments ADD COLUMN source_url TEXT'],
   ];
 
   for (const [colName, ddl] of migrations) {

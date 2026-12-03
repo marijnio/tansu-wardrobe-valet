@@ -41,6 +41,7 @@ function mapSettingsRow(row: Row): AppSettings {
     overworn_threshold: Number(row.overworn_threshold ?? 3),
     dust_collector_days: Number(row.dust_collector_days ?? 30),
     onboarding_completed: Number(row.onboarding_completed) === 1,
+    custom_occasions: safeJsonParse<string[]>(row.custom_occasions, []),
     updated_at: String(row.updated_at),
   };
 }
@@ -55,6 +56,8 @@ export function mapGarmentRow(row: Row): Garment {
     warmth: row.warmth as Garment['warmth'],
     weather_sensitive: Number(row.weather_sensitive) === 1,
     colors: safeJsonParse<string[]>(row.colors, []),
+    size: (row.size as string | null) ?? null,
+    store_url: (row.store_url as string | null) ?? null,
     image_path: (row.image_path as string | null) ?? null,
     thumb_path: (row.thumb_path as string | null) ?? null,
     wear_count: Number(row.wear_count ?? 0),
@@ -64,9 +67,7 @@ export function mapGarmentRow(row: Row): Garment {
     last_worn_at: (row.last_worn_at as string | null) ?? null,
     last_washed_at: (row.last_washed_at as string | null) ?? null,
     notes: (row.notes as string | null) ?? null,
-    size: (row.size as string | null) ?? null,
     description: (row.description as string | null) ?? null,
-    source_url: (row.source_url as string | null) ?? null,
     archived: Number(row.archived) === 1,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -101,6 +102,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       overworn_threshold = ?,
       dust_collector_days = ?,
       onboarding_completed = ?,
+      custom_occasions = ?,
       updated_at = ?
     WHERE id = 1`
   ).run(
@@ -113,6 +115,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     next.overworn_threshold,
     next.dust_collector_days,
     next.onboarding_completed ? 1 : 0,
+    JSON.stringify(next.custom_occasions ?? []),
     now
   );
 
@@ -167,9 +170,9 @@ export function createGarment(
   db.prepare(
     `INSERT INTO garments (
       id, name, category, silhouette, fabric, warmth, weather_sensitive,
-      colors, image_path, thumb_path, wear_count, wears_since_wash,
+      colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
       max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-      notes, size, description, source_url, archived, created_at, updated_at
+      notes, description, archived, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
   ).run(
     id,
@@ -180,6 +183,8 @@ export function createGarment(
     input.warmth,
     input.weather_sensitive ? 1 : 0,
     JSON.stringify(input.colors),
+    input.size ?? null,
+    input.store_url ?? null,
     extra?.image_path ?? null,
     extra?.thumb_path ?? null,
     extra?.wear_count ?? 0,
@@ -189,9 +194,7 @@ export function createGarment(
     extra?.last_worn_at ?? null,
     extra?.last_washed_at ?? null,
     input.notes ?? null,
-    input.size ?? null,
     input.description ?? null,
-    input.source_url ?? null,
     now,
     now
   );
@@ -223,6 +226,9 @@ export function updateGarment(
         ? patch.weather_sensitive
         : existing.weather_sensitive,
     colors: patch.colors ?? existing.colors,
+    size: patch.size !== undefined ? patch.size : existing.size,
+    store_url:
+      patch.store_url !== undefined ? patch.store_url : existing.store_url,
     image_path:
       patch.image_path !== undefined ? patch.image_path : existing.image_path,
     thumb_path:
@@ -237,11 +243,8 @@ export function updateGarment(
         ? patch.last_washed_at
         : existing.last_washed_at,
     notes: patch.notes !== undefined ? patch.notes : existing.notes,
-    size: patch.size !== undefined ? patch.size : existing.size,
     description:
       patch.description !== undefined ? patch.description : existing.description,
-    source_url:
-      patch.source_url !== undefined ? patch.source_url : existing.source_url,
     archived: patch.archived !== undefined ? patch.archived : existing.archived,
   };
 
@@ -257,10 +260,10 @@ export function updateGarment(
   db.prepare(
     `UPDATE garments SET
       name = ?, category = ?, silhouette = ?, fabric = ?, warmth = ?,
-      weather_sensitive = ?, colors = ?, image_path = ?, thumb_path = ?,
+      weather_sensitive = ?, colors = ?, size = ?, store_url = ?, image_path = ?, thumb_path = ?,
       wear_count = ?, wears_since_wash = ?, max_wears_before_wash = ?,
-      laundry_status = ?, last_washed_at = ?, notes = ?, size = ?,
-      description = ?, source_url = ?, archived = ?, updated_at = ?
+      laundry_status = ?, last_washed_at = ?, notes = ?,
+      description = ?, archived = ?, updated_at = ?
     WHERE id = ?`
   ).run(
     next.name,
@@ -270,6 +273,8 @@ export function updateGarment(
     next.warmth,
     next.weather_sensitive ? 1 : 0,
     JSON.stringify(next.colors),
+    next.size,
+    next.store_url,
     next.image_path,
     next.thumb_path,
     next.wear_count,
@@ -278,9 +283,7 @@ export function updateGarment(
     next.laundry_status,
     next.last_washed_at,
     next.notes,
-    next.size,
     next.description,
-    next.source_url,
     next.archived ? 1 : 0,
     now,
     id
@@ -648,28 +651,32 @@ export function pruneUnknownValetPreferences(validValetIds: string[]): number {
   return Number(res.changes);
 }
 
-export function listChatSessions(limit = 30): ChatSession[] {
-  const db = getDb();
-  const rows = db
-    .prepare('SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT ?')
-    .all(limit) as Row[];
-  return rows.map((r) => ({
-    id: String(r.id),
-    valet_id: String(r.valet_id),
-    mode: r.mode as ChatMode,
-    title: String(r.title),
-    metadata: safeJsonParse<Record<string, unknown> | null>(r.metadata, null),
-    created_at: String(r.created_at),
-    updated_at: String(r.updated_at),
-  }));
-}
+const CHAT_SESSION_SELECT = `
+  SELECT
+    cs.*,
+    (SELECT COUNT(*) FROM chat_messages cm WHERE cm.session_id = cs.id) AS message_count,
+    (
+      SELECT cm.content
+      FROM chat_messages cm
+      WHERE cm.session_id = cs.id
+      ORDER BY cm.created_at DESC
+      LIMIT 1
+    ) AS last_message_preview
+  FROM chat_sessions cs
+`;
 
-export function getChatSession(id: string): ChatSession | null {
-  const db = getDb();
-  const r = db
-    .prepare('SELECT * FROM chat_sessions WHERE id = ?')
-    .get(id) as Row | undefined;
-  if (!r) return null;
+function mapChatSessionRow(r: Row): ChatSession {
+  let preview: string | null = null;
+  if (typeof r.last_message_preview === 'string') {
+    const collapsed = r.last_message_preview.replace(/\s+/g, ' ').trim();
+    if (collapsed.length > 0) {
+      preview =
+        collapsed.length > 120
+          ? `${collapsed.slice(0, 120).trimEnd()}…`
+          : collapsed;
+    }
+  }
+
   return {
     id: String(r.id),
     valet_id: String(r.valet_id),
@@ -678,7 +685,31 @@ export function getChatSession(id: string): ChatSession | null {
     metadata: safeJsonParse<Record<string, unknown> | null>(r.metadata, null),
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
+    message_count: Number(r.message_count ?? 0),
+    last_message_preview: preview,
   };
+}
+
+export function listChatSessions(limit = 100, valetId?: string): ChatSession[] {
+  const db = getDb();
+  const rows = valetId
+    ? (db
+        .prepare(
+          `${CHAT_SESSION_SELECT} WHERE cs.valet_id = ? ORDER BY cs.updated_at DESC LIMIT ?`
+        )
+        .all(valetId, limit) as Row[])
+    : (db
+        .prepare(`${CHAT_SESSION_SELECT} ORDER BY cs.updated_at DESC LIMIT ?`)
+        .all(limit) as Row[]);
+  return rows.map(mapChatSessionRow);
+}
+
+export function getChatSession(id: string): ChatSession | null {
+  const db = getDb();
+  const r = db
+    .prepare(`${CHAT_SESSION_SELECT} WHERE cs.id = ?`)
+    .get(id) as Row | undefined;
+  return r ? mapChatSessionRow(r) : null;
 }
 
 export function createChatSession(params: {
@@ -691,7 +722,7 @@ export function createChatSession(params: {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const mode = params.mode ?? 'chat';
-  const title = params.title ?? 'Wardrobe Consult';
+  const title = params.title ?? 'New chat';
 
   db.prepare(
     `INSERT INTO chat_sessions (id, valet_id, mode, title, metadata, created_at, updated_at)
@@ -707,6 +738,18 @@ export function createChatSession(params: {
   );
 
   return getChatSession(id)!;
+}
+
+export function updateChatSession(
+  id: string,
+  patch: { title: string }
+): ChatSession | null {
+  const db = getDb();
+  const res = db
+    .prepare('UPDATE chat_sessions SET title = ? WHERE id = ?')
+    .run(patch.title, id);
+  if (Number(res.changes) === 0) return null;
+  return getChatSession(id);
 }
 
 export function deleteChatSession(id: string): boolean {

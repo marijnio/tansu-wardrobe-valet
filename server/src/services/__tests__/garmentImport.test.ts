@@ -29,7 +29,7 @@ test('buildLocalFallbackDraft applies user color & size overrides and garment he
   assert.equal(draft.weather_sensitive, true);
   assert.deepEqual(draft.colors, ['Raw Indigo']);
   assert.equal(draft.size, 'L');
-  assert.equal(draft.source_url, 'https://shop.example.com/products/selvedge-jacket');
+  assert.equal(draft.store_url, 'https://shop.example.com/products/selvedge-jacket');
   assert.ok(draft.description.includes('Raw Indigo'));
   assert.ok(draft.max_wears_before_wash >= 15);
 });
@@ -60,10 +60,10 @@ test('buildLocalFallbackDraft works from raw pasted text when no URL was scraped
   assert.equal(draft.fabric, '100% merino wool');
   assert.deepEqual(draft.colors, ['oatmeal']);
   assert.equal(draft.size, 'M');
-  assert.equal(draft.source_url, null);
+  assert.equal(draft.store_url, null);
 });
 
-test('migrateGarmentColumns adds size, description, and source_url idempotently without losing legacy rows', () => {
+test('migrateGarmentColumns adds size, store_url, and description idempotently without losing legacy rows', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE garments (
@@ -104,16 +104,16 @@ test('migrateGarmentColumns adds size, description, and source_url idempotently 
     .all() as Array<{ name: string }>;
   const colNames = new Set(cols.map((c) => c.name));
   assert.ok(colNames.has('size'));
+  assert.ok(colNames.has('store_url'));
   assert.ok(colNames.has('description'));
-  assert.ok(colNames.has('source_url'));
 
   const row = db
-    .prepare('SELECT id, name, size, description, source_url FROM garments WHERE id = ?')
+    .prepare('SELECT id, name, size, store_url, description FROM garments WHERE id = ?')
     .get('g-1') as Record<string, unknown>;
   assert.equal(row.name, 'Legacy Tee');
   assert.equal(row.size, null);
+  assert.equal(row.store_url, null);
   assert.equal(row.description, null);
-  assert.equal(row.source_url, null);
 
   db.close();
 });

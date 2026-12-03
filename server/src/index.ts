@@ -11,7 +11,7 @@ import { outfitRoutes } from './routes/outfits.js';
 import { systemRoutes } from './routes/system.js';
 import { valetChatRoutes } from './routes/valetChat.js';
 import { valetRoutes } from './routes/valets.js';
-import { getResolvedLlmSettings } from './services/llm.js';
+import { LlmError, getResolvedLlmSettings } from './services/llm.js';
 import { reconcileValetRoster } from './services/valets.js';
 
 // Initialize SQLite database & migrations at startup
@@ -21,6 +21,9 @@ reconcileValetRoster();
 const app = new Hono();
 
 app.onError((err, c) => {
+  if (err instanceof LlmError) {
+    return c.json({ error: err.message }, err.status);
+  }
   console.error('[tansu-server] Unhandled error:', err);
   return c.json({ error: 'Internal server error' }, 500);
 });
@@ -70,7 +73,7 @@ if (fs.existsSync(config.clientDistDir)) {
 
 const llmInfo = getResolvedLlmSettings();
 console.log(
-  `[tansu] Starting server on port ${config.port} | auth=${config.authMode} | llm=${llmInfo.provider} (${llmInfo.configured ? llmInfo.model : 'local fallback'}) | data=${config.dataDir}`
+  `[tansu] Starting server on port ${config.port} | auth=${config.authMode} | llm=${llmInfo.provider} (${llmInfo.configured ? llmInfo.model : 'not configured'}) | data=${config.dataDir}`
 );
 
 serve({

@@ -1,6 +1,6 @@
-# Tansu (箪笥) — Self-Hosted AI Wardrobe Valet
+# Tansu (箪笥) — Custom AI Wardrobe Valet
 
-A private, single-container capsule wardrobe manager built for self-hosting (such as Synology NAS Container Manager). Instead of a generic assistant, **Tansu** is staffed by a duo of manga-styled, fabric-named wardrobe valets (**Chino** and **Linen**) defined in [`config/valets.json`](config/valets.json).
+A private, single-container capsule wardrobe manager. Instead of a generic assistant, **Tansu** is staffed by a duo of manga-styled, fabric-named wardrobe valets (**Chino** and **Linen**) defined in [`config/valets.json`](config/valets.json).
 
 <p align="center">
   <img src="docs/images/daily-pull-chino.png" alt="Tansu Today's Pull featuring Chino and weather-aware outfit recommendations" width="100%" />
@@ -143,17 +143,26 @@ npm start
 
 ## Synology NAS (Container Manager) Deployment
 
-1. Copy the repository (or `Dockerfile`, `docker-compose.yml`, and source) to your NAS shared folder (e.g., `/volume1/docker/tansu`).
-2. Create a `.env` file alongside `docker-compose.yml` (based on [`.env.example`](.env.example)):
+Tansu publishes a prebuilt multi-arch (`linux/amd64` and `linux/arm64`) image to GitHub Container Registry (`ghcr.io/marijnio/tansu-wardrobe-valet`), so you only need [`docker-compose.yml`](docker-compose.yml) and `.env` on your NAS—no source copy or NAS build required:
+
+1. Create a folder on your NAS (e.g., `/volume1/docker/tansu`) containing [`docker-compose.yml`](docker-compose.yml) and a `.env` file (based on [`.env.example`](.env.example)):
    ```env
+   # Optional: pin a release tag instead of latest (e.g., v1.0.0)
+   TANSU_TAG=latest
+
    AUTH_MODE=password
    APP_PASSWORD=your-strong-password
    LLM_PROVIDER=gemini
    LLM_API_KEY=your-api-key
    LLM_MODEL=gemini-2.5-flash
    ```
-3. In Synology **Container Manager → Project → Create**, select the folder containing [`docker-compose.yml`](docker-compose.yml) and build/start the project.
-4. Access Tansu at `http://<nas-ip>:3000` or point your reverse proxy at port `3000`.
+2. In Synology **Container Manager → Project → Create**, select `/volume1/docker/tansu` so it reads [`docker-compose.yml`](docker-compose.yml), then start the project.
+3. Access Tansu at `http://<nas-ip>:3000` or point your reverse proxy at port `3000`.
+4. **Updating later:** Run `docker compose pull && docker compose up -d` over SSH (or update/rebuild the project in Container Manager) to pull the newest image.
+
+> **GHCR visibility note:** If the package is private in GitHub Packages, either switch its visibility to **Public** in GitHub → Packages → Package settings, or run `docker login ghcr.io -u <github-username>` on your NAS using a Personal Access Token with `read:packages`.
+>
+> **Building locally from source (optional):** Run `docker build -t tansu .` or uncomment the `build:` section in [`docker-compose.yml`](docker-compose.yml).
 
 > **No LLM key yet?** Leave `LLM_API_KEY` blank. Tansu automatically runs a deterministic weather + rotation rule engine so Daily Pull, Packing Mode, Purchase Check, and grounded chat work out of the box with zero token spend.
 

@@ -56,6 +56,7 @@ export type ValetTheme = z.infer<typeof ValetThemeSchema>;
 
 export const ValetMicrocopySchema = z.object({
   loading: z.string(),
+  chat_loading: z.string().optional(),
   empty_closet: z.string(),
   outfit_logged: z.string(),
   error: z.string(),
@@ -102,6 +103,34 @@ export const ValetPreferenceDetailSchema = z.object({
 });
 export type ValetPreferenceDetail = z.infer<typeof ValetPreferenceDetailSchema>;
 
+export const OptionalSizeSchema = z
+  .string()
+  .trim()
+  .max(40)
+  .transform((val) => (val === '' ? null : val))
+  .nullable()
+  .optional();
+
+export const OptionalStoreUrlSchema = z
+  .string()
+  .trim()
+  .max(1000)
+  .transform((val) => (val === '' ? null : val))
+  .nullable()
+  .optional()
+  .refine(
+    (val) => {
+      if (val === undefined || val === null) return true;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Store URL must be a valid http:// or https:// URL' }
+  );
+
 export const GarmentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -111,6 +140,8 @@ export const GarmentSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS),
   weather_sensitive: z.boolean(),
   colors: z.array(z.string()),
+  size: z.string().nullable(),
+  store_url: z.string().nullable(),
   image_path: z.string().nullable(),
   thumb_path: z.string().nullable(),
   wear_count: z.number().int().nonnegative(),
@@ -120,9 +151,7 @@ export const GarmentSchema = z.object({
   last_worn_at: z.string().nullable(),
   last_washed_at: z.string().nullable(),
   notes: z.string().nullable(),
-  size: z.string().nullable(),
   description: z.string().nullable(),
-  source_url: z.string().nullable(),
   archived: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -142,12 +171,12 @@ export const CreateGarmentSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
   weather_sensitive: z.boolean().default(false),
   colors: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+  size: OptionalSizeSchema,
+  store_url: OptionalStoreUrlSchema,
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
   laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
   notes: z.string().trim().max(500).nullable().optional(),
-  size: z.string().trim().max(40).nullable().optional(),
   description: z.string().trim().max(800).nullable().optional(),
-  source_url: HttpUrlString.nullable().optional(),
 });
 export type CreateGarmentInput = z.infer<typeof CreateGarmentSchema>;
 
@@ -264,6 +293,7 @@ export const AppSettingsSchema = z.object({
   overworn_threshold: z.number().int().min(1).max(14),
   dust_collector_days: z.number().int().min(7).max(365),
   onboarding_completed: z.boolean(),
+  custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
   llm_configured: z.boolean().optional(),
   llm_provider: z.string().optional(),
   llm_model: z.string().optional(),
@@ -281,6 +311,7 @@ export const UpdateSettingsSchema = z.object({
   overworn_threshold: z.number().int().min(1).max(14).optional(),
   dust_collector_days: z.number().int().min(7).max(365).optional(),
   onboarding_completed: z.boolean().optional(),
+  custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 
@@ -349,8 +380,15 @@ export const ChatSessionSchema = z.object({
   metadata: z.record(z.unknown()).nullable(),
   created_at: z.string(),
   updated_at: z.string(),
+  message_count: z.number().int().nonnegative().optional(),
+  last_message_preview: z.string().nullable().optional(),
 });
 export type ChatSession = z.infer<typeof ChatSessionSchema>;
+
+export const UpdateChatSessionSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+});
+export type UpdateChatSessionInput = z.infer<typeof UpdateChatSessionSchema>;
 
 export const ChatMessageSchema = z.object({
   id: z.string(),
@@ -390,6 +428,8 @@ export const BackupGarmentSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
   weather_sensitive: z.boolean().default(false),
   colors: z.array(z.string().trim().max(40)).max(20).default([]),
+  size: OptionalSizeSchema,
+  store_url: OptionalStoreUrlSchema,
   wear_count: z.number().int().min(0).default(0),
   wears_since_wash: z.number().int().min(0).default(0),
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
@@ -397,9 +437,7 @@ export const BackupGarmentSchema = z.object({
   last_worn_at: z.string().nullable().optional(),
   last_washed_at: z.string().nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
-  size: z.string().trim().max(40).nullable().optional(),
   description: z.string().trim().max(800).nullable().optional(),
-  source_url: HttpUrlString.nullable().optional(),
   archived: z.boolean().default(false),
   created_at: z.string().optional(),
   updated_at: z.string().optional(),
@@ -485,7 +523,7 @@ export const ImportGarmentDraftSchema = z.object({
   size: z.string().nullable(),
   description: z.string(),
   notes: z.string().nullable(),
-  source_url: z.string().nullable(),
+  store_url: z.string().nullable(),
 });
 export type ImportGarmentDraft = z.infer<typeof ImportGarmentDraftSchema>;
 
@@ -525,7 +563,7 @@ export const DraftGarmentDescriptionRequestSchema = z.object({
   colors: z.array(z.string().trim().max(40)).max(8).optional(),
   size: z.string().trim().max(40).nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
-  source_url: HttpUrlString.nullable().optional(),
+  store_url: HttpUrlString.nullable().optional(),
   image: BackupImageSchema.nullable().optional(),
 });
 export type DraftGarmentDescriptionRequest = z.infer<

@@ -1,8 +1,10 @@
 services:
   tansu:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/marijnio/tansu-wardrobe-valet:${TANSU_TAG:-latest}
+    # Uncomment to build locally from source instead of pulling from GHCR:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: tansu-wardrobe-valet
     restart: unless-stopped
     ports:

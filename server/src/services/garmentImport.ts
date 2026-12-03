@@ -254,7 +254,7 @@ export function buildLocalFallbackDraft(params: {
     size: sizeInput?.trim() ? clampString(sizeInput, 40) : null,
     description,
     notes: null,
-    source_url: sourceUrl,
+    store_url: sourceUrl,
   };
 }
 
@@ -478,7 +478,7 @@ Rules:
           size: input.size?.trim() ? clampString(input.size, 40) : null,
           description: clampString(parsed.description, 800),
           notes: parsed.notes?.trim() ? clampString(parsed.notes, 500) : null,
-          source_url: sourceUrl,
+          store_url: sourceUrl,
         };
 
         if (

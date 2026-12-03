@@ -3,12 +3,12 @@ FROM node:24-slim AS builder
 
 WORKDIR /app
 
-COPY package.json tsconfig.base.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY shared/package.json shared/tsconfig.json ./shared/
 COPY server/package.json server/tsconfig.json ./server/
 COPY client/package.json client/tsconfig.json ./client/
 
-RUN npm install
+RUN npm ci
 
 COPY shared ./shared
 COPY server ./server
@@ -26,6 +26,9 @@ ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/data \
     TRUST_PROXY=true
+
+LABEL org.opencontainers.image.source="https://github.com/marijnio/tansu-wardrobe-valet" \
+      org.opencontainers.image.description="Tansu — Self-hosted AI capsule wardrobe manager with manga-styled wardrobe valets"
 
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules

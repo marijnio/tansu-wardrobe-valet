@@ -4,6 +4,7 @@ import {
   CHAT_MODES,
   PackingRequestSchema,
   PurchaseCheckRequestSchema,
+  UpdateChatSessionSchema,
 } from '@tansu/shared';
 import {
   addChatMessage,
@@ -14,7 +15,13 @@ import {
   listChatMessages,
   listChatSessions,
   listGarments,
+  updateChatSession,
 } from '../db/repositories.js';
+import {
+  deriveChatTitleFromMessage,
+  isGenericConsultTitle,
+  sanitizeSessionTitle,
+} from '../services/chatTitles.js';
 import { enrichGarmentsWithRotation } from '../services/rotation.js';
 import {
   analyzePurchase,
@@ -27,7 +34,8 @@ import { getWeather, searchLocations } from '../services/weather.js';
 export const valetChatRoutes = new Hono();
 
 valetChatRoutes.get('/chat/sessions', (c) => {
-  return c.json({ sessions: listChatSessions(30) });
+  const valetId = c.req.query('valet_id')?.trim();
+  return c.json({ sessions: listChatSessions(100, valetId || undefined) });
 });
 
 valetChatRoutes.post('/chat/sessions', async (c) => {
@@ -53,9 +61,26 @@ valetChatRoutes.post('/chat/sessions', async (c) => {
   const session = createChatSession({
     valet_id: valetId,
     mode: parsed.data.mode,
-    title: parsed.data.title ?? 'Wardrobe Consult',
+    title: parsed.data.title ?? 'New chat',
   });
   return c.json({ session }, 201);
+});
+
+valetChatRoutes.patch('/chat/sessions/:id', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = UpdateChatSessionSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'A non-empty title (max 120 chars) is required' },
+      400
+    );
+  }
+
+  const session = updateChatSession(c.req.param('id'), {
+    title: parsed.data.title,
+  });
+  if (!session) return c.json({ error: 'Session not found' }, 404);
+  return c.json({ session });
 });
 
 valetChatRoutes.delete('/chat/sessions/:id', (c) => {
@@ -94,6 +119,15 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
       : session.valet_id;
 
   const history = listChatMessages(session.id);
+  const shouldAutoTitle =
+    history.length === 0 || isGenericConsultTitle(session.title);
+
+  if (shouldAutoTitle && isGenericConsultTitle(session.title)) {
+    updateChatSession(session.id, {
+      title: deriveChatTitleFromMessage(parsed.data.content),
+    });
+  }
+
   const userMsg = addChatMessage({
     sessionId: session.id,
     role: 'user',
@@ -114,7 +148,16 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
     userMessage: parsed.data.content,
     garments,
     weather,
+    needsTitle: shouldAutoTitle,
   });
+
+  if (shouldAutoTitle) {
+    const nextTitle = sanitizeSessionTitle(
+      reply.sessionTitle,
+      parsed.data.content
+    );
+    updateChatSession(session.id, { title: nextTitle });
+  }
 
   const assistantMsg = addChatMessage({
     sessionId: session.id,
@@ -124,7 +167,10 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
     avatarState: reply.avatarState,
   });
 
+  const updatedSession = getChatSession(session.id);
+
   return c.json({
+    session: updatedSession,
     user_message: userMsg,
     assistant_message: assistantMsg,
   });
