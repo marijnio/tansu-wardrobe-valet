@@ -420,10 +420,12 @@ export async function importGarmentFromUrl(
     };
   }
 
-  const preparedCandidates = await prepareCandidateImages(
-    scraped,
-    scraped.url || sourceUrl || undefined
-  );
+  const preparedCandidates = input.skip_images
+    ? []
+    : await prepareCandidateImages(
+        scraped,
+        scraped.url || sourceUrl || undefined
+      );
 
   let draft: ImportGarmentDraft | null = null;
   let selectedIndex = 0;
@@ -612,7 +614,7 @@ Rules:
         // Try next candidate
       }
     }
-  } else if (sourceUrl) {
+  } else if (sourceUrl && !input.skip_images) {
     warnings.push(
       'No product photo could be extracted automatically; you can still paste (⌘V / Ctrl+V) or upload one.'
     );

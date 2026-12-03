@@ -994,35 +994,35 @@ export async function processImageBuffer(
   if (variant === 'full') {
     const out = await pipeline
       .resize({
-        width: 1200,
-        height: 1500,
+        width: 1600,
+        height: 2000,
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .webp({ quality: 84 })
+      .webp({ quality: 90 })
       .toBuffer();
     return { mime: 'image/webp', data: out.toString('base64') };
   }
   if (variant === 'thumb') {
     const out = await pipeline
       .resize({
-        width: 160,
-        height: 200,
+        width: 240,
+        height: 300,
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .webp({ quality: 72 })
+      .webp({ quality: 80 })
       .toBuffer();
     return { mime: 'image/webp', data: out.toString('base64') };
   }
   const out = await pipeline
     .resize({
-      width: 384,
-      height: 480,
+      width: 512,
+      height: 640,
       fit: 'inside',
       withoutEnlargement: true,
     })
-    .jpeg({ quality: 76 })
+    .jpeg({ quality: 82 })
     .toBuffer();
   return { mime: 'image/jpeg', data: out.toString('base64') };
 }

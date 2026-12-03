@@ -71,20 +71,45 @@ export async function saveGarmentImageFromBuffer(
     const thumbName = `${id}_thumb.webp`;
 
     if (mimeType === 'image/webp') {
-      await sharp(buffer).metadata();
-      fs.writeFileSync(path.join(config.uploadsDir, mainName), buffer);
+      const meta = await sharp(buffer).metadata();
+      const needsResize =
+        (meta.width ?? 0) > 1600 || (meta.height ?? 0) > 2000;
+      if (!needsResize) {
+        fs.writeFileSync(path.join(config.uploadsDir, mainName), buffer);
+      } else {
+        await sharp(buffer)
+          .rotate()
+          .resize({
+            width: 1600,
+            height: 2000,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .webp({ quality: 90 })
+          .toFile(path.join(config.uploadsDir, mainName));
+      }
     } else {
       await sharp(buffer)
         .rotate()
-        .resize({ width: 1200, height: 1500, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 84 })
+        .resize({
+          width: 1600,
+          height: 2000,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 90 })
         .toFile(path.join(config.uploadsDir, mainName));
     }
 
     await sharp(buffer)
       .rotate()
-      .resize({ width: 480, height: 600, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 78 })
+      .resize({
+        width: 800,
+        height: 1000,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .webp({ quality: 85 })
       .toFile(path.join(config.uploadsDir, thumbName));
 
     return {

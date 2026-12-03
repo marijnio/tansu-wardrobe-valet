@@ -207,6 +207,13 @@ export function GarmentFormModal({
   const [importUrl, setImportUrl] = useState(garment?.store_url ?? '');
   const [importColor, setImportColor] = useState('');
   const [importSize, setImportSize] = useState(garment?.size ?? '');
+  const [skipImages, setSkipImages] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('tansu.import.skipImages') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [rawTextOpen, setRawTextOpen] = useState(false);
   const [rawText, setRawText] = useState('');
   const [importing, setImporting] = useState(false);
@@ -421,6 +428,7 @@ export function GarmentFormModal({
         color: importColor.trim() || undefined,
         size: importSize.trim() || undefined,
         raw_text: trimmedRaw || undefined,
+        skip_images: skipImages,
       });
 
       const d = res.draft;
@@ -698,15 +706,37 @@ export function GarmentFormModal({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setRawTextOpen((prev) => !prev)}
-                    className="text-xs text-muted hover:text-[var(--ink)] underline cursor-pointer bg-transparent border-0 p-0"
-                  >
-                    {rawTextOpen
-                      ? 'Hide pasted product text'
-                      : 'Site blocked? Paste product text'}
-                  </button>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink)] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={skipImages}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSkipImages(checked);
+                          try {
+                            window.localStorage.setItem(
+                              'tansu.import.skipImages',
+                              String(checked)
+                            );
+                          } catch {
+                            // Ignore storage error
+                          }
+                        }}
+                        className="w-3.5 h-3.5 accent-[var(--accent)] rounded"
+                      />
+                      <span>Don’t scrape images (paste or upload your own)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setRawTextOpen((prev) => !prev)}
+                      className="text-xs text-muted hover:text-[var(--ink)] underline cursor-pointer bg-transparent border-0 p-0 text-left w-fit"
+                    >
+                      {rawTextOpen
+                        ? 'Hide pasted product text'
+                        : 'Site blocked? Paste product text'}
+                    </button>
+                  </div>
 
                   <button
                     type="button"

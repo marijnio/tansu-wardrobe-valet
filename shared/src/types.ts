@@ -670,6 +670,7 @@ export const ImportGarmentFromUrlRequestSchema = z
     color: z.string().trim().max(80).optional(),
     size: z.string().trim().max(40).optional(),
     raw_text: z.string().trim().max(15000).optional(),
+    skip_images: z.boolean().optional(),
   })
   .refine(
     (data) => Boolean(data.url?.trim() || data.raw_text?.trim()),

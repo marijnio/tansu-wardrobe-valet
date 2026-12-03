@@ -205,3 +205,71 @@ test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy cat
   db.close();
 });
 
+test('processImageBuffer and saveGarmentImageFromBuffer preserve higher-res 1600x2000 full and 800x1000 thumb WebP', async () => {
+  const os = await import('node:os');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const sharp = (await import('sharp')).default;
+  const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tansu-uploads-test-'));
+  process.env.DATA_DIR = tempDataDir;
+
+  const { processImageBuffer } = await import('../productScraper.js');
+  const { saveGarmentImageFromBuffer, resolveUploadPath } = await import(
+    '../uploads.js'
+  );
+
+  try {
+    const bigPng = await sharp({
+      create: {
+        width: 2000,
+        height: 2500,
+        channels: 3,
+        background: { r: 230, g: 225, b: 215 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const fullScraped = await processImageBuffer(bigPng, 'full');
+    assert.equal(fullScraped.mime, 'image/webp');
+    const scrapedMeta = await sharp(
+      Buffer.from(fullScraped.data, 'base64')
+    ).metadata();
+    assert.equal(scrapedMeta.width, 1600);
+    assert.equal(scrapedMeta.height, 2000);
+
+    const saved = await saveGarmentImageFromBuffer(bigPng, 'image/png');
+    const mainFile = resolveUploadPath(path.basename(saved.image_path));
+    const thumbFile = resolveUploadPath(path.basename(saved.thumb_path));
+    assert.ok(mainFile);
+    assert.ok(thumbFile);
+
+    const mainMeta = await sharp(mainFile).metadata();
+    const thumbMeta = await sharp(thumbFile).metadata();
+    assert.equal(mainMeta.width, 1600);
+    assert.equal(mainMeta.height, 2000);
+    assert.equal(thumbMeta.width, 800);
+    assert.equal(thumbMeta.height, 1000);
+  } finally {
+    fs.rmSync(tempDataDir, { recursive: true, force: true });
+  }
+});
+
+test('importGarmentFromUrl skips image processing when skip_images is true', async () => {
+  const { importGarmentFromUrl } = await import('../garmentImport.js');
+  const res = await importGarmentFromUrl({
+    raw_text:
+      'Heavyweight Cotton Twill Overshirt — 100% organic cotton twill boxy overshirt in olive.',
+    color: 'Olive',
+    size: 'L',
+    skip_images: true,
+  });
+
+  assert.equal(res.image, null);
+  assert.deepEqual(res.candidate_images, []);
+  assert.equal(res.selected_image_url, null);
+  assert.equal(res.draft.size, 'L');
+  assert.deepEqual(res.draft.colors, ['Olive']);
+});
+
+
