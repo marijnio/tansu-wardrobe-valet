@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ChevronDown,
@@ -91,30 +91,38 @@ export function ClosetLedger() {
     });
   };
 
-  const loadGarments = useCallback(async () => {
-    setLoading(true);
-    try {
-      const status =
-        filterMode === 'clean' || filterMode === 'needs_wash'
-          ? filterMode
-          : undefined;
-      const flag =
-        filterMode === 'overworn' || filterMode === 'dust_collector'
-          ? filterMode
-          : undefined;
+  const hasLoadedRef = useRef(false);
 
-      const res = await api.listGarments({
-        status,
-        flag,
-        q: query.trim() || undefined,
-      });
-      setGarments(res.garments);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load closet');
-    } finally {
-      setLoading(false);
-    }
-  }, [filterMode, query, showToast]);
+  const loadGarments = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent && !hasLoadedRef.current) {
+        setLoading(true);
+      }
+      try {
+        const status =
+          filterMode === 'clean' || filterMode === 'needs_wash'
+            ? filterMode
+            : undefined;
+        const flag =
+          filterMode === 'overworn' || filterMode === 'dust_collector'
+            ? filterMode
+            : undefined;
+
+        const res = await api.listGarments({
+          status,
+          flag,
+          q: query.trim() || undefined,
+        });
+        setGarments(res.garments);
+        hasLoadedRef.current = true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to load closet');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [filterMode, query, showToast]
+  );
 
   useEffect(() => {
     void loadGarments();
@@ -222,7 +230,7 @@ export function ClosetLedger() {
     setTogglingIds((prev) => new Set(prev).add(g.id));
     try {
       await api.updateGarment(g.id, { laundry_status: nextStatus });
-      await loadGarments();
+      await loadGarments({ silent: true });
       await refreshCareBadge();
       showToast(
         nextStatus === 'clean'
@@ -509,8 +517,15 @@ export function ClosetLedger() {
           defaultCategory={category !== 'all' ? category : undefined}
           onClose={() => setModalGarment(undefined)}
           onSaved={() => {
+            const scrollY = window.scrollY;
             setModalGarment(undefined);
-            void loadGarments();
+            void loadGarments({ silent: true }).then(() => {
+              requestAnimationFrame(() => {
+                if (Math.abs(window.scrollY - scrollY) > 4) {
+                  window.scrollTo({ top: scrollY });
+                }
+              });
+            });
             void refreshCareBadge();
           }}
         />
@@ -525,7 +540,7 @@ export function ClosetLedger() {
           }}
           onImported={(result) => {
             setBackupModalOpen(false);
-            void loadGarments();
+            void loadGarments({ silent: true });
             void refreshCareBadge();
             showToast(formatImportSummary(result));
           }}
