@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { config, ensureDataDirectories } from '../config.js';
+import { SHARP_UPLOAD_INPUT_OPTIONS } from './sharpConfig.js';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
@@ -69,15 +70,17 @@ export async function saveGarmentImageFromBuffer(
   try {
     const mainName = `${id}.webp`;
     const thumbName = `${id}_thumb.webp`;
+    const mainPath = path.join(config.uploadsDir, mainName);
+    const thumbPath = path.join(config.uploadsDir, thumbName);
 
     if (mimeType === 'image/webp') {
-      const meta = await sharp(buffer).metadata();
+      const meta = await sharp(buffer, SHARP_UPLOAD_INPUT_OPTIONS).metadata();
       const needsResize =
         (meta.width ?? 0) > 1600 || (meta.height ?? 0) > 2000;
       if (!needsResize) {
-        fs.writeFileSync(path.join(config.uploadsDir, mainName), buffer);
+        fs.writeFileSync(mainPath, buffer);
       } else {
-        await sharp(buffer)
+        await sharp(buffer, SHARP_UPLOAD_INPUT_OPTIONS)
           .rotate()
           .resize({
             width: 1600,
@@ -86,10 +89,10 @@ export async function saveGarmentImageFromBuffer(
             withoutEnlargement: true,
           })
           .webp({ quality: 90 })
-          .toFile(path.join(config.uploadsDir, mainName));
+          .toFile(mainPath);
       }
     } else {
-      await sharp(buffer)
+      await sharp(buffer, SHARP_UPLOAD_INPUT_OPTIONS)
         .rotate()
         .resize({
           width: 1600,
@@ -98,10 +101,10 @@ export async function saveGarmentImageFromBuffer(
           withoutEnlargement: true,
         })
         .webp({ quality: 90 })
-        .toFile(path.join(config.uploadsDir, mainName));
+        .toFile(mainPath);
     }
 
-    await sharp(buffer)
+    await sharp(mainPath, SHARP_UPLOAD_INPUT_OPTIONS)
       .rotate()
       .resize({
         width: 800,
@@ -110,7 +113,7 @@ export async function saveGarmentImageFromBuffer(
         withoutEnlargement: true,
       })
       .webp({ quality: 85 })
-      .toFile(path.join(config.uploadsDir, thumbName));
+      .toFile(thumbPath);
 
     return {
       image_path: `/api/uploads/${mainName}`,

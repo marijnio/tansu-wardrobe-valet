@@ -203,6 +203,59 @@ export type TempUnit = (typeof TEMP_UNITS)[number];
 export const CHAT_MODES = ['chat', 'packing', 'purchase_check'] as const;
 export type ChatMode = (typeof CHAT_MODES)[number];
 
+export const GARMENT_CONDITIONS = [
+  'new_with_tags',
+  'new_without_tags',
+  'very_good',
+  'good',
+  'satisfactory',
+] as const;
+export type GarmentCondition = (typeof GARMENT_CONDITIONS)[number];
+
+export const GARMENT_CONDITION_LABELS: Record<GarmentCondition, string> = {
+  new_with_tags: 'New with tags',
+  new_without_tags: 'New without tags',
+  very_good: 'Very good',
+  good: 'Good',
+  satisfactory: 'Satisfactory',
+};
+
+export function getConditionLabel(
+  condition: GarmentCondition | null | undefined
+): string | null {
+  if (!condition) return null;
+  return GARMENT_CONDITION_LABELS[condition] ?? null;
+}
+
+export const CURRENCY_OPTIONS = [
+  { code: 'EUR', symbol: '€', label: 'Euro (€)' },
+  { code: 'GBP', symbol: '£', label: 'British Pound (£)' },
+  { code: 'USD', symbol: '$', label: 'US Dollar ($)' },
+  { code: 'PLN', symbol: 'zł', label: 'Polish Złoty (zł)' },
+  { code: 'SEK', symbol: 'kr', label: 'Swedish Krona (kr)' },
+  { code: 'DKK', symbol: 'kr', label: 'Danish Krone (kr)' },
+  { code: 'CHF', symbol: 'CHF', label: 'Swiss Franc (CHF)' },
+  { code: 'CZK', symbol: 'Kč', label: 'Czech Koruna (Kč)' },
+  { code: 'JPY', symbol: '¥', label: 'Japanese Yen (¥)' },
+  { code: 'CAD', symbol: 'CA$', label: 'Canadian Dollar (CA$)' },
+  { code: 'AUD', symbol: 'A$', label: 'Australian Dollar (A$)' },
+] as const;
+
+export const CURRENCY_CODES = [
+  'EUR',
+  'GBP',
+  'USD',
+  'PLN',
+  'SEK',
+  'DKK',
+  'CHF',
+  'CZK',
+  'JPY',
+  'CAD',
+  'AUD',
+] as const;
+export type CurrencyCode = (typeof CURRENCY_CODES)[number];
+
 const HttpUrlString = z
   .string()
   .trim()
@@ -275,6 +328,55 @@ export const OptionalSizeSchema = z
   .nullable()
   .optional();
 
+export const OptionalBrandSchema = z
+  .string()
+  .trim()
+  .max(80)
+  .transform((val) => (val === '' ? null : val))
+  .nullable()
+  .optional();
+
+export function isValidIsoDate(val: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+  const [yearStr, monthStr, dayStr] = val.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+export const OptionalPurchaseDateSchema = z
+  .string()
+  .trim()
+  .transform((val) => (val === '' ? null : val))
+  .nullable()
+  .optional()
+  .refine((val) => val === undefined || val === null || isValidIsoDate(val), {
+    message: 'Purchase date must be a valid YYYY-MM-DD date',
+  });
+
+export const OptionalPurchasePriceSchema = z
+  .number()
+  .finite()
+  .min(0)
+  .max(1000000)
+  .transform((val) => Math.round(val * 100) / 100)
+  .nullable()
+  .optional();
+
+export const OptionalConditionSchema = z
+  .enum(GARMENT_CONDITIONS)
+  .nullable()
+  .optional();
+
 export const OptionalStoreUrlSchema = z
   .string()
   .trim()
@@ -298,6 +400,7 @@ export const OptionalStoreUrlSchema = z
 export const GarmentSchema = z.object({
   id: z.string(),
   name: z.string(),
+  brand: z.string().nullable(),
   category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES),
   fabric: z.string(),
@@ -306,6 +409,9 @@ export const GarmentSchema = z.object({
   colors: z.array(z.string()),
   size: z.string().nullable(),
   store_url: z.string().nullable(),
+  purchase_date: z.string().nullable(),
+  purchase_price: z.number().nullable(),
+  condition: z.enum(GARMENT_CONDITIONS).nullable(),
   image_path: z.string().nullable(),
   thumb_path: z.string().nullable(),
   wear_count: z.number().int().nonnegative(),
@@ -329,6 +435,7 @@ export type Garment = z.infer<typeof GarmentSchema>;
 
 export const CreateGarmentSchema = z.object({
   name: z.string().trim().min(1).max(120),
+  brand: OptionalBrandSchema,
   category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
   fabric: z.string().trim().min(1).max(120),
@@ -337,6 +444,9 @@ export const CreateGarmentSchema = z.object({
   colors: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
   size: OptionalSizeSchema,
   store_url: OptionalStoreUrlSchema,
+  purchase_date: OptionalPurchaseDateSchema,
+  purchase_price: OptionalPurchasePriceSchema,
+  condition: OptionalConditionSchema,
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
   laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
   notes: z.string().trim().max(500).nullable().optional(),
@@ -453,6 +563,7 @@ export const AppSettingsSchema = z.object({
   latitude: z.number(),
   longitude: z.number(),
   temp_unit: z.enum(TEMP_UNITS),
+  currency: z.enum(CURRENCY_CODES).default('EUR'),
   overworn_days_window: z.number().int().min(1).max(30),
   overworn_threshold: z.number().int().min(1).max(14),
   dust_collector_days: z.number().int().min(7).max(365),
@@ -473,6 +584,7 @@ export const UpdateSettingsSchema = z.object({
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
   temp_unit: z.enum(TEMP_UNITS).optional(),
+  currency: z.enum(CURRENCY_CODES).optional(),
   overworn_days_window: z.number().int().min(1).max(30).optional(),
   overworn_threshold: z.number().int().min(1).max(14).optional(),
   dust_collector_days: z.number().int().min(7).max(365).optional(),
@@ -590,6 +702,7 @@ export type BackupImage = z.infer<typeof BackupImageSchema>;
 export const BackupGarmentSchema = z.object({
   id: z.string().trim().min(1).max(120).optional(),
   name: z.string().trim().min(1).max(120),
+  brand: OptionalBrandSchema,
   category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
   fabric: z.string().trim().min(1).max(120),
@@ -598,6 +711,9 @@ export const BackupGarmentSchema = z.object({
   colors: z.array(z.string().trim().max(40)).max(20).default([]),
   size: OptionalSizeSchema,
   store_url: OptionalStoreUrlSchema,
+  purchase_date: OptionalPurchaseDateSchema,
+  purchase_price: OptionalPurchasePriceSchema,
+  condition: OptionalConditionSchema,
   wear_count: z.number().int().min(0).default(0),
   wears_since_wash: z.number().int().min(0).default(0),
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
@@ -682,6 +798,7 @@ export type ImportGarmentFromUrlRequest = z.infer<
 
 export const ImportGarmentDraftSchema = z.object({
   name: z.string(),
+  brand: z.string().nullable(),
   category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES),
   fabric: z.string(),
@@ -693,6 +810,7 @@ export const ImportGarmentDraftSchema = z.object({
   description: z.string(),
   notes: z.string().nullable(),
   store_url: z.string().nullable(),
+  purchase_price: z.number().nullable(),
 });
 export type ImportGarmentDraft = z.infer<typeof ImportGarmentDraftSchema>;
 
@@ -724,6 +842,7 @@ export type FetchRemoteImageRequest = z.infer<
 export const DraftGarmentDescriptionRequestSchema = z.object({
   garment_id: z.string().trim().max(120).optional(),
   name: z.string().trim().max(120).optional(),
+  brand: z.string().trim().max(80).nullable().optional(),
   category: GarmentCategorySchema.optional(),
   silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
   fabric: z.string().trim().max(120).optional(),
@@ -747,3 +866,101 @@ export const DraftGarmentDescriptionResponseSchema = z.object({
 export type DraftGarmentDescriptionResponse = z.infer<
   typeof DraftGarmentDescriptionResponseSchema
 >;
+
+export const GARMENT_SORT_OPTIONS = [
+  'created_desc',
+  'purchase_date_desc',
+  'purchase_date_asc',
+  'wears_desc',
+  'wears_asc',
+  'cpw_desc',
+  'cpw_asc',
+] as const;
+export type GarmentSortOption = (typeof GARMENT_SORT_OPTIONS)[number];
+
+export function computeCostPerWear(
+  purchasePrice: number | null | undefined,
+  wearCount: number
+): number | null {
+  if (purchasePrice === null || purchasePrice === undefined || wearCount <= 0) {
+    return null;
+  }
+  return Math.round((purchasePrice / wearCount) * 100) / 100;
+}
+
+export function sortGarments<
+  T extends Pick<
+    Garment,
+    'created_at' | 'purchase_date' | 'purchase_price' | 'wear_count'
+  >,
+>(garments: readonly T[], sortBy: GarmentSortOption): T[] {
+  const copy = [...garments];
+  const byCreatedDesc = (a: T, b: T) =>
+    b.created_at.localeCompare(a.created_at);
+
+  copy.sort((a, b) => {
+    switch (sortBy) {
+      case 'created_desc':
+        return byCreatedDesc(a, b);
+
+      case 'purchase_date_desc':
+      case 'purchase_date_asc': {
+        const aDate = a.purchase_date;
+        const bDate = b.purchase_date;
+        if (aDate === null && bDate === null) return byCreatedDesc(a, b);
+        if (aDate === null) return 1;
+        if (bDate === null) return -1;
+        const cmp =
+          sortBy === 'purchase_date_desc'
+            ? bDate.localeCompare(aDate)
+            : aDate.localeCompare(bDate);
+        return cmp !== 0 ? cmp : byCreatedDesc(a, b);
+      }
+
+      case 'wears_desc': {
+        const diff = b.wear_count - a.wear_count;
+        return diff !== 0 ? diff : byCreatedDesc(a, b);
+      }
+
+      case 'wears_asc': {
+        const diff = a.wear_count - b.wear_count;
+        return diff !== 0 ? diff : byCreatedDesc(a, b);
+      }
+
+      case 'cpw_desc': {
+        const aPrice = a.purchase_price;
+        const bPrice = b.purchase_price;
+        if (aPrice === null && bPrice === null) return byCreatedDesc(a, b);
+        if (aPrice === null) return 1;
+        if (bPrice === null) return -1;
+        const aEff = aPrice / Math.max(1, a.wear_count);
+        const bEff = bPrice / Math.max(1, b.wear_count);
+        const diff = bEff - aEff;
+        if (Math.abs(diff) > 1e-9) return diff;
+        const aZero = a.wear_count === 0;
+        const bZero = b.wear_count === 0;
+        if (aZero !== bZero) return aZero ? -1 : 1;
+        return byCreatedDesc(a, b);
+      }
+
+      case 'cpw_asc': {
+        const aPrice = a.purchase_price;
+        const bPrice = b.purchase_price;
+        if (aPrice === null && bPrice === null) return byCreatedDesc(a, b);
+        if (aPrice === null) return 1;
+        if (bPrice === null) return -1;
+        const aWorn = a.wear_count >= 1;
+        const bWorn = b.wear_count >= 1;
+        if (aWorn !== bWorn) return aWorn ? -1 : 1;
+        const aVal = aWorn ? aPrice / a.wear_count : aPrice;
+        const bVal = bWorn ? bPrice / b.wear_count : bPrice;
+        const diff = aVal - bVal;
+        if (Math.abs(diff) > 1e-9) return diff;
+        return byCreatedDesc(a, b);
+      }
+    }
+  });
+
+  return copy;
+}
+

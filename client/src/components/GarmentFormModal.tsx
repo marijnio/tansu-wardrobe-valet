@@ -14,8 +14,11 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import {
+  GARMENT_CONDITIONS,
+  GARMENT_CONDITION_LABELS,
   GARMENT_SILHOUETTES,
   GARMENT_WARMTHS,
+  computeCostPerWear,
   getActiveCategories,
   getCategoryLabel,
   getCategorySizePlaceholder,
@@ -23,6 +26,7 @@ import {
   type CreateGarmentInput,
   type Garment,
   type GarmentCategory,
+  type GarmentCondition,
   type GarmentSilhouette,
   type GarmentWarmth,
   type LaundryStatus,
@@ -30,6 +34,11 @@ import {
 } from '@tansu/shared';
 import { ApiError, api } from '../api/client';
 import { useValet } from '../context/ValetContext';
+import {
+  formatPrice,
+  getCurrencySymbol,
+  getTodayIsoDate,
+} from '../utils/garmentDisplay';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IS_MAC =
@@ -177,6 +186,7 @@ export function GarmentFormModal({
         },
       ];
   const [name, setName] = useState(garment?.name ?? '');
+  const [brand, setBrand] = useState(garment?.brand ?? '');
   const [category, setCategory] = useState<GarmentCategory>(initialCategory);
   const [silhouette, setSilhouette] = useState<GarmentSilhouette>(
     garment?.silhouette ?? 'boxy'
@@ -190,6 +200,17 @@ export function GarmentFormModal({
   );
   const [size, setSize] = useState(garment?.size ?? '');
   const [storeUrl, setStoreUrl] = useState(garment?.store_url ?? '');
+  const [purchaseDate, setPurchaseDate] = useState(
+    garment?.purchase_date ?? ''
+  );
+  const [purchasePriceInput, setPurchasePriceInput] = useState(
+    garment?.purchase_price !== null && garment?.purchase_price !== undefined
+      ? String(garment.purchase_price)
+      : ''
+  );
+  const [condition, setCondition] = useState<GarmentCondition | ''>(
+    garment?.condition ?? ''
+  );
   const [maxWears, setMaxWears] = useState(
     garment?.max_wears_before_wash ?? 3
   );
@@ -201,6 +222,26 @@ export function GarmentFormModal({
   );
   const [description, setDescription] = useState(garment?.description ?? '');
   const [notes, setNotes] = useState(garment?.notes ?? '');
+
+  const currency = settings?.currency ?? 'EUR';
+  const currencySymbol = getCurrencySymbol(currency);
+  const parsedPricePreview = (() => {
+    const trimmed = purchasePriceInput.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n >= 0 && n <= 1000000 ? n : null;
+  })();
+  const cpwPreview = (() => {
+    if (!garment || parsedPricePreview === null) return null;
+    if (garment.wear_count > 0) {
+      const cpw = computeCostPerWear(parsedPricePreview, garment.wear_count);
+      if (cpw === null) return null;
+      return `Cost per wear: ${formatPrice(cpw, currency)} across ${
+        garment.wear_count
+      } ${garment.wear_count === 1 ? 'wear' : 'wears'}`;
+    }
+    return `Paid ${formatPrice(parsedPricePreview, currency)} · Not worn yet`;
+  })();
 
   // Quick URL import state
   const [importOpen, setImportOpen] = useState(!isEdit);
@@ -433,6 +474,9 @@ export function GarmentFormModal({
 
       const d = res.draft;
       setName(d.name);
+      if (d.brand && (!brand.trim() || !isEdit)) {
+        setBrand(d.brand);
+      }
       setCategory(d.category);
       setSilhouette(d.silhouette);
       setFabric(d.fabric);
@@ -441,6 +485,13 @@ export function GarmentFormModal({
       setColorsInput(d.colors.join(', '));
       setMaxWears(d.max_wears_before_wash);
       if (d.size) setSize(d.size);
+      if (
+        d.purchase_price !== null &&
+        d.purchase_price !== undefined &&
+        (!purchasePriceInput.trim() || !isEdit)
+      ) {
+        setPurchasePriceInput(String(d.purchase_price));
+      }
       setDescription(d.description);
       if (d.notes && (!notes.trim() || !isEdit)) {
         setNotes(d.notes);
@@ -517,6 +568,7 @@ export function GarmentFormModal({
       const res = await api.draftGarmentDescription({
         garment_id: garment?.id,
         name: name.trim() || undefined,
+        brand: brand.trim() || null,
         category,
         silhouette,
         fabric: fabric.trim() || undefined,
@@ -563,6 +615,17 @@ export function GarmentFormModal({
       return;
     }
 
+    const trimmedPrice = purchasePriceInput.trim();
+    let parsedPurchasePrice: number | null = null;
+    if (trimmedPrice) {
+      const n = Number(trimmedPrice);
+      if (!Number.isFinite(n) || n < 0 || n > 1000000) {
+        setError('Purchase price must be a valid amount between 0 and 1,000,000.');
+        return;
+      }
+      parsedPurchasePrice = Math.round(n * 100) / 100;
+    }
+
     setSaving(true);
 
     const colors = colorsInput
@@ -572,6 +635,7 @@ export function GarmentFormModal({
 
     const payload: CreateGarmentInput = {
       name: name.trim(),
+      brand: brand.trim() ? brand.trim() : null,
       category,
       silhouette,
       fabric: fabric.trim(),
@@ -580,6 +644,9 @@ export function GarmentFormModal({
       colors,
       size: size.trim() ? size.trim() : null,
       store_url: normalizedStoreUrl.value,
+      purchase_date: purchaseDate.trim() ? purchaseDate.trim() : null,
+      purchase_price: parsedPurchasePrice,
+      condition: condition || null,
       max_wears_before_wash: Number(maxWears) || 3,
       laundry_status: laundryStatus,
       description: description.trim() ? description.trim() : null,
@@ -937,18 +1004,33 @@ export function GarmentFormModal({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                Name *
-              </label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Cropped Duck Canvas Chore Coat"
-                className="tansu-input px-3.5 py-2 text-sm"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Cropped Duck Canvas Chore Coat"
+                  className="tansu-input px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Brand
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={brand}
+                  onChange={(e) => setBrand(e.target.value)}
+                  placeholder="e.g. Carhartt WIP"
+                  className="tansu-input px-3.5 py-2 text-sm"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -1062,6 +1144,82 @@ export function GarmentFormModal({
                 </div>
               );
             })()}
+
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-muted m-0">
+                      Purchase date
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {purchaseDate && (
+                        <button
+                          type="button"
+                          onClick={() => setPurchaseDate('')}
+                          className="text-[11px] font-medium text-muted hover:text-[var(--ink)] cursor-pointer bg-transparent border-0 p-0"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPurchaseDate(getTodayIsoDate())}
+                        className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      >
+                        Today
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="date"
+                    value={purchaseDate}
+                    onChange={(e) => setPurchaseDate(e.target.value)}
+                    className="tansu-input px-3 py-2 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Price ({currencySymbol})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000000}
+                    step="0.01"
+                    inputMode="decimal"
+                    value={purchasePriceInput}
+                    onChange={(e) => setPurchasePriceInput(e.target.value)}
+                    placeholder="e.g. 85"
+                    className="tansu-input px-3.5 py-2 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Condition
+                  </label>
+                  <select
+                    value={condition}
+                    onChange={(e) =>
+                      setCondition(e.target.value as GarmentCondition | '')
+                    }
+                    className="tansu-input px-2.5 py-2 text-sm"
+                  >
+                    <option value="">Not specified</option>
+                    {GARMENT_CONDITIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {GARMENT_CONDITION_LABELS[c]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {cpwPreview && (
+                <p className="text-[11px] text-muted m-0 tabular-nums">
+                  {cpwPreview}
+                </p>
+              )}
+            </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div>

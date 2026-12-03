@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import sharp from 'sharp';
 import {
   detectBotBlock,
   extractProductFromHtml,
   isPrivateOrReservedIp,
+  pickBestSrcsetUrl,
+  processCandidatePreview,
   ProductScrapeError,
   validatePublicHttpUrl,
 } from '../productScraper.js';
@@ -168,4 +171,137 @@ test('detectBotBlock identifies Cloudflare/Akamai blocks vs normal product HTML'
     ),
     false
   );
+});
+
+test('extractProductFromHtml extracts price from JSON-LD offers, AggregateOffer, and meta price tags', () => {
+  const offerHtml = `
+    <html>
+      <head>
+        <script type="application/ld+json">
+          {
+            "@type": "Product",
+            "name": "Wool Trouser",
+            "offers": { "@type": "Offer", "price": "185.50", "priceCurrency": "EUR" }
+          }
+        </script>
+      </head>
+      <body><h1>Wool Trouser</h1></body>
+    </html>
+  `;
+  assert.equal(
+    extractProductFromHtml(offerHtml, 'https://example.com/p/1').price,
+    185.5
+  );
+
+  const aggHtml = `
+    <html>
+      <head>
+        <script type="application/ld+json">
+          {
+            "@type": "Product",
+            "name": "Canvas Parka",
+            "offers": [{ "@type": "AggregateOffer", "lowPrice": "249,00" }]
+          }
+        </script>
+      </head>
+      <body><h1>Canvas Parka</h1></body>
+    </html>
+  `;
+  assert.equal(
+    extractProductFromHtml(aggHtml, 'https://example.com/p/2').price,
+    249
+  );
+
+  const metaHtml = `
+    <html>
+      <head>
+        <meta property="product:price:amount" content="€95.00" />
+      </head>
+      <body><h1>Oxford Shirt</h1></body>
+    </html>
+  `;
+  assert.equal(
+    extractProductFromHtml(metaHtml, 'https://example.com/p/3').price,
+    95
+  );
+
+  const invalidHtml = `
+    <html>
+      <head>
+        <meta property="product:price:amount" content="Call for pricing" />
+      </head>
+      <body><h1>Bespoke Coat</h1></body>
+    </html>
+  `;
+  assert.equal(
+    extractProductFromHtml(invalidHtml, 'https://example.com/p/4').price,
+    null
+  );
+});
+
+test('pickBestSrcsetUrl avoids oversized zoom masters while keeping target resolution', () => {
+  assert.equal(
+    pickBestSrcsetUrl(
+      'https://cdn.example.com/400.jpg 400w, https://cdn.example.com/800.jpg 800w, https://cdn.example.com/1600.jpg 1600w, https://cdn.example.com/3200.jpg 3200w, https://cdn.example.com/4800.jpg 4800w'
+    ),
+    'https://cdn.example.com/1600.jpg'
+  );
+
+  assert.equal(
+    pickBestSrcsetUrl(
+      'https://cdn.example.com/600.jpg 600w, https://cdn.example.com/1200.jpg 1200w, https://cdn.example.com/1800.jpg 1800w, https://cdn.example.com/3600.jpg 3600w'
+    ),
+    'https://cdn.example.com/1800.jpg'
+  );
+
+  assert.equal(
+    pickBestSrcsetUrl(
+      'https://cdn.example.com/400.jpg 400w, https://cdn.example.com/800.jpg 800w, https://cdn.example.com/1200.jpg 1200w'
+    ),
+    'https://cdn.example.com/1200.jpg'
+  );
+
+  assert.equal(
+    pickBestSrcsetUrl(
+      'https://cdn.example.com/1x.jpg 1x, https://cdn.example.com/2x.jpg 2x, https://cdn.example.com/3x.jpg 3x'
+    ),
+    'https://cdn.example.com/2x.jpg'
+  );
+
+  assert.equal(
+    pickBestSrcsetUrl(
+      'https://cdn.example.com/1x.jpg 1x, https://cdn.example.com/1.5x.jpg 1.5x'
+    ),
+    'https://cdn.example.com/1.5x.jpg'
+  );
+});
+
+test('processCandidatePreview produces vision JPEG and thumbnail WebP from a single source decode', async () => {
+  const bigPng = await sharp({
+    create: {
+      width: 2000,
+      height: 2500,
+      channels: 3,
+      background: { r: 220, g: 215, b: 205 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const { vision, thumb } = await processCandidatePreview(bigPng);
+  assert.equal(vision.mime, 'image/jpeg');
+  assert.equal(thumb.mime, 'image/webp');
+
+  const visionMeta = await sharp(Buffer.from(vision.data, 'base64')).metadata();
+  const thumbMeta = await sharp(Buffer.from(thumb.data, 'base64')).metadata();
+
+  assert.ok((visionMeta.width ?? 0) <= 512);
+  assert.ok((visionMeta.height ?? 0) <= 640);
+  assert.equal(visionMeta.width, 512);
+  assert.equal(visionMeta.height, 640);
+
+  assert.ok((thumbMeta.width ?? 0) <= 240);
+  assert.ok((thumbMeta.height ?? 0) <= 300);
+  assert.equal(thumbMeta.width, 240);
+  assert.equal(thumbMeta.height, 300);
 });

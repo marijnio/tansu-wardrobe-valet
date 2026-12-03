@@ -8,9 +8,19 @@ import {
   Check,
   ExternalLink,
 } from 'lucide-react';
-import { getCategoryLabel, type CustomCategory, type Garment } from '@tansu/shared';
+import {
+  computeCostPerWear,
+  getCategoryLabel,
+  getConditionLabel,
+  type CurrencyCode,
+  type CustomCategory,
+  type Garment,
+} from '@tansu/shared';
 import {
   capitalize,
+  formatPrice,
+  formatPurchaseDateFull,
+  formatPurchaseDateShort,
   parseSafeStoreLink,
   swatchHex,
 } from '../utils/garmentDisplay';
@@ -22,6 +32,7 @@ interface GarmentCardProps {
   togglingLaundry?: boolean;
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
+  currency?: CurrencyCode;
 }
 
 export function GarmentCard({
@@ -31,10 +42,15 @@ export function GarmentCard({
   togglingLaundry = false,
   customCategories,
   hideCategoryBadge = false,
+  currency = 'EUR',
 }: GarmentCardProps) {
   const isWash = garment.laundry_status === 'needs_wash';
   const storeLink = parseSafeStoreLink(garment.store_url);
   const categoryLabel = getCategoryLabel(garment.category, customCategories);
+  const conditionLabel = getConditionLabel(garment.condition);
+  const boughtShort = formatPurchaseDateShort(garment.purchase_date);
+  const boughtFull = formatPurchaseDateFull(garment.purchase_date);
+  const cpw = computeCostPerWear(garment.purchase_price, garment.wear_count);
   const primarySwatch = garment.colors[0]
     ? swatchHex(garment.colors[0])
     : '#EAE8E1';
@@ -118,6 +134,11 @@ export function GarmentCard({
 
         {/* Details */}
         <div className="p-4">
+          {garment.brand && (
+            <p className="text-[11px] font-medium text-muted m-0 mb-0.5 truncate">
+              {garment.brand}
+            </p>
+          )}
           <div className="flex items-start justify-between gap-2">
             <h3 className="font-semibold text-sm leading-snug m-0 text-[var(--ink)]">
               {garment.name}
@@ -141,6 +162,25 @@ export function GarmentCard({
             <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
               Cycle {garment.wears_since_wash}/{garment.max_wears_before_wash}
             </span>
+            {garment.purchase_price !== null && (
+              <span
+                className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted"
+                title={
+                  cpw !== null
+                    ? `Paid ${formatPrice(garment.purchase_price, currency)} · ${garment.wear_count} wears`
+                    : `Purchase price ${formatPrice(garment.purchase_price, currency)} · Not worn yet`
+                }
+              >
+                {cpw !== null
+                  ? `${formatPrice(cpw, currency)}/wear`
+                  : formatPrice(garment.purchase_price, currency)}
+              </span>
+            )}
+            {conditionLabel && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
+                {conditionLabel}
+              </span>
+            )}
             {garment.weather_sensitive && (
               <span
                 className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted inline-flex items-center gap-1"
@@ -166,12 +206,16 @@ export function GarmentCard({
       </div>
 
       <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
-        <span className="text-xs text-muted truncate tabular-nums">
+        <span
+          className="text-xs text-muted truncate tabular-nums"
+          title={boughtFull ? `Bought ${boughtFull}` : undefined}
+        >
           {garment.days_since_worn !== null && garment.days_since_worn !== undefined
             ? garment.days_since_worn === 0
               ? 'Worn today'
               : `${garment.days_since_worn}d ago`
             : 'Never logged'}
+          {boughtShort ? ` · Bought ${boughtShort}` : ''}
         </span>
 
         <button
@@ -195,3 +239,4 @@ export function GarmentCard({
     </article>
   );
 }
+

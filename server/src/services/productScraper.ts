@@ -3,6 +3,7 @@ import net from 'node:net';
 import * as cheerio from 'cheerio';
 import sharp from 'sharp';
 import type { ScrapedImageAsset } from '@tansu/shared';
+import { SHARP_SCRAPE_INPUT_OPTIONS } from './sharpConfig.js';
 
 export type ProductScrapeErrorCode =
   | 'INVALID_URL'
@@ -37,6 +38,7 @@ export interface ScrapedProductPage {
   description: string | null;
   material: string | null;
   category: string | null;
+  price?: number | null;
   colors: string[];
   cleanedText: string;
   candidateImages: ScrapedCandidateImage[];
@@ -436,27 +438,59 @@ function isLikelyProductImageUrl(url: string): boolean {
   return !NON_PRODUCT_IMAGE_RE.test(url);
 }
 
-function pickBestSrcsetUrl(srcset: string): string | null {
-  let bestUrl: string | null = null;
-  let bestScore = -1;
+export function pickBestSrcsetUrl(
+  srcset: string,
+  targetWidth = 1600
+): string | null {
+  const wEntries: Array<{ url: string; width: number }> = [];
+  const xEntries: Array<{ url: string; density: number }> = [];
 
   for (const entry of srcset.split(',')) {
     const parts = entry.trim().split(/\s+/);
     const candidate = parts[0];
     if (!candidate) continue;
     const descriptor = parts[1] ?? '';
-    let score = 0;
+
     if (descriptor.endsWith('w')) {
-      score = parseFloat(descriptor.slice(0, -1)) || 0;
+      const width = parseFloat(descriptor.slice(0, -1));
+      if (Number.isFinite(width) && width > 0) {
+        wEntries.push({ url: candidate, width });
+      }
     } else if (descriptor.endsWith('x')) {
-      score = (parseFloat(descriptor.slice(0, -1)) || 1) * 1000;
-    }
-    if (score >= bestScore) {
-      bestScore = score;
-      bestUrl = candidate;
+      const density = parseFloat(descriptor.slice(0, -1));
+      if (Number.isFinite(density) && density > 0) {
+        xEntries.push({ url: candidate, density });
+      }
+    } else {
+      xEntries.push({ url: candidate, density: 1 });
     }
   }
-  return bestUrl;
+
+  if (wEntries.length > 0) {
+    const largeEnough = wEntries.filter((e) => e.width >= targetWidth);
+    if (largeEnough.length > 0) {
+      return largeEnough.reduce((best, cur) =>
+        cur.width < best.width ? cur : best
+      ).url;
+    }
+    return wEntries.reduce((best, cur) =>
+      cur.width > best.width ? cur : best
+    ).url;
+  }
+
+  if (xEntries.length > 0) {
+    const highEnough = xEntries.filter((e) => e.density >= 2);
+    if (highEnough.length > 0) {
+      return highEnough.reduce((best, cur) =>
+        cur.density < best.density ? cur : best
+      ).url;
+    }
+    return xEntries.reduce((best, cur) =>
+      cur.density > best.density ? cur : best
+    ).url;
+  }
+
+  return null;
 }
 
 function normalizeText(raw: string): string {
@@ -593,6 +627,67 @@ function isProductType(rawType: unknown): boolean {
   );
 }
 
+function parseScrapedPrice(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 && raw <= 1000000
+      ? Math.round(raw * 100) / 100
+      : null;
+  }
+  if (typeof raw !== 'string') return null;
+
+  const cleaned = raw
+    .trim()
+    .replace(/^[€$£¥₩₹\s]+|[€$£¥₩₹\s]+$/g, '');
+  if (!cleaned) return null;
+
+  let normalizedNum: number | null = null;
+  if (/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+    normalizedNum = Number(cleaned);
+  } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
+    normalizedNum = Number(cleaned.replace(',', '.'));
+  } else if (/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(cleaned)) {
+    normalizedNum = Number(cleaned.replace(/,/g, ''));
+  } else if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleaned)) {
+    normalizedNum = Number(cleaned.replace(/\./g, '').replace(',', '.'));
+  }
+
+  if (
+    normalizedNum !== null &&
+    Number.isFinite(normalizedNum) &&
+    normalizedNum > 0 &&
+    normalizedNum <= 1000000
+  ) {
+    return Math.round(normalizedNum * 100) / 100;
+  }
+  return null;
+}
+
+function extractPriceFromJsonLdOffers(offers: unknown): number | null {
+  if (!offers) return null;
+  if (Array.isArray(offers)) {
+    for (const item of offers) {
+      const found = extractPriceFromJsonLdOffers(item);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (typeof offers === 'object') {
+    const obj = offers as Record<string, unknown>;
+    const direct =
+      parseScrapedPrice(obj.price) ?? parseScrapedPrice(obj.lowPrice);
+    if (direct !== null) return direct;
+    if (obj.priceSpecification) {
+      const specPrice = extractPriceFromJsonLdOffers(obj.priceSpecification);
+      if (specPrice !== null) return specPrice;
+    }
+    if (obj.offers) {
+      const nested = extractPriceFromJsonLdOffers(obj.offers);
+      if (nested !== null) return nested;
+    }
+  }
+  return null;
+}
+
 /** Extracts structured JSON-LD, OpenGraph, candidate product images, and clean text from HTML. */
 export function extractProductFromHtml(
   html: string,
@@ -607,6 +702,7 @@ export function extractProductFromHtml(
   let description: string | null = null;
   let material: string | null = null;
   let category: string | null = null;
+  let price: number | null = null;
   const colorSet = new Set<string>();
 
   // 1. JSON-LD blocks
@@ -637,6 +733,9 @@ export function extractProductFromHtml(
       }
       if (!category && typeof node.category === 'string') {
         category = normalizeText(node.category);
+      }
+      if (price === null) {
+        price = extractPriceFromJsonLdOffers(node.offers);
       }
       if (!brand) {
         if (typeof node.brand === 'string') {
@@ -669,6 +768,9 @@ export function extractProductFromHtml(
       for (const variant of variants) {
         if (!variant || typeof variant !== 'object') continue;
         const vObj = variant as Record<string, unknown>;
+        if (price === null && vObj.offers) {
+          price = extractPriceFromJsonLdOffers(vObj.offers);
+        }
         const vColor =
           typeof vObj.color === 'string'
             ? normalizeText(vObj.color)
@@ -695,6 +797,9 @@ export function extractProductFromHtml(
   const ogDesc = $('meta[property="og:description"]').attr('content');
   const ogSite = $('meta[property="og:site_name"]').attr('content');
   const metaDesc = $('meta[name="description"]').attr('content');
+  const metaPrice =
+    $('meta[property="product:price:amount"]').attr('content') ||
+    $('meta[property="og:price:amount"]').attr('content');
   const h1Text = normalizeText($('h1').first().text());
   const docTitle = normalizeText($('title').first().text());
 
@@ -707,6 +812,9 @@ export function extractProductFromHtml(
   if (!description) {
     const rawDesc = ogDesc || metaDesc || '';
     description = rawDesc ? normalizeText(rawDesc) : null;
+  }
+  if (price === null && metaPrice) {
+    price = parseScrapedPrice(metaPrice);
   }
 
   for (const selector of [
@@ -760,8 +868,8 @@ export function extractProductFromHtml(
     });
   });
 
-  // 4. Clean visible text
-  const $body = $('body').clone();
+  // 4. Clean visible text (safe to mutate $('body') directly since step 4 is final)
+  const $body = $('body');
   $body
     .find(
       'script, style, noscript, svg, iframe, nav, footer, header, [aria-hidden="true"]'
@@ -776,6 +884,7 @@ export function extractProductFromHtml(
     description,
     material,
     category,
+    price,
     colors: Array.from(colorSet).slice(0, 12),
     cleanedText,
     candidateImages: dedupeAndRankImages(candidates, colorHint),
@@ -789,10 +898,13 @@ interface ShopifyProductJson {
   type?: string;
   description?: string;
   tags?: string[];
+  price?: number | string;
+  price_min?: number | string;
   images?: string[];
   options?: Array<{ name?: string; position?: number; values?: string[] }>;
   variants?: Array<{
     title?: string;
+    price?: number | string;
     option1?: string | null;
     option2?: string | null;
     option3?: string | null;
@@ -800,14 +912,28 @@ interface ShopifyProductJson {
   }>;
 }
 
+function parseShopifyPrice(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    if (Number.isInteger(raw) && raw > 0 && raw <= 100000000) {
+      return Math.round(raw) / 100;
+    }
+    return parseScrapedPrice(raw);
+  }
+  if (typeof raw === 'string') {
+    return parseScrapedPrice(raw);
+  }
+  return null;
+}
+
 async function tryFetchShopifyProductJson(
   pageUrl: string,
-  htmlHint: string
+  looksShopifyHint: boolean
 ): Promise<{
   title: string | null;
   brand: string | null;
   description: string | null;
   category: string | null;
+  price: number | null;
   tags: string[];
   colors: string[];
   images: ScrapedCandidateImage[];
@@ -823,8 +949,7 @@ async function tryFetchShopifyProductJson(
   if (!match?.[1]) return null;
 
   const looksShopify =
-    /cdn\.shopify\.com|Shopify\.theme|shopify-section/i.test(htmlHint) ||
-    parsed.pathname.includes('/products/');
+    looksShopifyHint || parsed.pathname.includes('/products/');
   if (!looksShopify) return null;
 
   const jsonUrl = `${parsed.origin}/products/${match[1].replace(/\.js(on)?$/i, '')}.js`;
@@ -876,11 +1001,17 @@ async function tryFetchShopifyProductJson(
       }
     }
 
+    const shopifyPrice =
+      parseShopifyPrice(data.price) ??
+      parseShopifyPrice(data.price_min) ??
+      parseShopifyPrice(data.variants?.[0]?.price);
+
     return {
       title: data.title ? normalizeText(data.title) : null,
       brand: data.vendor ? normalizeText(data.vendor) : null,
       description: data.description ? stripHtmlTags(data.description) : null,
       category: data.type ? normalizeText(data.type) : null,
+      price: shopifyPrice,
       tags: Array.isArray(data.tags) ? data.tags.slice(0, 15) : [],
       colors: Array.from(colors).slice(0, 12),
       images,
@@ -890,11 +1021,14 @@ async function tryFetchShopifyProductJson(
   }
 }
 
-/** Fetches and parses a product page URL, throwing ProductScrapeError on blocks or network issues. */
-export async function scrapeProductPage(
+async function fetchAndExtractProductHtml(
   url: string,
   colorHint?: string
-): Promise<ScrapedProductPage> {
+): Promise<{
+  finalUrl: string;
+  extracted: ScrapedProductPage;
+  looksShopifyHint: boolean;
+}> {
   const res = await safeFetch(url, {
     accept:
       'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -921,15 +1055,34 @@ export async function scrapeProductPage(
     );
   }
 
-  const shopify = await tryFetchShopifyProductJson(res.url, html);
+  const looksShopifyHint =
+    /cdn\.shopify\.com|Shopify\.theme|shopify-section/i.test(html);
+
+  return {
+    finalUrl: res.url,
+    extracted,
+    looksShopifyHint,
+  };
+}
+
+/** Fetches and parses a product page URL, throwing ProductScrapeError on blocks or network issues. */
+export async function scrapeProductPage(
+  url: string,
+  colorHint?: string
+): Promise<ScrapedProductPage> {
+  const { finalUrl, extracted, looksShopifyHint } =
+    await fetchAndExtractProductHtml(url, colorHint);
+
+  const shopify = await tryFetchShopifyProductJson(finalUrl, looksShopifyHint);
   if (shopify) {
     return {
-      url: res.url,
+      url: finalUrl,
       title: shopify.title || extracted.title,
       brand: shopify.brand || extracted.brand,
       description: shopify.description || extracted.description,
       material: extracted.material,
       category: shopify.category || extracted.category,
+      price: extracted.price ?? shopify.price ?? null,
       colors: Array.from(new Set([...shopify.colors, ...extracted.colors])).slice(
         0,
         12
@@ -967,7 +1120,7 @@ export async function fetchRemoteImageBuffer(
   }
 
   try {
-    const meta = await sharp(res.buffer).metadata();
+    const meta = await sharp(res.buffer, SHARP_SCRAPE_INPUT_OPTIONS).metadata();
     if (!meta.width || !meta.height || meta.width < 60 || meta.height < 60) {
       throw new ProductScrapeError(
         'INVALID_IMAGE',
@@ -985,12 +1138,44 @@ export async function fetchRemoteImageBuffer(
   return { url: res.url, buffer: res.buffer };
 }
 
+/** Decodes a candidate buffer once into a vision JPEG and derives a small WebP thumbnail from it. */
+export async function processCandidatePreview(buffer: Buffer): Promise<{
+  vision: { mime: string; data: string };
+  thumb: { mime: string; data: string };
+}> {
+  const visionBuffer = await sharp(buffer, SHARP_SCRAPE_INPUT_OPTIONS)
+    .rotate()
+    .resize({
+      width: 512,
+      height: 640,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .jpeg({ quality: 82 })
+    .toBuffer();
+
+  const thumbBuffer = await sharp(visionBuffer, SHARP_SCRAPE_INPUT_OPTIONS)
+    .resize({
+      width: 240,
+      height: 300,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .webp({ quality: 80 })
+    .toBuffer();
+
+  return {
+    vision: { mime: 'image/jpeg', data: visionBuffer.toString('base64') },
+    thumb: { mime: 'image/webp', data: thumbBuffer.toString('base64') },
+  };
+}
+
 /** Converts an image buffer into a resized WebP (for UI/upload) or JPEG (for LLM vision). */
 export async function processImageBuffer(
   buffer: Buffer,
   variant: 'full' | 'thumb' | 'vision'
 ): Promise<{ mime: string; data: string }> {
-  const pipeline = sharp(buffer).rotate();
+  const pipeline = sharp(buffer, SHARP_SCRAPE_INPUT_OPTIONS).rotate();
   if (variant === 'full') {
     const out = await pipeline
       .resize({

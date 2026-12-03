@@ -34,6 +34,7 @@ export function exportWardrobeBackup(options?: {
   const backupGarments: BackupGarment[] = garments.map((g) => ({
     id: g.id,
     name: g.name,
+    brand: g.brand,
     category: g.category,
     silhouette: g.silhouette,
     fabric: g.fabric,
@@ -42,6 +43,9 @@ export function exportWardrobeBackup(options?: {
     colors: g.colors,
     size: g.size,
     store_url: g.store_url,
+    purchase_date: g.purchase_date,
+    purchase_price: g.purchase_price,
+    condition: g.condition,
     wear_count: g.wear_count,
     wears_since_wash: g.wears_since_wash,
     max_wears_before_wash: g.max_wears_before_wash,
@@ -71,6 +75,7 @@ export function exportWardrobeBackup(options?: {
 interface PreparedGarment {
   id: string;
   name: string;
+  brand: string | null;
   category: BackupGarment['category'];
   silhouette: BackupGarment['silhouette'];
   fabric: string;
@@ -79,6 +84,9 @@ interface PreparedGarment {
   colors: string[];
   size: string | null;
   store_url: string | null;
+  purchase_date: string | null;
+  purchase_price: number | null;
+  condition: BackupGarment['condition'];
   image_path: string | null;
   thumb_path: string | null;
   wear_count: number;
@@ -139,8 +147,15 @@ export async function importWardrobeBackup(
       .map((c) => c.trim())
       .filter(Boolean)
       .slice(0, 8);
+    const brand = g.brand?.trim() ? g.brand.trim() : null;
     const size = g.size?.trim() ? g.size.trim() : null;
     const storeUrl = g.store_url?.trim() ? g.store_url.trim() : null;
+    const purchaseDate = g.purchase_date ?? null;
+    const purchasePrice =
+      g.purchase_price !== null && g.purchase_price !== undefined
+        ? g.purchase_price
+        : null;
+    const condition = g.condition ?? null;
     const notes = g.notes?.trim() ? g.notes.trim() : null;
     const description = g.description?.trim() ? g.description.trim() : null;
     const createdAt = g.created_at ?? now;
@@ -164,6 +179,7 @@ export async function importWardrobeBackup(
     preparedGarments.push({
       id,
       name: g.name,
+      brand,
       category: normalizeGarmentCategory(g.category),
       silhouette: g.silhouette,
       fabric: g.fabric,
@@ -172,6 +188,9 @@ export async function importWardrobeBackup(
       colors,
       size,
       store_url: storeUrl,
+      purchase_date: purchaseDate,
+      purchase_price: purchasePrice,
+      condition,
       image_path: imagePath,
       thumb_path: thumbPath,
       wear_count: g.wear_count,
@@ -205,17 +224,19 @@ export async function importWardrobeBackup(
 
     const insertGarmentStmt = db.prepare(
       `INSERT INTO garments (
-        id, name, category, silhouette, fabric, warmth, weather_sensitive,
-        colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
+        id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
+        colors, size, store_url, purchase_date, purchase_price, condition,
+        image_path, thumb_path, wear_count, wears_since_wash,
         max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
         notes, description, archived, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const g of preparedGarments) {
       insertGarmentStmt.run(
         g.id,
         g.name,
+        g.brand,
         g.category,
         g.silhouette,
         g.fabric,
@@ -224,6 +245,9 @@ export async function importWardrobeBackup(
         JSON.stringify(g.colors),
         g.size,
         g.store_url,
+        g.purchase_date,
+        g.purchase_price,
+        g.condition ?? null,
         g.image_path,
         g.thumb_path,
         g.wear_count,

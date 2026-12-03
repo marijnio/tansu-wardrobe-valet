@@ -13,6 +13,7 @@ test('buildLocalFallbackDraft applies user color & size overrides and garment he
       description: 'Boxy cropped workwear jacket with copper rivets and twin chest pockets.',
       material: null,
       category: null,
+      price: 220,
       colors: ['black', 'indigo'],
       cleanedText: '100% cotton 14oz raw selvedge denim. Made in Okayama.',
       candidateImages: [],
@@ -24,6 +25,8 @@ test('buildLocalFallbackDraft applies user color & size overrides and garment he
   });
 
   assert.equal(draft.name, '14oz Japanese Selvedge Denim Chore Jacket');
+  assert.equal(draft.brand, 'Kuro');
+  assert.equal(draft.purchase_price, 220);
   assert.equal(draft.category, 'jackets');
   assert.equal(draft.silhouette, 'boxy');
   assert.equal(draft.weather_sensitive, true);
@@ -43,6 +46,7 @@ test('buildLocalFallbackDraft works from raw pasted text when no URL was scraped
       description: null,
       material: null,
       category: null,
+      price: null,
       colors: [],
       cleanedText:
         'Merino Wool Ribbed Knit Cardigan — 100% merino wool heavyweight knitwear with horn buttons and relaxed drape.',
@@ -55,6 +59,8 @@ test('buildLocalFallbackDraft works from raw pasted text when no URL was scraped
   });
 
   assert.equal(draft.name, 'Merino Wool Ribbed Knit Cardigan');
+  assert.equal(draft.brand, null);
+  assert.equal(draft.purchase_price, null);
   assert.equal(draft.category, 'sweaters');
   assert.equal(draft.silhouette, 'relaxed');
   assert.equal(draft.fabric, '100% merino wool');
@@ -63,7 +69,7 @@ test('buildLocalFallbackDraft works from raw pasted text when no URL was scraped
   assert.equal(draft.store_url, null);
 });
 
-test('migrateGarmentColumns adds size, store_url, and description idempotently without losing legacy rows', () => {
+test('migrateGarmentColumns adds size, store_url, description, brand, purchase_date, purchase_price, and condition idempotently without losing legacy rows', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE garments (
@@ -106,13 +112,23 @@ test('migrateGarmentColumns adds size, store_url, and description idempotently w
   assert.ok(colNames.has('size'));
   assert.ok(colNames.has('store_url'));
   assert.ok(colNames.has('description'));
+  assert.ok(colNames.has('brand'));
+  assert.ok(colNames.has('purchase_date'));
+  assert.ok(colNames.has('purchase_price'));
+  assert.ok(colNames.has('condition'));
 
   const row = db
-    .prepare('SELECT id, name, size, store_url, description FROM garments WHERE id = ?')
+    .prepare(
+      'SELECT id, name, brand, size, store_url, purchase_date, purchase_price, condition, description FROM garments WHERE id = ?'
+    )
     .get('g-1') as Record<string, unknown>;
   assert.equal(row.name, 'Legacy Tee');
+  assert.equal(row.brand, null);
   assert.equal(row.size, null);
   assert.equal(row.store_url, null);
+  assert.equal(row.purchase_date, null);
+  assert.equal(row.purchase_price, null);
+  assert.equal(row.condition, null);
   assert.equal(row.description, null);
 
   db.close();
@@ -175,6 +191,15 @@ test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy cat
   migrateGarmentCategories(db);
   // Idempotent on second run
   migrateGarmentCategories(db);
+
+  const cols = db
+    .prepare('PRAGMA table_info(garments)')
+    .all() as Array<{ name: string }>;
+  const colNames = new Set(cols.map((c) => c.name));
+  assert.ok(colNames.has('brand'));
+  assert.ok(colNames.has('purchase_date'));
+  assert.ok(colNames.has('purchase_price'));
+  assert.ok(colNames.has('condition'));
 
   const rows = db
     .prepare('SELECT id, category FROM garments ORDER BY id')

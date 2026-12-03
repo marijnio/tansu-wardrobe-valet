@@ -10,10 +10,13 @@ import {
   Search,
 } from 'lucide-react';
 import {
+  GARMENT_SORT_OPTIONS,
   getActiveCategories,
   getCategoryLabel,
+  sortGarments,
   type CategoryOption,
   type Garment,
+  type GarmentSortOption,
 } from '@tansu/shared';
 import { api } from '../api/client';
 import { GarmentCard } from '../components/GarmentCard';
@@ -29,6 +32,7 @@ type ViewMode = 'grid' | 'list';
 
 const VIEW_MODE_STORAGE_KEY = 'tansu.closet.viewMode';
 const GROUP_BY_CATEGORY_STORAGE_KEY = 'tansu.closet.groupByCategory';
+const SORT_BY_STORAGE_KEY = 'tansu.closet.sortBy';
 
 function readStoredViewMode(): ViewMode {
   try {
@@ -47,12 +51,25 @@ function readStoredGroupByCategory(): boolean {
   }
 }
 
+function readStoredSortBy(): GarmentSortOption {
+  try {
+    const val = window.localStorage.getItem(SORT_BY_STORAGE_KEY);
+    if (val && (GARMENT_SORT_OPTIONS as readonly string[]).includes(val)) {
+      return val as GarmentSortOption;
+    }
+    return 'created_desc';
+  } catch {
+    return 'created_desc';
+  }
+}
+
 export function ClosetLedger() {
   const { activeValet, settings, refreshCareBadge, showToast } = useValet();
   const [garments, setGarments] = useState<Garment[]>([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState('all');
   const [filterMode, setFilterMode] = useState('all');
+  const [sortBy, setSortBy] = useState<GarmentSortOption>(readStoredSortBy);
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>(readStoredViewMode);
   const [groupByCategory, setGroupByCategory] = useState<boolean>(
@@ -66,6 +83,15 @@ export function ClosetLedger() {
   );
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
+
+  const handleChangeSortBy = (nextSort: GarmentSortOption) => {
+    setSortBy(nextSort);
+    try {
+      window.localStorage.setItem(SORT_BY_STORAGE_KEY, nextSort);
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   const handleChangeViewMode = (mode: ViewMode) => {
     setViewMode(mode);
@@ -163,9 +189,12 @@ export function ClosetLedger() {
   }, [garments]);
 
   const visibleGarments = useMemo(() => {
-    if (category === 'all') return garments;
-    return garments.filter((g) => g.category === category);
-  }, [category, garments]);
+    const filtered =
+      category === 'all'
+        ? garments
+        : garments.filter((g) => g.category === category);
+    return sortGarments(filtered, sortBy);
+  }, [category, garments, sortBy]);
 
   const groupedSections = useMemo(() => {
     if (!groupByCategory) return [];
@@ -264,6 +293,7 @@ export function ClosetLedger() {
               togglingLaundry={togglingIds.has(g.id)}
               customCategories={settings?.custom_categories}
               hideCategoryBadge={hideCategoryBadge}
+              currency={settings?.currency ?? 'EUR'}
             />
           ))}
         </div>
@@ -281,6 +311,7 @@ export function ClosetLedger() {
             togglingLaundry={togglingIds.has(g.id)}
             customCategories={settings?.custom_categories}
             hideCategoryBadge={hideCategoryBadge}
+            currency={settings?.currency ?? 'EUR'}
           />
         ))}
       </div>
@@ -328,7 +359,7 @@ export function ClosetLedger() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, size, fabric, color..."
+              placeholder="Search name, brand, size, fabric, color..."
               className="tansu-input block pl-9 pr-3.5 py-2 text-sm"
             />
           </div>
@@ -338,13 +369,30 @@ export function ClosetLedger() {
               value={filterMode}
               onChange={(e) => setFilterMode(e.target.value)}
               aria-label="Filter by status"
-              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-44 px-3.5 py-2 text-xs font-medium"
+              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-40 px-3.5 py-2 text-xs font-medium"
             >
               <option value="all">All statuses</option>
               <option value="clean">Clean only</option>
               <option value="needs_wash">Needs wash</option>
               <option value="overworn">Needs rest</option>
               <option value="dust_collector">Unworn pieces</option>
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) =>
+                handleChangeSortBy(e.target.value as GarmentSortOption)
+              }
+              aria-label="Sort pieces"
+              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-48 px-3.5 py-2 text-xs font-medium"
+            >
+              <option value="created_desc">Newest added</option>
+              <option value="purchase_date_desc">Purchase date: Newest</option>
+              <option value="purchase_date_asc">Purchase date: Oldest</option>
+              <option value="wears_desc">Wears: Most worn</option>
+              <option value="wears_asc">Wears: Least worn</option>
+              <option value="cpw_desc">Cost / wear: Highest</option>
+              <option value="cpw_asc">Cost / wear: Lowest</option>
             </select>
 
             <button

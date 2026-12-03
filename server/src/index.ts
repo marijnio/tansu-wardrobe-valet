@@ -3,6 +3,7 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import './services/sharpConfig.js';
 import { config } from './config.js';
 import { getDb } from './db/index.js';
 import { authMiddleware } from './middleware/auth.js';

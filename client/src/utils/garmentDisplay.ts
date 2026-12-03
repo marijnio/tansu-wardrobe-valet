@@ -1,3 +1,5 @@
+import { CURRENCY_OPTIONS, type CurrencyCode } from '@tansu/shared';
+
 export const COLOR_MAP: Record<string, string> = {
   black: '#1A1A1A',
   'faded black': '#3A3A3A',
@@ -53,3 +55,80 @@ export function parseSafeStoreLink(
     return null;
   }
 }
+
+export function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseLocalIsoDate(
+  iso: string | null | undefined
+): Date | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [yStr, mStr, dStr] = iso.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(y, m - 1, d);
+  if (
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== m - 1 ||
+    dt.getDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
+
+export function formatPurchaseDateShort(
+  iso: string | null | undefined
+): string | null {
+  const dt = parseLocalIsoDate(iso);
+  if (!dt) return null;
+  return dt.toLocaleDateString(undefined, {
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function formatPurchaseDateFull(
+  iso: string | null | undefined
+): string | null {
+  const dt = parseLocalIsoDate(iso);
+  if (!dt) return null;
+  return dt.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function getCurrencySymbol(
+  currency: CurrencyCode | null | undefined
+): string {
+  const found = CURRENCY_OPTIONS.find((opt) => opt.code === currency);
+  return found?.symbol ?? '€';
+}
+
+export function formatPrice(
+  amount: number,
+  currency?: CurrencyCode | null
+): string {
+  const code: CurrencyCode = currency ?? 'EUR';
+  const isWhole = code === 'JPY' || Number.isInteger(amount);
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: isWhole ? 0 : 2,
+      maximumFractionDigits: code === 'JPY' ? 0 : 2,
+    }).format(amount);
+  } catch {
+    const sym = getCurrencySymbol(code);
+    return `${sym}${isWhole ? Math.round(amount) : amount.toFixed(2)}`;
+  }
+}
+

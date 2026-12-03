@@ -25,7 +25,9 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/data \
-    TRUST_PROXY=true
+    TRUST_PROXY=true \
+    MALLOC_ARENA_MAX=2 \
+    NODE_OPTIONS="--max-old-space-size=512"
 
 LABEL org.opencontainers.image.source="https://github.com/marijnio/tansu-wardrobe-valet" \
       org.opencontainers.image.description="Tansu — Self-hosted AI capsule wardrobe manager with manga-styled wardrobe valets"

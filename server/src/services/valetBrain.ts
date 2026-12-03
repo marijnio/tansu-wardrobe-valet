@@ -20,6 +20,7 @@ function summarizeInventoryForLlm(garments: Garment[]) {
   return garments.map((g) => ({
     id: g.id,
     name: g.name,
+    ...(g.brand ? { brand: g.brand } : {}),
     category: g.category,
     silhouette: g.silhouette,
     fabric: g.fabric,
@@ -27,6 +28,9 @@ function summarizeInventoryForLlm(garments: Garment[]) {
     weather_sensitive: g.weather_sensitive,
     colors: g.colors,
     size: g.size,
+    ...(g.purchase_date ? { purchase_date: g.purchase_date } : {}),
+    ...(g.purchase_price !== null ? { purchase_price: g.purchase_price } : {}),
+    ...(g.condition ? { condition: g.condition } : {}),
     ...(g.description ? { description: g.description } : {}),
     laundry_status: g.laundry_status,
     wear_count: g.wear_count,

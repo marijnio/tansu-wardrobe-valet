@@ -17,9 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CURRENCY_OPTIONS,
   DEFAULT_GARMENT_CATEGORIES,
   getActiveCategories,
   slugifyCategoryLabel,
+  type CurrencyCode,
   type CustomCategory,
   type GeocodingResult,
   type TempUnit,
@@ -57,6 +59,9 @@ export function Settings() {
   const [cityQuery, setCityQuery] = useState(settings?.location_name ?? '');
   const [matches, setMatches] = useState<GeocodingResult[]>([]);
   const [tempUnit, setTempUnit] = useState<TempUnit>(settings?.temp_unit ?? 'C');
+  const [currency, setCurrency] = useState<CurrencyCode>(
+    settings?.currency ?? 'EUR'
+  );
   const [overwornWindow, setOverwornWindow] = useState(
     settings?.overworn_days_window ?? 7
   );
@@ -106,6 +111,7 @@ export function Settings() {
     if (!settings) return;
     setCityQuery(settings.location_name);
     setTempUnit(settings.temp_unit);
+    setCurrency(settings.currency ?? 'EUR');
     setOverwornWindow(settings.overworn_days_window);
     setOverwornThreshold(settings.overworn_threshold);
     setDustDays(settings.dust_collector_days);
@@ -140,6 +146,7 @@ export function Settings() {
     e.preventDefault();
     await updateAppSettings({
       temp_unit: tempUnit,
+      currency,
       overworn_days_window: overwornWindow,
       overworn_threshold: overwornThreshold,
       dust_collector_days: dustDays,
@@ -538,7 +545,7 @@ export function Settings() {
       >
         <h2 className="text-base font-semibold m-0">Weather & rotation rules</h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
           <div className="sm:col-span-2 relative">
             <label className="block text-xs font-medium text-muted mb-1">
               Weather location (Open-Meteo)
@@ -582,6 +589,23 @@ export function Settings() {
             >
               <option value="C">Celsius (°C)</option>
               <option value="F">Fahrenheit (°F)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-muted mb-1">
+              Currency
+            </label>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+              className="tansu-input px-3 py-2 text-sm"
+            >
+              {CURRENCY_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
         </div>

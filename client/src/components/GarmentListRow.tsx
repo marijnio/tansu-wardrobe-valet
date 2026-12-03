@@ -8,9 +8,19 @@ import {
   Check,
   ExternalLink,
 } from 'lucide-react';
-import { getCategoryLabel, type CustomCategory, type Garment } from '@tansu/shared';
+import {
+  computeCostPerWear,
+  getCategoryLabel,
+  getConditionLabel,
+  type CurrencyCode,
+  type CustomCategory,
+  type Garment,
+} from '@tansu/shared';
 import {
   capitalize,
+  formatPrice,
+  formatPurchaseDateFull,
+  formatPurchaseDateShort,
   parseSafeStoreLink,
   swatchHex,
 } from '../utils/garmentDisplay';
@@ -22,6 +32,7 @@ interface GarmentListRowProps {
   togglingLaundry?: boolean;
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
+  currency?: CurrencyCode;
 }
 
 export function GarmentListRow({
@@ -31,10 +42,15 @@ export function GarmentListRow({
   togglingLaundry = false,
   customCategories,
   hideCategoryBadge = false,
+  currency = 'EUR',
 }: GarmentListRowProps) {
   const isWash = garment.laundry_status === 'needs_wash';
   const storeLink = parseSafeStoreLink(garment.store_url);
   const categoryLabel = getCategoryLabel(garment.category, customCategories);
+  const conditionLabel = getConditionLabel(garment.condition);
+  const boughtShort = formatPurchaseDateShort(garment.purchase_date);
+  const boughtFull = formatPurchaseDateFull(garment.purchase_date);
+  const cpw = computeCostPerWear(garment.purchase_price, garment.wear_count);
   const primarySwatch = garment.colors[0]
     ? swatchHex(garment.colors[0])
     : '#EAE8E1';
@@ -120,11 +136,38 @@ export function GarmentListRow({
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted mt-0.5">
             <span className="truncate">
+              {garment.brand ? `${garment.brand} · ` : ''}
               {capitalize(garment.silhouette)} · {garment.fabric}
             </span>
             {garment.size && (
               <span className="font-medium text-[var(--ink)]/80 shrink-0">
                 · Size {garment.size}
+              </span>
+            )}
+            {conditionLabel && (
+              <span className="shrink-0">· {conditionLabel}</span>
+            )}
+            {boughtShort && (
+              <span
+                className="shrink-0 tabular-nums"
+                title={boughtFull ? `Bought ${boughtFull}` : undefined}
+              >
+                · Bought {boughtShort}
+              </span>
+            )}
+            {garment.purchase_price !== null && (
+              <span
+                className="shrink-0 tabular-nums"
+                title={
+                  cpw !== null
+                    ? `Paid ${formatPrice(garment.purchase_price, currency)} · ${garment.wear_count} wears`
+                    : `Purchase price ${formatPrice(garment.purchase_price, currency)} · Not worn yet`
+                }
+              >
+                ·{' '}
+                {cpw !== null
+                  ? `${formatPrice(cpw, currency)}/wear`
+                  : formatPrice(garment.purchase_price, currency)}
               </span>
             )}
             {garment.colors.length > 0 && (
@@ -204,3 +247,4 @@ export function GarmentListRow({
     </article>
   );
 }
+

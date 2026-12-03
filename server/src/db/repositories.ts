@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  CURRENCY_CODES,
   normalizeGarmentCategory,
   type AppSettings,
   type AvatarState,
@@ -8,9 +9,11 @@ import {
   type ChatMode,
   type ChatSession,
   type CreateGarmentInput,
+  type CurrencyCode,
   type CustomCategory,
   type DailyPullResponse,
   type Garment,
+  type GarmentCondition,
   type OutfitLog,
   type OutfitRecommendation,
   type TempUnit,
@@ -33,12 +36,20 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 }
 
 function mapSettingsRow(row: Row): AppSettings {
+  const rawCurrency = String(row.currency ?? 'EUR');
+  const currency: CurrencyCode = (CURRENCY_CODES as readonly string[]).includes(
+    rawCurrency
+  )
+    ? (rawCurrency as CurrencyCode)
+    : 'EUR';
+
   return {
     primary_valet_id: (row.primary_valet_id as string | null) ?? null,
     location_name: String(row.location_name ?? 'Tokyo, Japan'),
     latitude: Number(row.latitude ?? 35.6762),
     longitude: Number(row.longitude ?? 139.6503),
     temp_unit: (row.temp_unit === 'F' ? 'F' : 'C') as TempUnit,
+    currency,
     overworn_days_window: Number(row.overworn_days_window ?? 7),
     overworn_threshold: Number(row.overworn_threshold ?? 3),
     dust_collector_days: Number(row.dust_collector_days ?? 30),
@@ -51,9 +62,15 @@ function mapSettingsRow(row: Row): AppSettings {
 }
 
 export function mapGarmentRow(row: Row): Garment {
+  const parsedPrice =
+    row.purchase_price !== null && row.purchase_price !== undefined
+      ? Number(row.purchase_price)
+      : null;
+
   return {
     id: String(row.id),
     name: String(row.name),
+    brand: (row.brand as string | null) ?? null,
     category: normalizeGarmentCategory(String(row.category)),
     silhouette: row.silhouette as Garment['silhouette'],
     fabric: String(row.fabric),
@@ -62,6 +79,10 @@ export function mapGarmentRow(row: Row): Garment {
     colors: safeJsonParse<string[]>(row.colors, []),
     size: (row.size as string | null) ?? null,
     store_url: (row.store_url as string | null) ?? null,
+    purchase_date: (row.purchase_date as string | null) ?? null,
+    purchase_price:
+      parsedPrice !== null && Number.isFinite(parsedPrice) ? parsedPrice : null,
+    condition: (row.condition as GarmentCondition | null) ?? null,
     image_path: (row.image_path as string | null) ?? null,
     thumb_path: (row.thumb_path as string | null) ?? null,
     wear_count: Number(row.wear_count ?? 0),
@@ -102,6 +123,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       latitude = ?,
       longitude = ?,
       temp_unit = ?,
+      currency = ?,
       overworn_days_window = ?,
       overworn_threshold = ?,
       dust_collector_days = ?,
@@ -117,6 +139,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     next.latitude,
     next.longitude,
     next.temp_unit,
+    next.currency,
     next.overworn_days_window,
     next.overworn_threshold,
     next.dust_collector_days,
@@ -177,14 +200,16 @@ export function createGarment(
 
   db.prepare(
     `INSERT INTO garments (
-      id, name, category, silhouette, fabric, warmth, weather_sensitive,
-      colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
+      id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
+      colors, size, store_url, purchase_date, purchase_price, condition,
+      image_path, thumb_path, wear_count, wears_since_wash,
       max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
       notes, description, archived, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
   ).run(
     id,
     input.name,
+    input.brand ?? null,
     normalizeGarmentCategory(input.category),
     input.silhouette,
     input.fabric,
@@ -193,6 +218,9 @@ export function createGarment(
     JSON.stringify(input.colors),
     input.size ?? null,
     input.store_url ?? null,
+    input.purchase_date ?? null,
+    input.purchase_price ?? null,
+    input.condition ?? null,
     extra?.image_path ?? null,
     extra?.thumb_path ?? null,
     extra?.wear_count ?? 0,
@@ -225,6 +253,7 @@ export function updateGarment(
   const now = new Date().toISOString();
   const next = {
     name: patch.name ?? existing.name,
+    brand: patch.brand !== undefined ? patch.brand : existing.brand,
     category:
       patch.category !== undefined
         ? normalizeGarmentCategory(patch.category)
@@ -240,6 +269,16 @@ export function updateGarment(
     size: patch.size !== undefined ? patch.size : existing.size,
     store_url:
       patch.store_url !== undefined ? patch.store_url : existing.store_url,
+    purchase_date:
+      patch.purchase_date !== undefined
+        ? patch.purchase_date
+        : existing.purchase_date,
+    purchase_price:
+      patch.purchase_price !== undefined
+        ? patch.purchase_price
+        : existing.purchase_price,
+    condition:
+      patch.condition !== undefined ? patch.condition : existing.condition,
     image_path:
       patch.image_path !== undefined ? patch.image_path : existing.image_path,
     thumb_path:
@@ -270,14 +309,17 @@ export function updateGarment(
 
   db.prepare(
     `UPDATE garments SET
-      name = ?, category = ?, silhouette = ?, fabric = ?, warmth = ?,
-      weather_sensitive = ?, colors = ?, size = ?, store_url = ?, image_path = ?, thumb_path = ?,
+      name = ?, brand = ?, category = ?, silhouette = ?, fabric = ?, warmth = ?,
+      weather_sensitive = ?, colors = ?, size = ?, store_url = ?,
+      purchase_date = ?, purchase_price = ?, condition = ?,
+      image_path = ?, thumb_path = ?,
       wear_count = ?, wears_since_wash = ?, max_wears_before_wash = ?,
       laundry_status = ?, last_washed_at = ?, notes = ?,
       description = ?, archived = ?, updated_at = ?
     WHERE id = ?`
   ).run(
     next.name,
+    next.brand,
     next.category,
     next.silhouette,
     next.fabric,
@@ -286,6 +328,9 @@ export function updateGarment(
     JSON.stringify(next.colors),
     next.size,
     next.store_url,
+    next.purchase_date,
+    next.purchase_price,
+    next.condition,
     next.image_path,
     next.thumb_path,
     next.wear_count,

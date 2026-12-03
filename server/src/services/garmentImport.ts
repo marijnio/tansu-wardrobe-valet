@@ -25,16 +25,19 @@ import {
   type LlmImageInput,
 } from './llm.js';
 import {
+  fetchRemoteImageAsWebp,
   fetchRemoteImageBuffer,
-  processImageBuffer,
+  processCandidatePreview,
   ProductScrapeError,
   scrapeProductPage,
   type ScrapedProductPage,
 } from './productScraper.js';
+import { SHARP_UPLOAD_INPUT_OPTIONS } from './sharpConfig.js';
 import { readGarmentImageForBackup } from './uploads.js';
 
 const ImportLlmOutputSchema = z.object({
   name: z.string().min(1),
+  brand: z.string().nullable().optional(),
   category: GarmentCategorySchema.default('t-shirts'),
   silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
   fabric: z.string().min(1),
@@ -55,7 +58,6 @@ interface PreparedCandidate {
   url: string;
   alt: string | null;
   variantColor: string | null;
-  buffer: Buffer;
   thumb: ScrapedImageAsset;
   vision: LlmImageInput;
 }
@@ -303,6 +305,7 @@ export function buildLocalFallbackDraft(params: {
 
   return {
     name,
+    brand: scraped.brand ? clampString(scraped.brand, 80) : null,
     category,
     silhouette,
     fabric,
@@ -314,6 +317,7 @@ export function buildLocalFallbackDraft(params: {
     description,
     notes: null,
     store_url: sourceUrl,
+    purchase_price: scraped.price ?? null,
   };
 }
 
@@ -324,21 +328,19 @@ async function prepareCandidateImages(
   const slice = scraped.candidateImages.slice(0, 6);
   if (slice.length === 0) return [];
 
-  const settled = await Promise.allSettled(
-    slice.map(async (candidate, idx): Promise<PreparedCandidate> => {
+  const prepared: PreparedCandidate[] = [];
+  for (let idx = 0; idx < slice.length; idx++) {
+    const candidate = slice[idx]!;
+    try {
       const { url: finalUrl, buffer } = await fetchRemoteImageBuffer(
         candidate.url,
         referer
       );
-      const [thumb, vision] = await Promise.all([
-        processImageBuffer(buffer, 'thumb'),
-        processImageBuffer(buffer, 'vision'),
-      ]);
-      return {
+      const { vision, thumb } = await processCandidatePreview(buffer);
+      prepared.push({
         url: finalUrl,
         alt: candidate.alt,
         variantColor: candidate.variantColor,
-        buffer,
         thumb: {
           url: finalUrl,
           mime: thumb.mime,
@@ -352,14 +354,9 @@ async function prepareCandidateImages(
             candidate.variantColor ? ` (variant: ${candidate.variantColor})` : ''
           }${candidate.alt ? ` — ${candidate.alt}` : ''}`,
         },
-      };
-    })
-  );
-
-  const prepared: PreparedCandidate[] = [];
-  for (const result of settled) {
-    if (result.status === 'fulfilled') {
-      prepared.push(result.value);
+      });
+    } catch {
+      // Skip invalid or unreachable candidate image
     }
   }
   return prepared;
@@ -391,6 +388,7 @@ export async function importGarmentFromUrl(
         description: null,
         material: null,
         category: null,
+        price: null,
         colors: [],
         shopifyTags: [],
         cleanedText: input.raw_text.trim().slice(0, 7000),
@@ -413,6 +411,7 @@ export async function importGarmentFromUrl(
       description: null,
       material: null,
       category: null,
+      price: null,
       colors: [],
       shopifyTags: [],
       cleanedText: pasted.slice(0, 7000),
@@ -444,7 +443,8 @@ Extract structured garment metadata from a scraped product page (and attached ca
 
 Output strictly valid JSON matching:
 {
-  "name": "Concise piece name (2-6 words, brand optional, <= 100 chars)",
+  "name": "Concise piece name without repeating the brand if brand is known (2-6 words, <= 100 chars)",
+  "brand": "Brand / maker name (<= 80 chars), or null if unknown",
   "category": "${categoryPipeList}",
   "silhouette": "boxy | cropped | wide | tailored | relaxed",
   "fabric": "Concise material & weight, e.g. '12oz organic duck canvas' or 'heavyweight merino wool' (<= 100 chars)",
@@ -545,6 +545,11 @@ Rules:
 
         draft = {
           name: clampString(parsed.name, 120),
+          brand: parsed.brand?.trim()
+            ? clampString(parsed.brand, 80)
+            : scraped.brand
+            ? clampString(scraped.brand, 80)
+            : null,
           category: finalCategory,
           silhouette: parsed.silhouette,
           fabric: clampString(parsed.fabric, 120),
@@ -556,6 +561,7 @@ Rules:
           description: clampString(parsed.description, 800),
           notes: parsed.notes?.trim() ? clampString(parsed.notes, 500) : null,
           store_url: sourceUrl,
+          purchase_price: scraped.price ?? null,
         };
 
         if (
@@ -601,7 +607,10 @@ Rules:
 
     for (const candidate of orderedCandidates) {
       try {
-        const fullEncoded = await processImageBuffer(candidate.buffer, 'full');
+        const fullEncoded = await fetchRemoteImageAsWebp(candidate.url, {
+          referer: scraped.url || sourceUrl || undefined,
+          variant: 'full',
+        });
         primaryImage = {
           url: candidate.url,
           mime: fullEncoded.mime,
@@ -613,6 +622,17 @@ Rules:
       } catch {
         // Try next candidate
       }
+    }
+
+    if (!primaryImage && orderedCandidates[0]) {
+      const fallback = orderedCandidates[0];
+      primaryImage = {
+        url: fallback.url,
+        mime: fallback.vision.mime,
+        data: fallback.vision.data,
+        alt: fallback.alt,
+      };
+      selectedImageUrl = fallback.url;
     }
   } else if (sourceUrl && !input.skip_images) {
     warnings.push(
@@ -633,7 +653,12 @@ Rules:
 function buildFallbackDescription(input: DraftGarmentDescriptionRequest): string {
   const parts: string[] = [];
   const colorStr = input.colors?.filter(Boolean).join(' / ');
-  const name = input.name?.trim() || 'Garment';
+  const rawName = input.name?.trim() || 'Garment';
+  const brand = input.brand?.trim() || '';
+  const name =
+    brand && !rawName.toLowerCase().includes(brand.toLowerCase())
+      ? `${brand} ${rawName}`
+      : rawName;
   const category = input.category
     ? getCategoryLabel(input.category).toLowerCase()
     : 'piece';
@@ -687,7 +712,7 @@ export async function draftGarmentDescription(
   let visionImage: LlmImageInput | undefined;
   if (imageBuffer && imageBuffer.length > 0) {
     try {
-      const resized = await sharp(imageBuffer)
+      const resized = await sharp(imageBuffer, SHARP_UPLOAD_INPUT_OPTIONS)
         .rotate()
         .resize({ width: 512, height: 640, fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 })
@@ -714,6 +739,7 @@ Rules:
 
     const metadataPayload = JSON.stringify({
       name: input.name?.trim() || null,
+      brand: input.brand?.trim() || null,
       category: input.category || null,
       silhouette: input.silhouette || null,
       fabric: input.fabric?.trim() || null,

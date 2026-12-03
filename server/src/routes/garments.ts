@@ -10,6 +10,7 @@ import {
   ImportGarmentFromUrlRequestSchema,
   UpdateGarmentSchema,
   WardrobeImportRequestSchema,
+  getConditionLabel,
   normalizeGarmentCategory,
 } from '@tansu/shared';
 import {
@@ -78,10 +79,13 @@ garmentRoutes.get('/garments', (c) => {
     garments = garments.filter(
       (g) =>
         g.name.toLowerCase().includes(q) ||
+        (g.brand?.toLowerCase().includes(q) ?? false) ||
         g.fabric.toLowerCase().includes(q) ||
         g.colors.some((col) => col.toLowerCase().includes(q)) ||
         (g.size?.toLowerCase().includes(q) ?? false) ||
         (g.store_url?.toLowerCase().includes(q) ?? false) ||
+        (g.purchase_date?.toLowerCase().includes(q) ?? false) ||
+        (getConditionLabel(g.condition)?.toLowerCase().includes(q) ?? false) ||
         (g.description?.toLowerCase().includes(q) ?? false) ||
         (g.notes?.toLowerCase().includes(q) ?? false)
     );
@@ -149,8 +153,16 @@ garmentRoutes.post('/garments', async (c) => {
             .filter(Boolean);
         }
       }
+      const rawPurchasePrice = formData.get('purchase_price');
+      const purchasePriceStr =
+        typeof rawPurchasePrice === 'string' ? rawPurchasePrice.trim() : '';
+      const rawCondition = formData.get('condition');
+      const conditionStr =
+        typeof rawCondition === 'string' ? rawCondition.trim() : '';
+
       rawPayload = {
         name: formData.get('name'),
+        brand: formData.get('brand') ? String(formData.get('brand')) : null,
         category: formData.get('category'),
         silhouette: formData.get('silhouette') || 'relaxed',
         fabric: formData.get('fabric'),
@@ -161,6 +173,11 @@ garmentRoutes.post('/garments', async (c) => {
         store_url: formData.get('store_url')
           ? String(formData.get('store_url'))
           : null,
+        purchase_date: formData.get('purchase_date')
+          ? String(formData.get('purchase_date'))
+          : null,
+        purchase_price: purchasePriceStr ? Number(purchasePriceStr) : null,
+        condition: conditionStr ? conditionStr : null,
         max_wears_before_wash: Number(
           formData.get('max_wears_before_wash') || 3
         ),

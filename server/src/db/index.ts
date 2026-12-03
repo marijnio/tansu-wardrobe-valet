@@ -30,6 +30,7 @@ export function runMigrations(db: DatabaseSync): void {
       latitude REAL NOT NULL DEFAULT 35.6762,
       longitude REAL NOT NULL DEFAULT 139.6503,
       temp_unit TEXT NOT NULL DEFAULT 'C' CHECK (temp_unit IN ('C', 'F')),
+      currency TEXT NOT NULL DEFAULT 'EUR',
       overworn_days_window INTEGER NOT NULL DEFAULT 7,
       overworn_threshold INTEGER NOT NULL DEFAULT 3,
       dust_collector_days INTEGER NOT NULL DEFAULT 30,
@@ -40,6 +41,7 @@ export function runMigrations(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS garments (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
+      brand TEXT,
       category TEXT NOT NULL CHECK (length(trim(category)) > 0),
       silhouette TEXT NOT NULL CHECK (silhouette IN ('boxy', 'cropped', 'wide', 'tailored', 'relaxed')),
       fabric TEXT NOT NULL,
@@ -48,6 +50,9 @@ export function runMigrations(db: DatabaseSync): void {
       colors TEXT NOT NULL DEFAULT '[]',
       size TEXT,
       store_url TEXT,
+      purchase_date TEXT,
+      purchase_price REAL,
+      condition TEXT CHECK (condition IS NULL OR condition IN ('new_with_tags', 'new_without_tags', 'very_good', 'good', 'satisfactory')),
       image_path TEXT,
       thumb_path TEXT,
       wear_count INTEGER NOT NULL DEFAULT 0,
@@ -153,6 +158,11 @@ export function runMigrations(db: DatabaseSync): void {
       "ALTER TABLE settings ADD COLUMN hidden_categories TEXT NOT NULL DEFAULT '[]';"
     );
   }
+  if (!settingsCols.some((c) => c.name === 'currency')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN currency TEXT NOT NULL DEFAULT 'EUR';"
+    );
+  }
 
   migrateGarmentColumns(db);
   migrateGarmentCategories(db);
@@ -216,6 +226,10 @@ export function migrateGarmentColumns(db: DatabaseSync): void {
     ['size', 'ALTER TABLE garments ADD COLUMN size TEXT'],
     ['store_url', 'ALTER TABLE garments ADD COLUMN store_url TEXT'],
     ['description', 'ALTER TABLE garments ADD COLUMN description TEXT'],
+    ['brand', 'ALTER TABLE garments ADD COLUMN brand TEXT'],
+    ['purchase_date', 'ALTER TABLE garments ADD COLUMN purchase_date TEXT'],
+    ['purchase_price', 'ALTER TABLE garments ADD COLUMN purchase_price REAL'],
+    ['condition', 'ALTER TABLE garments ADD COLUMN condition TEXT'],
   ];
 
   for (const [colName, ddl] of migrations) {
@@ -233,6 +247,7 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
     .get() as { sql?: string } | undefined;
 
   if (tableRow?.sql && /category\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*category\s+IN\s*\(/i.test(tableRow.sql)) {
+    migrateGarmentColumns(db);
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec('BEGIN;');
     try {
@@ -240,6 +255,7 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
         CREATE TABLE garments_new (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
+          brand TEXT,
           category TEXT NOT NULL CHECK (length(trim(category)) > 0),
           silhouette TEXT NOT NULL CHECK (silhouette IN ('boxy', 'cropped', 'wide', 'tailored', 'relaxed')),
           fabric TEXT NOT NULL,
@@ -248,6 +264,9 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
           colors TEXT NOT NULL DEFAULT '[]',
           size TEXT,
           store_url TEXT,
+          purchase_date TEXT,
+          purchase_price REAL,
+          condition TEXT CHECK (condition IS NULL OR condition IN ('new_with_tags', 'new_without_tags', 'very_good', 'good', 'satisfactory')),
           image_path TEXT,
           thumb_path TEXT,
           wear_count INTEGER NOT NULL DEFAULT 0,
@@ -264,14 +283,16 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
         );
 
         INSERT INTO garments_new (
-          id, name, category, silhouette, fabric, warmth, weather_sensitive,
-          colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
+          id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
+          colors, size, store_url, purchase_date, purchase_price, condition,
+          image_path, thumb_path, wear_count, wears_since_wash,
           max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
           notes, description, archived, created_at, updated_at
         )
         SELECT
-          id, name, category, silhouette, fabric, warmth, weather_sensitive,
-          colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
+          id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
+          colors, size, store_url, purchase_date, purchase_price, condition,
+          image_path, thumb_path, wear_count, wears_since_wash,
           max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
           notes, description, archived, created_at, updated_at
         FROM garments;
