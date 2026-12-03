@@ -1,9 +1,12 @@
 import sharp from 'sharp';
 import { z } from 'zod';
 import {
-  GARMENT_CATEGORIES,
   GARMENT_SILHOUETTES,
   GARMENT_WARMTHS,
+  GarmentCategorySchema,
+  getActiveCategories,
+  getCategoryLabel,
+  normalizeGarmentCategory,
   type DraftGarmentDescriptionRequest,
   type DraftGarmentDescriptionResponse,
   type GarmentCategory,
@@ -14,7 +17,7 @@ import {
   type ImportGarmentFromUrlResponse,
   type ScrapedImageAsset,
 } from '@tansu/shared';
-import { getGarmentById } from '../db/repositories.js';
+import { getGarmentById, getSettings } from '../db/repositories.js';
 import {
   callLlmChat,
   extractJsonObject,
@@ -32,7 +35,7 @@ import { readGarmentImageForBackup } from './uploads.js';
 
 const ImportLlmOutputSchema = z.object({
   name: z.string().min(1),
-  category: z.enum(GARMENT_CATEGORIES).default('top'),
+  category: GarmentCategorySchema.default('t-shirts'),
   silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
   fabric: z.string().min(1),
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
@@ -82,27 +85,70 @@ function inferCategory(text: string): GarmentCategory {
     return 'footwear';
   }
   if (
-    /\b(jacket|coat|parka|blazer|trench|anorak|windbreaker|overshirt|chore|bomber|vest|gilet|puffer|shell|cardigan)\b/.test(
+    /\b(suit|tuxedo|blazer|sport coat|suit jacket|tailored suit)\b/.test(lower)
+  ) {
+    return 'suits';
+  }
+  if (
+    /\b(overcoat|topcoat|trench|parka|raincoat|peacoat|duffle coat|mac coat|wool coat|long coat)\b/.test(
       lower
     )
   ) {
-    return 'outerwear';
+    return 'coats';
+  }
+  if (
+    /\b(jacket|coat|anorak|windbreaker|overshirt|chore|bomber|vest|gilet|puffer|shell|trucker)\b/.test(
+      lower
+    )
+  ) {
+    return 'jackets';
+  }
+  if (
+    /\b(sweater|knitwear|cardigan|pullover|sweatshirt|hoodie|crewneck|turtleneck|jumper|fleece)\b/.test(
+      lower
+    )
+  ) {
+    return 'sweaters';
+  }
+  if (
+    /\b(dress shirt|formal shirt|tuxedo shirt|poplin dress)\b/.test(lower)
+  ) {
+    return 'dress-shirts';
+  }
+  if (
+    /\b(oxford shirt|camp shirt|flannel|chambray|linen shirt|button-down|button down|work shirt)\b/.test(
+      lower
+    )
+  ) {
+    return 'casual-shirts';
+  }
+  if (
+    /\b(activewear|gym|workout|running|athletic|jogger|track pant|yoga|training)\b/.test(
+      lower
+    )
+  ) {
+    return 'activewear';
+  }
+  if (
+    /\b(underwear|boxer|brief|undershirt|sock|socks|base layer)\b/.test(lower)
+  ) {
+    return 'underwear';
   }
   if (
     /\b(pant|pants|trouser|trousers|jean|jeans|denim|chino|chinos|short|shorts|skirt|cargo|legging|sweatpant)\b/.test(
       lower
     )
   ) {
-    return 'bottom';
+    return 'pants-shorts';
   }
   if (
-    /\b(bag|tote|backpack|sling|cap|hat|beanie|belt|scarf|glove|sock|socks|tie|wallet|watch|sunglass)\b/.test(
+    /\b(bag|tote|backpack|sling|cap|hat|beanie|belt|scarf|glove|tie|wallet|watch|sunglass)\b/.test(
       lower
     )
   ) {
-    return 'accessory';
+    return 'accessories';
   }
-  return 'top';
+  return 't-shirts';
 }
 
 function inferSilhouette(text: string): GarmentSilhouette {
@@ -134,7 +180,7 @@ function inferWarmth(text: string, category: GarmentCategory): GarmentWarmth {
   ) {
     return 'light';
   }
-  return category === 'outerwear' ? 'mid' : 'mid';
+  return category === 'coats' ? 'heavy' : 'mid';
 }
 
 function inferFabric(scraped: ScrapedProductPage): string {
@@ -193,11 +239,23 @@ function defaultWearsBeforeWash(
 ): number {
   const lower = fabric.toLowerCase();
   if (lower.includes('denim')) return 15;
-  if (category === 'outerwear' || category === 'footwear' || category === 'accessory') {
+  if (
+    category === 'jackets' ||
+    category === 'coats' ||
+    category === 'suits' ||
+    category === 'footwear' ||
+    category === 'accessories'
+  ) {
     return 20;
   }
-  if (category === 'bottom') return 5;
-  if (/\b(knit|sweater|wool|cardigan|hoodie|oxford)\b/i.test(lower)) return 4;
+  if (category === 'pants-shorts') return 5;
+  if (
+    category === 'sweaters' ||
+    /\b(knit|sweater|wool|cardigan|hoodie|oxford)\b/i.test(lower)
+  ) {
+    return 4;
+  }
+  if (category === 'underwear' || category === 'activewear') return 1;
   return 2;
 }
 
@@ -236,9 +294,10 @@ export function buildLocalFallbackDraft(params: {
   const cleanSnippet = scraped.description
     ? clampString(scraped.description, 320)
     : clampString(scraped.cleanedText, 240);
+  const categoryLabel = getCategoryLabel(category).toLowerCase();
 
   const description = clampString(
-    `${name}${colorPhrase} (${silhouette} ${category}, ${fabric}). ${cleanSnippet}`.trim(),
+    `${name}${colorPhrase} (${silhouette} ${categoryLabel}, ${fabric}). ${cleanSnippet}`.trim(),
     450
   );
 
@@ -371,13 +430,20 @@ export async function importGarmentFromUrl(
   let source: 'llm' | 'local_fallback' = 'local_fallback';
 
   if (isLlmConfigured()) {
+    const settings = getSettings();
+    const activeCats = getActiveCategories(settings);
+    const categoryPipeList = activeCats.map((c) => c.id).join(' | ');
+    const categoryGuide = activeCats
+      .map((c) => `"${c.id}" (${c.label})`)
+      .join(', ');
+
     const systemPrompt = `You are a meticulous wardrobe archivist for a personal capsule closet app (Tansu).
 Extract structured garment metadata from a scraped product page (and attached candidate product photos, if any) so the user's wardrobe form is accurately pre-filled, and write a concise, objective description so wardrobe styling chatbots understand the piece deeply without seeing the photo.
 
 Output strictly valid JSON matching:
 {
   "name": "Concise piece name (2-6 words, brand optional, <= 100 chars)",
-  "category": "top | outerwear | bottom | footwear | accessory",
+  "category": "${categoryPipeList}",
   "silhouette": "boxy | cropped | wide | tailored | relaxed",
   "fabric": "Concise material & weight, e.g. '12oz organic duck canvas' or 'heavyweight merino wool' (<= 100 chars)",
   "warmth": "light | mid | heavy",
@@ -390,10 +456,11 @@ Output strictly valid JSON matching:
 }
 
 Rules:
+- CATEGORY: Pick the best matching category ID from: ${categoryGuide}.
 - COLOR OVERRIDE: If color_bought is provided, the user bought THAT specific colorway (the webpage often shows all variants or defaults to another color). Set "colors" to reflect color_bought, describe the piece in that colorway, and pick "selected_image_index" (0..N-1) matching the attached candidate image that best shows the garment in color_bought (avoid zoomed-in fabric swatches or unrelated lifestyle banners when a clean full-garment shot is available).
 - SIZE CONTEXT: If size_bought is provided, keep it in mind for fit notes if relevant, without inventing fit claims not supported by the page.
 - WEATHER SENSITIVITY: Set weather_sensitive=true for suede, nubuck, untreated leather, raw/selvedge denim, silk, or delicate cashmere/wool that shouldn't get soaked.
-- WASH CADENCE: Tees/base tops 1-2, button-downs 2-3, knits/chinos 4-6, denim 15-20, outerwear/footwear/accessories 15-30.
+- WASH CADENCE: Tees/base/activewear 1-2, button-downs 2-3, knits/chinos 4-6, denim 15-20, jackets/coats/suits/footwear/accessories 15-30.
 - If no candidate images are attached, set selected_image_index to null.`;
 
     const userPayload = JSON.stringify({
@@ -466,9 +533,17 @@ Rules:
                 .filter(Boolean)
                 .slice(0, 8);
 
+        const normalizedCategory = normalizeGarmentCategory(parsed.category);
+        const validIds = new Set(activeCats.map((c) => c.id));
+        const finalCategory = validIds.has(normalizedCategory)
+          ? normalizedCategory
+          : validIds.has(parsed.category)
+          ? parsed.category
+          : inferCategory(`${parsed.name} ${scraped.title ?? ''}`);
+
         draft = {
           name: clampString(parsed.name, 120),
-          category: parsed.category,
+          category: finalCategory,
           silhouette: parsed.silhouette,
           fabric: clampString(parsed.fabric, 120),
           warmth: parsed.warmth,
@@ -557,7 +632,9 @@ function buildFallbackDescription(input: DraftGarmentDescriptionRequest): string
   const parts: string[] = [];
   const colorStr = input.colors?.filter(Boolean).join(' / ');
   const name = input.name?.trim() || 'Garment';
-  const category = input.category || 'piece';
+  const category = input.category
+    ? getCategoryLabel(input.category).toLowerCase()
+    : 'piece';
   const silhouette = input.silhouette ? `${input.silhouette} ` : '';
   const fabric = input.fabric?.trim() || 'woven fabric';
 

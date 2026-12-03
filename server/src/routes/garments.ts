@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
+import { z } from 'zod';
 import {
   CreateGarmentSchema,
   DraftGarmentDescriptionRequestSchema,
   FetchRemoteImageRequestSchema,
+  GarmentCategorySchema,
   ImportGarmentFromUrlRequestSchema,
   UpdateGarmentSchema,
   WardrobeImportRequestSchema,
+  normalizeGarmentCategory,
 } from '@tansu/shared';
 import {
   clearDailyPullsForToday,
@@ -16,6 +19,7 @@ import {
   getGarmentById,
   getSettings,
   listGarments,
+  reassignGarmentCategory,
   updateGarment,
 } from '../db/repositories.js';
 import {
@@ -52,7 +56,10 @@ garmentRoutes.get('/garments', (c) => {
   const q = c.req.query('q')?.trim().toLowerCase();
 
   if (category && category !== 'all') {
-    garments = garments.filter((g) => g.category === category);
+    const normalized = normalizeGarmentCategory(category);
+    garments = garments.filter(
+      (g) => g.category === normalized || g.category === category
+    );
   }
   if (status && status !== 'all') {
     garments = garments.filter((g) => g.laundry_status === status);
@@ -94,6 +101,24 @@ garmentRoutes.post('/garments/seed-sample', (c) => {
     count: garments.length,
     garments,
   });
+});
+
+garmentRoutes.post('/garments/reassign-category', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      from: GarmentCategorySchema,
+      to: GarmentCategorySchema,
+    })
+    .safeParse(body);
+
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid category reassignment payload' }, 400);
+  }
+
+  const updated = reassignGarmentCategory(parsed.data.from, parsed.data.to);
+  clearDailyPullsForToday();
+  return c.json({ updated_count: updated });
 });
 
 garmentRoutes.post('/garments', async (c) => {

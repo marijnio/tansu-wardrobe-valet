@@ -1,21 +1,23 @@
 import crypto from 'node:crypto';
-import type {
-  AppSettings,
-  AvatarState,
-  BackupOutfitLog,
-  ChatMessage,
-  ChatMode,
-  ChatSession,
-  CreateGarmentInput,
-  DailyPullResponse,
-  Garment,
-  OutfitLog,
-  OutfitRecommendation,
-  TempUnit,
-  UpdateGarmentInput,
-  UpdateSettingsInput,
-  ValetPreference,
-  WeatherSnapshot,
+import {
+  normalizeGarmentCategory,
+  type AppSettings,
+  type AvatarState,
+  type BackupOutfitLog,
+  type ChatMessage,
+  type ChatMode,
+  type ChatSession,
+  type CreateGarmentInput,
+  type CustomCategory,
+  type DailyPullResponse,
+  type Garment,
+  type OutfitLog,
+  type OutfitRecommendation,
+  type TempUnit,
+  type UpdateGarmentInput,
+  type UpdateSettingsInput,
+  type ValetPreference,
+  type WeatherSnapshot,
 } from '@tansu/shared';
 import { getDb } from './index.js';
 
@@ -42,6 +44,8 @@ function mapSettingsRow(row: Row): AppSettings {
     dust_collector_days: Number(row.dust_collector_days ?? 30),
     onboarding_completed: Number(row.onboarding_completed) === 1,
     custom_occasions: safeJsonParse<string[]>(row.custom_occasions, []),
+    custom_categories: safeJsonParse<CustomCategory[]>(row.custom_categories, []),
+    hidden_categories: safeJsonParse<string[]>(row.hidden_categories, []),
     updated_at: String(row.updated_at),
   };
 }
@@ -50,7 +54,7 @@ export function mapGarmentRow(row: Row): Garment {
   return {
     id: String(row.id),
     name: String(row.name),
-    category: row.category as Garment['category'],
+    category: normalizeGarmentCategory(String(row.category)),
     silhouette: row.silhouette as Garment['silhouette'],
     fabric: String(row.fabric),
     warmth: row.warmth as Garment['warmth'],
@@ -103,6 +107,8 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       dust_collector_days = ?,
       onboarding_completed = ?,
       custom_occasions = ?,
+      custom_categories = ?,
+      hidden_categories = ?,
       updated_at = ?
     WHERE id = 1`
   ).run(
@@ -116,6 +122,8 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     next.dust_collector_days,
     next.onboarding_completed ? 1 : 0,
     JSON.stringify(next.custom_occasions ?? []),
+    JSON.stringify(next.custom_categories ?? []),
+    JSON.stringify(next.hidden_categories ?? []),
     now
   );
 
@@ -177,7 +185,7 @@ export function createGarment(
   ).run(
     id,
     input.name,
-    input.category,
+    normalizeGarmentCategory(input.category),
     input.silhouette,
     input.fabric,
     input.warmth,
@@ -217,7 +225,10 @@ export function updateGarment(
   const now = new Date().toISOString();
   const next = {
     name: patch.name ?? existing.name,
-    category: patch.category ?? existing.category,
+    category:
+      patch.category !== undefined
+        ? normalizeGarmentCategory(patch.category)
+        : existing.category,
     silhouette: patch.silhouette ?? existing.silhouette,
     fabric: patch.fabric ?? existing.fabric,
     warmth: patch.warmth ?? existing.warmth,
@@ -290,6 +301,22 @@ export function updateGarment(
   );
 
   return getGarmentById(id);
+}
+
+export function reassignGarmentCategory(
+  fromCategory: string,
+  toCategory: string
+): number {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const fromNorm = normalizeGarmentCategory(fromCategory);
+  const toNorm = normalizeGarmentCategory(toCategory);
+  const res = db
+    .prepare(
+      'UPDATE garments SET category = ?, updated_at = ? WHERE category = ? OR category = ?'
+    )
+    .run(toNorm, now, fromCategory, fromNorm);
+  return Number(res.changes);
 }
 
 export function deleteGarment(id: string): Garment | null {

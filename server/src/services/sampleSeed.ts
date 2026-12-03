@@ -15,7 +15,7 @@ interface SamplePiece extends CreateGarmentInput {
 const SAMPLE_PIECES: SamplePiece[] = [
   {
     name: 'Heavyweight Boxy Pocket Tee',
-    category: 'top',
+    category: 't-shirts',
     silhouette: 'boxy',
     fabric: '10oz combed cotton jersey',
     warmth: 'light',
@@ -31,7 +31,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Washed Charcoal Graphic Tee',
-    category: 'top',
+    category: 't-shirts',
     silhouette: 'boxy',
     fabric: '7oz vintage cotton',
     warmth: 'light',
@@ -47,7 +47,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Relaxed Ecru Oxford Shirt',
-    category: 'top',
+    category: 'casual-shirts',
     silhouette: 'relaxed',
     fabric: 'brushed cotton oxford',
     warmth: 'mid',
@@ -63,7 +63,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Open-Collar Rayon Camp Shirt',
-    category: 'top',
+    category: 'casual-shirts',
     silhouette: 'relaxed',
     fabric: 'drapey rayon twill',
     warmth: 'light',
@@ -79,7 +79,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Cropped Duck Canvas Chore Coat',
-    category: 'outerwear',
+    category: 'jackets',
     silhouette: 'cropped',
     fabric: '12oz organic duck canvas',
     warmth: 'mid',
@@ -95,7 +95,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Packable Ripstop Shell Parka',
-    category: 'outerwear',
+    category: 'coats',
     silhouette: 'relaxed',
     fabric: '3-layer waterproof nylon ripstop',
     warmth: 'mid',
@@ -111,7 +111,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Unstructured Wool Blend Blazer',
-    category: 'outerwear',
+    category: 'suits',
     silhouette: 'tailored',
     fabric: 'lightweight tropical wool',
     warmth: 'mid',
@@ -127,7 +127,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: '14oz Selvedge Raw Denim Jeans',
-    category: 'bottom',
+    category: 'pants-shorts',
     silhouette: 'wide',
     fabric: '14oz Japanese raw selvedge denim',
     warmth: 'mid',
@@ -143,7 +143,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Wide Pleated Chino Trousers',
-    category: 'bottom',
+    category: 'pants-shorts',
     silhouette: 'wide',
     fabric: 'heavyweight cotton twill',
     warmth: 'mid',
@@ -159,7 +159,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Parachute Nylon Track Pants',
-    category: 'bottom',
+    category: 'activewear',
     silhouette: 'wide',
     fabric: 'crinkle nylon',
     warmth: 'light',
@@ -207,7 +207,7 @@ const SAMPLE_PIECES: SamplePiece[] = [
   },
   {
     name: 'Waxed Canvas Messenger Sling',
-    category: 'accessory',
+    category: 'accessories',
     silhouette: 'relaxed',
     fabric: 'waxed cotton canvas',
     warmth: 'light',

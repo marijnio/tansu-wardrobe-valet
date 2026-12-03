@@ -110,7 +110,7 @@ Output strictly valid JSON matching:
 }
 Rules:
 - Every id in garment_ids MUST come from CLEAN_INVENTORY. Never include needs_wash items or invent IDs.
-- Each outfit should include at least a top and bottom (plus footwear/outerwear/accessory when appropriate).
+- Each outfit should include a complete pairing: e.g. an upper-body piece (t-shirt, casual/dress shirt, or sweater) and lower-body piece (pants/shorts) — or a suit — plus jackets, coats, footwear, and accessories when appropriate.
 - Respect weather_sensitive items when is_rainy is true.
 - Prefer items that are not overworn, and rescue a dust_collector item if appropriate.
 ${focusNote}`

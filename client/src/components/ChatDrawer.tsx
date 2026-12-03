@@ -17,8 +17,8 @@ import {
   Search,
 } from 'lucide-react';
 import {
-  GARMENT_CATEGORIES,
   GARMENT_SILHOUETTES,
+  getActiveCategories,
   type ChatMessage,
   type ChatSession,
   type GarmentCategory,
@@ -88,11 +88,16 @@ export function ChatDrawer() {
     chatOpen,
     setChatOpen,
     activeValet,
+    settings,
     valets,
     callInValet,
     setCallInModalOpen,
     showToast,
   } = useValet();
+  const activeCategories = useMemo(
+    () => getActiveCategories(settings),
+    [settings]
+  );
   const [tab, setTab] = useState<DrawerTab>('chat');
 
   // Chat state
@@ -135,7 +140,7 @@ export function ChatDrawer() {
 
   // Purchase check state
   const [itemName, setItemName] = useState('');
-  const [itemCategory, setItemCategory] = useState<GarmentCategory>('outerwear');
+  const [itemCategory, setItemCategory] = useState<GarmentCategory>('jackets');
   const [itemSilhouette, setItemSilhouette] =
     useState<GarmentSilhouette>('boxy');
   const [itemFabric, setItemFabric] = useState('');
@@ -1329,11 +1334,11 @@ export function ChatDrawer() {
                     onChange={(e) =>
                       setItemCategory(e.target.value as GarmentCategory)
                     }
-                    className="tansu-input px-3 py-2 text-sm capitalize"
+                    className="tansu-input px-3 py-2 text-sm"
                   >
-                    {GARMENT_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
+                    {activeCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
                       </option>
                     ))}
                   </select>

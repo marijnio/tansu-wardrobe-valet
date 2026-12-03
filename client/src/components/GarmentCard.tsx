@@ -8,62 +8,20 @@ import {
   Check,
   ExternalLink,
 } from 'lucide-react';
-import type { Garment } from '@tansu/shared';
+import { getCategoryLabel, type CustomCategory, type Garment } from '@tansu/shared';
+import {
+  capitalize,
+  parseSafeStoreLink,
+  swatchHex,
+} from '../utils/garmentDisplay';
 
 interface GarmentCardProps {
   garment: Garment;
   onToggleLaundry: (garment: Garment) => void;
   onEdit: (garment: Garment) => void;
   togglingLaundry?: boolean;
-}
-
-const COLOR_MAP: Record<string, string> = {
-  black: '#1A1A1A',
-  'faded black': '#3A3A3A',
-  charcoal: '#424549',
-  ecru: '#EFECE2',
-  'off-white': '#F7F5EE',
-  white: '#FFFFFF',
-  bone: '#E6E1D3',
-  stone: '#C8C2B4',
-  khaki: '#B6A789',
-  sand: '#D4C3A3',
-  olive: '#5A6345',
-  moss: '#48523A',
-  indigo: '#283A5E',
-  cobalt: '#2563EB',
-  slate: '#5D6B7A',
-  terracotta: '#C85A3F',
-  tobacco: '#8D5B34',
-  brown: '#6B4423',
-  mustard: '#D4A017',
-  ochre: '#C68B2C',
-  silver: '#B8C0C8',
-};
-
-function swatchHex(name: string): string {
-  const key = name.trim().toLowerCase();
-  return COLOR_MAP[key] || '#9E9B93';
-}
-
-function capitalize(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
-}
-
-function parseSafeStoreLink(
-  raw: string | null | undefined
-): { href: string; label: string } | null {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-    const label = parsed.hostname.replace(/^www\./i, '') || 'Store';
-    return { href: parsed.href, label };
-  } catch {
-    return null;
-  }
+  customCategories?: CustomCategory[];
+  hideCategoryBadge?: boolean;
 }
 
 export function GarmentCard({
@@ -71,9 +29,12 @@ export function GarmentCard({
   onToggleLaundry,
   onEdit,
   togglingLaundry = false,
+  customCategories,
+  hideCategoryBadge = false,
 }: GarmentCardProps) {
   const isWash = garment.laundry_status === 'needs_wash';
   const storeLink = parseSafeStoreLink(garment.store_url);
+  const categoryLabel = getCategoryLabel(garment.category, customCategories);
   const primarySwatch = garment.colors[0]
     ? swatchHex(garment.colors[0])
     : '#EAE8E1';
@@ -91,31 +52,37 @@ export function GarmentCard({
               loading="lazy"
             />
           ) : (
-            <div className="w-full h-full p-3.5 flex flex-col justify-between bg-[var(--bg)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-white border border-[var(--border)] text-muted font-medium">
-                  {capitalize(garment.category)}
-                </span>
-                <div className="flex items-center gap-1">
-                  {garment.colors.slice(0, 3).map((c) => (
-                    <span
-                      key={c}
-                      title={c}
-                      className="w-4 h-4 rounded-full border border-black/15 inline-block"
-                      style={{ backgroundColor: swatchHex(c) }}
-                    />
-                  ))}
+            <div className="w-full h-full p-3.5 pt-12 flex flex-col justify-end gap-2 bg-[var(--bg)]">
+              {!hideCategoryBadge && (
+                <div>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-white border border-[var(--border)] text-muted font-medium inline-block">
+                    {categoryLabel}
+                  </span>
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center gap-2.5 bg-white/90 rounded-xl px-3 py-2 border border-[var(--border)]">
-                <span
-                  className="w-5 h-5 rounded-md shrink-0 border border-black/10"
-                  style={{ backgroundColor: primarySwatch }}
-                />
-                <span className="text-xs text-[var(--ink)] font-medium truncate">
-                  {garment.fabric}
-                </span>
+              <div className="flex items-center justify-between gap-2 bg-white/90 rounded-xl px-3 py-2 border border-[var(--border)]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="w-5 h-5 rounded-md shrink-0 border border-black/10"
+                    style={{ backgroundColor: primarySwatch }}
+                  />
+                  <span className="text-xs text-[var(--ink)] font-medium truncate">
+                    {garment.fabric}
+                  </span>
+                </div>
+                {garment.colors.length > 0 && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    {garment.colors.slice(0, 3).map((c) => (
+                      <span
+                        key={c}
+                        title={c}
+                        className="w-3.5 h-3.5 rounded-full border border-black/15 inline-block"
+                        style={{ backgroundColor: swatchHex(c) }}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -151,10 +118,13 @@ export function GarmentCard({
 
         {/* Details */}
         <div className="p-4">
-          <h3 className="font-semibold text-sm leading-snug m-0 text-[var(--ink)]">
-            {garment.name}
-          </h3>
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="font-semibold text-sm leading-snug m-0 text-[var(--ink)]">
+              {garment.name}
+            </h3>
+          </div>
           <p className="text-xs text-muted m-0 mt-1">
+            {!hideCategoryBadge ? `${categoryLabel} · ` : ''}
             {capitalize(garment.silhouette)} · {garment.fabric}
             {garment.size ? ` · ${garment.size}` : ''}
           </p>

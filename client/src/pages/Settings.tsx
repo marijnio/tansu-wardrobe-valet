@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   MapPin,
   Cpu,
@@ -9,11 +9,21 @@ import {
   Check,
   SlidersHorizontal,
   Eye,
+  EyeOff,
+  Tags,
+  Plus,
+  Pencil,
+  Trash2,
+  X,
 } from 'lucide-react';
-import type {
-  GeocodingResult,
-  TempUnit,
-  ValetPublicConfig,
+import {
+  DEFAULT_GARMENT_CATEGORIES,
+  getActiveCategories,
+  slugifyCategoryLabel,
+  type CustomCategory,
+  type GeocodingResult,
+  type TempUnit,
+  type ValetPublicConfig,
 } from '@tansu/shared';
 import { api } from '../api/client';
 import { ValetDirectionModal } from '../components/ValetDirectionModal';
@@ -59,6 +69,38 @@ export function Settings() {
     message: string;
   } | null>(null);
   const [testingLlm, setTestingLlm] = useState(false);
+
+  // Wardrobe categories state
+  const [categoryCounts, setCategoryCounts] = useState<Map<string, number>>(
+    () => new Map()
+  );
+  const [newCategoryLabel, setNewCategoryLabel] = useState('');
+  const [savingCategories, setSavingCategories] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null
+  );
+  const [editingCategoryLabel, setEditingCategoryLabel] = useState('');
+  const [removingCategoryId, setRemovingCategoryId] = useState<string | null>(
+    null
+  );
+  const [reassignTargetId, setReassignTargetId] = useState<string>('t-shirts');
+
+  const refreshCategoryCounts = useCallback(async () => {
+    try {
+      const res = await api.listGarments();
+      const counts = new Map<string, number>();
+      for (const g of res.garments) {
+        counts.set(g.category, (counts.get(g.category) ?? 0) + 1);
+      }
+      setCategoryCounts(counts);
+    } catch {
+      // Ignore if unauthenticated
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCategoryCounts();
+  }, [refreshCategoryCounts]);
 
   useEffect(() => {
     if (!settings) return;
@@ -127,6 +169,7 @@ export function Settings() {
       showToast('Closet already has items—sample seed only runs on an empty closet.');
     } else {
       await refreshCareBadge();
+      await refreshCategoryCounts();
       showToast(`Loaded ${res.count} sample pieces.`);
     }
   };
@@ -143,6 +186,174 @@ export function Settings() {
       showToast(`${v.name} is back in your active staff.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update valet');
+    }
+  };
+
+  const hiddenCategoriesSet = useMemo(
+    () => new Set(settings?.hidden_categories ?? []),
+    [settings?.hidden_categories]
+  );
+
+  const customCategories = useMemo(
+    () => settings?.custom_categories ?? [],
+    [settings?.custom_categories]
+  );
+
+  const activeCategoryOptions = useMemo(
+    () => getActiveCategories(settings),
+    [settings]
+  );
+
+  const handleToggleBuiltInCategory = async (categoryId: string) => {
+    if (!settings || savingCategories) return;
+    const isCurrentlyHidden = hiddenCategoriesSet.has(categoryId);
+    if (!isCurrentlyHidden && activeCategoryOptions.length <= 1) {
+      showToast('Keep at least one wardrobe category visible.');
+      return;
+    }
+
+    const nextHidden = isCurrentlyHidden
+      ? (settings.hidden_categories ?? []).filter((id) => id !== categoryId)
+      : [...(settings.hidden_categories ?? []), categoryId];
+
+    setSavingCategories(true);
+    try {
+      await updateAppSettings({ hidden_categories: nextHidden });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to update categories'
+      );
+    } finally {
+      setSavingCategories(false);
+    }
+  };
+
+  const handleAddCustomCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings || savingCategories) return;
+    const label = newCategoryLabel.trim();
+    if (!label) return;
+    if (label.length > 40) {
+      showToast('Category name must be 40 characters or less.');
+      return;
+    }
+    if (customCategories.length >= 24) {
+      showToast('You can create up to 24 custom categories.');
+      return;
+    }
+
+    const duplicateLabel =
+      DEFAULT_GARMENT_CATEGORIES.some(
+        (c) => c.label.toLowerCase() === label.toLowerCase()
+      ) ||
+      customCategories.some(
+        (c) => c.label.toLowerCase() === label.toLowerCase()
+      );
+    if (duplicateLabel) {
+      showToast('A category with that name already exists.');
+      return;
+    }
+
+    const existingIds = new Set<string>([
+      ...DEFAULT_GARMENT_CATEGORIES.map((c) => c.id),
+      ...customCategories.map((c) => c.id),
+    ]);
+    let candidateId = slugifyCategoryLabel(label);
+    let suffix = 2;
+    while (existingIds.has(candidateId)) {
+      candidateId = `${slugifyCategoryLabel(label)}-${suffix}`;
+      suffix += 1;
+    }
+
+    setSavingCategories(true);
+    try {
+      await updateAppSettings({
+        custom_categories: [...customCategories, { id: candidateId, label }],
+      });
+      setNewCategoryLabel('');
+      showToast(`Added "${label}" category.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to add category');
+    } finally {
+      setSavingCategories(false);
+    }
+  };
+
+  const handleSaveCategoryRename = async (categoryId: string) => {
+    if (!settings || savingCategories) return;
+    const trimmed = editingCategoryLabel.trim();
+    if (!trimmed) return;
+    if (trimmed.length > 40) {
+      showToast('Category name must be 40 characters or less.');
+      return;
+    }
+
+    const duplicate =
+      DEFAULT_GARMENT_CATEGORIES.some(
+        (c) => c.label.toLowerCase() === trimmed.toLowerCase()
+      ) ||
+      customCategories.some(
+        (c) =>
+          c.id !== categoryId &&
+          c.label.toLowerCase() === trimmed.toLowerCase()
+      );
+    if (duplicate) {
+      showToast('Another category already uses that name.');
+      return;
+    }
+
+    setSavingCategories(true);
+    try {
+      const next = customCategories.map((c) =>
+        c.id === categoryId ? { ...c, label: trimmed } : c
+      );
+      await updateAppSettings({ custom_categories: next });
+      setEditingCategoryId(null);
+      setEditingCategoryLabel('');
+      showToast('Category renamed.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to rename category'
+      );
+    } finally {
+      setSavingCategories(false);
+    }
+  };
+
+  const handleRequestDeleteCustomCategory = (cat: CustomCategory) => {
+    const count = categoryCounts.get(cat.id) ?? 0;
+    if (count === 0) {
+      void handleConfirmDeleteCustomCategory(cat.id);
+      return;
+    }
+    const fallbackTarget =
+      activeCategoryOptions.find((c) => c.id !== cat.id)?.id ??
+      DEFAULT_GARMENT_CATEGORIES[0].id;
+    setReassignTargetId(fallbackTarget);
+    setRemovingCategoryId(cat.id);
+  };
+
+  const handleConfirmDeleteCustomCategory = async (
+    categoryId: string,
+    reassignTo?: string
+  ) => {
+    if (!settings || savingCategories) return;
+    setSavingCategories(true);
+    try {
+      if (reassignTo) {
+        await api.reassignGarmentCategory(categoryId, reassignTo);
+        await refreshCategoryCounts();
+      }
+      const next = customCategories.filter((c) => c.id !== categoryId);
+      await updateAppSettings({ custom_categories: next });
+      setRemovingCategoryId(null);
+      showToast('Custom category removed.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to remove category'
+      );
+    } finally {
+      setSavingCategories(false);
     }
   };
 
@@ -426,6 +637,236 @@ export function Settings() {
           </button>
         </div>
       </form>
+
+      {/* Wardrobe Categories */}
+      <section className="tansu-card p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold m-0 inline-flex items-center gap-2">
+            <Tags size={16} className="text-muted" /> Wardrobe categories
+          </h2>
+          <p className="text-xs text-muted m-0 mt-0.5">
+            Toggle built-in categories you don’t need or add custom categories for your closet and valet checks.
+          </p>
+        </div>
+
+        {/* Built-in categories */}
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-muted m-0">
+            Built-in categories (click to show or hide)
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {DEFAULT_GARMENT_CATEGORIES.map((cat) => {
+              const isHidden = hiddenCategoriesSet.has(cat.id);
+              const count = categoryCounts.get(cat.id) ?? 0;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  disabled={savingCategories}
+                  onClick={() => void handleToggleBuiltInCategory(cat.id)}
+                  aria-pressed={!isHidden}
+                  title={
+                    isHidden
+                      ? `Show ${cat.label} in closet filters`
+                      : `Hide ${cat.label} from closet filters`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors border ${
+                    isHidden
+                      ? 'bg-[var(--bg)] border-[var(--border)] text-muted opacity-65 line-through'
+                      : 'bg-white border-[var(--border-strong)] text-[var(--ink)] hover:bg-[var(--surface)]'
+                  }`}
+                >
+                  {isHidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                  <span>{cat.label}</span>
+                  {count > 0 && (
+                    <span className="text-[11px] opacity-65 tabular-nums no-underline">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Custom categories */}
+        <div className="pt-3 border-t border-[var(--border)] space-y-3">
+          <p className="text-xs font-medium text-muted m-0">
+            Custom categories ({customCategories.length}/24)
+          </p>
+
+          <form
+            onSubmit={handleAddCustomCategory}
+            className="flex flex-col sm:flex-row gap-2"
+          >
+            <input
+              type="text"
+              maxLength={40}
+              value={newCategoryLabel}
+              onChange={(e) => setNewCategoryLabel(e.target.value)}
+              placeholder="e.g. Loungewear, Bags, Swimwear..."
+              className="tansu-input flex-1 px-3.5 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={savingCategories || !newCategoryLabel.trim()}
+              className="tansu-btn tansu-btn-primary px-4 py-2 text-xs shrink-0"
+            >
+              <Plus size={14} /> Add category
+            </button>
+          </form>
+
+          {customCategories.length === 0 ? (
+            <p className="text-xs text-muted m-0">
+              No custom categories added yet.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {customCategories.map((cat) => {
+                const count = categoryCounts.get(cat.id) ?? 0;
+                const isEditing = editingCategoryId === cat.id;
+                const isRemoving = removingCategoryId === cat.id;
+
+                return (
+                  <div
+                    key={cat.id}
+                    className="p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      {isEditing ? (
+                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                          <input
+                            type="text"
+                            maxLength={40}
+                            value={editingCategoryLabel}
+                            onChange={(e) =>
+                              setEditingCategoryLabel(e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleSaveCategoryRename(cat.id);
+                              } else if (e.key === 'Escape') {
+                                setEditingCategoryId(null);
+                              }
+                            }}
+                            className="tansu-input px-3 py-1 text-xs bg-white flex-1 min-w-0"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              savingCategories || !editingCategoryLabel.trim()
+                            }
+                            onClick={() =>
+                              void handleSaveCategoryRename(cat.id)
+                            }
+                            className="tansu-btn tansu-btn-primary px-3 py-1 text-xs"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCategoryId(null)}
+                            className="tansu-btn tansu-btn-ghost p-1 text-xs"
+                            aria-label="Cancel rename"
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs font-semibold text-[var(--ink)] truncate">
+                              {cat.label}
+                            </span>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[var(--border)] text-muted tabular-nums">
+                              {count} {count === 1 ? 'piece' : 'pieces'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={savingCategories}
+                              onClick={() => {
+                                setRemovingCategoryId(null);
+                                setEditingCategoryId(cat.id);
+                                setEditingCategoryLabel(cat.label);
+                              }}
+                              className="tansu-btn tansu-btn-ghost p-1.5 text-xs"
+                              title={`Rename ${cat.label}`}
+                              aria-label={`Rename ${cat.label}`}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingCategories}
+                              onClick={() =>
+                                handleRequestDeleteCustomCategory(cat)
+                              }
+                              className="tansu-btn tansu-btn-ghost p-1.5 text-xs text-red-700"
+                              title={`Remove ${cat.label}`}
+                              aria-label={`Remove ${cat.label}`}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {isRemoving && (
+                      <div className="pt-2 border-t border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <span className="text-muted">
+                          Move {count} {count === 1 ? 'piece' : 'pieces'} to:
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={reassignTargetId}
+                            onChange={(e) =>
+                              setReassignTargetId(e.target.value)
+                            }
+                            className="tansu-input px-2.5 py-1 text-xs bg-white"
+                          >
+                            {activeCategoryOptions
+                              .filter((opt) => opt.id !== cat.id)
+                              .map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={savingCategories}
+                            onClick={() =>
+                              void handleConfirmDeleteCustomCategory(
+                                cat.id,
+                                reassignTargetId
+                              )
+                            }
+                            className="tansu-btn tansu-btn-primary px-3 py-1 text-xs shrink-0"
+                          >
+                            Move &amp; remove
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRemovingCategoryId(null)}
+                            className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-xs bg-white shrink-0"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* AI Backend & Data */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

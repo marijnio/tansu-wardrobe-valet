@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, Sparkles } from 'lucide-react';
 import type { OutfitRecommendation } from '@tansu/shared';
+import { capitalize, swatchHex as swatchHexFromName } from '../utils/garmentDisplay';
 
 interface DailyPullCardProps {
   recommendation: OutfitRecommendation;
@@ -10,37 +11,9 @@ interface DailyPullCardProps {
   onWearThis: (rec: OutfitRecommendation) => void;
 }
 
-const COLOR_MAP: Record<string, string> = {
-  black: '#1A1A1A',
-  'faded black': '#3A3A3A',
-  charcoal: '#424549',
-  ecru: '#EFECE2',
-  'off-white': '#F7F5EE',
-  white: '#FFFFFF',
-  bone: '#E6E1D3',
-  stone: '#C8C2B4',
-  khaki: '#B6A789',
-  sand: '#D4C3A3',
-  olive: '#5A6345',
-  moss: '#48523A',
-  indigo: '#283A5E',
-  cobalt: '#2563EB',
-  slate: '#5D6B7A',
-  terracotta: '#C85A3F',
-  tobacco: '#8D5B34',
-  brown: '#6B4423',
-  mustard: '#D4A017',
-  ochre: '#C68B2C',
-  silver: '#B8C0C8',
-};
-
 function swatchHex(colors: string[]): string {
-  const first = colors[0]?.trim().toLowerCase() ?? '';
-  return COLOR_MAP[first] || '#D9D5CC';
-}
-
-function capitalize(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
+  const first = colors[0]?.trim() ?? '';
+  return first ? swatchHexFromName(first) : '#D9D5CC';
 }
 
 export function DailyPullCard({

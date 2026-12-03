@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import {
+  GARMENT_CATEGORIES,
   WARDROBE_BACKUP_FORMAT,
   WARDROBE_BACKUP_VERSION,
+  getCategoryLabel,
+  normalizeGarmentCategory,
   type BackupGarment,
   type WardrobeBackup,
   type WardrobeImportRequest,
@@ -9,9 +12,11 @@ import {
 } from '@tansu/shared';
 import { getDb } from '../db/index.js';
 import {
+  getSettings,
   listAllOutfitLogsForBackup,
   listGarments,
   listOutfitLogIds,
+  updateSettings,
 } from '../db/repositories.js';
 import {
   readGarmentImageForBackup,
@@ -159,7 +164,7 @@ export async function importWardrobeBackup(
     preparedGarments.push({
       id,
       name: g.name,
-      category: g.category,
+      category: normalizeGarmentCategory(g.category),
       silhouette: g.silhouette,
       fabric: g.fabric,
       warmth: g.warmth,
@@ -301,6 +306,29 @@ export async function importWardrobeBackup(
     for (const old of existingGarments) {
       removeGarmentImages(old.image_path, old.thumb_path);
     }
+  }
+
+  const builtInSet = new Set<string>(GARMENT_CATEGORIES);
+  const currentSettings = getSettings();
+  const knownCustom = new Set(
+    currentSettings.custom_categories.map((c) => c.id)
+  );
+  const extraCategories = [...currentSettings.custom_categories];
+  let addedCustom = false;
+  for (const g of preparedGarments) {
+    if (!builtInSet.has(g.category) && !knownCustom.has(g.category)) {
+      if (extraCategories.length < 24) {
+        knownCustom.add(g.category);
+        extraCategories.push({
+          id: g.category,
+          label: getCategoryLabel(g.category),
+        });
+        addedCustom = true;
+      }
+    }
+  }
+  if (addedCustom) {
+    updateSettings({ custom_categories: extraCategories });
   }
 
   return {

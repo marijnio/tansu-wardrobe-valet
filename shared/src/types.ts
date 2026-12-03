@@ -1,13 +1,177 @@
 import { z } from 'zod';
 
-export const GARMENT_CATEGORIES = [
-  'top',
-  'outerwear',
-  'bottom',
-  'footwear',
-  'accessory',
+export const DEFAULT_GARMENT_CATEGORIES = [
+  { id: 't-shirts', label: 'T-Shirts', sizePlaceholder: 'e.g. M, L, 48' },
+  {
+    id: 'casual-shirts',
+    label: 'Casual Shirts',
+    sizePlaceholder: 'e.g. M, L, 48',
+  },
+  {
+    id: 'dress-shirts',
+    label: 'Dress Shirts',
+    sizePlaceholder: 'e.g. 15.5/34, M, 39',
+  },
+  {
+    id: 'sweaters',
+    label: 'Sweaters & Knitwear',
+    sizePlaceholder: 'e.g. M, L, 48',
+  },
+  { id: 'jackets', label: 'Jackets', sizePlaceholder: 'e.g. M, L, 48' },
+  { id: 'coats', label: 'Coats', sizePlaceholder: 'e.g. M, L, 48' },
+  {
+    id: 'suits',
+    label: 'Suits & Tailoring',
+    sizePlaceholder: 'e.g. 48R, 50, M',
+  },
+  {
+    id: 'pants-shorts',
+    label: 'Pants & Shorts',
+    sizePlaceholder: 'e.g. 32x30, M, 48',
+  },
+  { id: 'activewear', label: 'Activewear', sizePlaceholder: 'e.g. M, L' },
+  { id: 'underwear', label: 'Underwear & Base', sizePlaceholder: 'e.g. M, L' },
+  { id: 'footwear', label: 'Footwear', sizePlaceholder: 'e.g. EU 43, US 10' },
+  {
+    id: 'accessories',
+    label: 'Accessories',
+    sizePlaceholder: 'e.g. One size, M',
+  },
 ] as const;
-export type GarmentCategory = (typeof GARMENT_CATEGORIES)[number];
+
+export const GARMENT_CATEGORIES = [
+  't-shirts',
+  'casual-shirts',
+  'dress-shirts',
+  'sweaters',
+  'jackets',
+  'coats',
+  'suits',
+  'pants-shorts',
+  'activewear',
+  'underwear',
+  'footwear',
+  'accessories',
+] as const;
+
+export type DefaultGarmentCategory = (typeof GARMENT_CATEGORIES)[number];
+export type GarmentCategory = string;
+
+export const GarmentCategorySchema = z.string().trim().min(1).max(60);
+
+export const CustomCategorySchema = z.object({
+  id: z.string().trim().min(1).max(60),
+  label: z.string().trim().min(1).max(40),
+});
+export type CustomCategory = z.infer<typeof CustomCategorySchema>;
+
+export interface CategoryOption {
+  id: string;
+  label: string;
+  isCustom: boolean;
+  hidden?: boolean;
+}
+
+export const LEGACY_CATEGORY_MAP: Record<string, DefaultGarmentCategory> = {
+  top: 't-shirts',
+  outerwear: 'jackets',
+  bottom: 'pants-shorts',
+  footwear: 'footwear',
+  accessory: 'accessories',
+};
+
+export function normalizeGarmentCategory(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 't-shirts';
+  const lower = trimmed.toLowerCase();
+  if (lower in LEGACY_CATEGORY_MAP) {
+    return LEGACY_CATEGORY_MAP[lower]!;
+  }
+  const builtInMatch = DEFAULT_GARMENT_CATEGORIES.find(
+    (c) => c.id === lower || c.label.toLowerCase() === lower
+  );
+  if (builtInMatch) {
+    return builtInMatch.id;
+  }
+  return trimmed;
+}
+
+export function slugifyCategoryLabel(label: string): string {
+  const base = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return base || `cat-${Date.now().toString(36)}`;
+}
+
+function titleCaseSlug(slug: string): string {
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+export function getCategoryLabel(
+  categoryId: string,
+  customCategories?: CustomCategory[]
+): string {
+  const normalized = normalizeGarmentCategory(categoryId);
+  const builtIn = DEFAULT_GARMENT_CATEGORIES.find((c) => c.id === normalized);
+  if (builtIn) return builtIn.label;
+  const custom = customCategories?.find(
+    (c) => c.id === categoryId || c.id === normalized
+  );
+  if (custom) return custom.label;
+  return titleCaseSlug(categoryId);
+}
+
+export function getCategorySizePlaceholder(categoryId: string): string {
+  const normalized = normalizeGarmentCategory(categoryId);
+  const builtIn = DEFAULT_GARMENT_CATEGORIES.find((c) => c.id === normalized);
+  return builtIn?.sizePlaceholder ?? 'e.g. M, L, One size';
+}
+
+export function getActiveCategories(
+  settings?: {
+    custom_categories?: CustomCategory[];
+    hidden_categories?: string[];
+  } | null
+): CategoryOption[] {
+  const hiddenSet = new Set(settings?.hidden_categories ?? []);
+  const builtIns: CategoryOption[] = DEFAULT_GARMENT_CATEGORIES.filter(
+    (c) => !hiddenSet.has(c.id)
+  ).map((c) => ({
+    id: c.id,
+    label: c.label,
+    isCustom: false,
+  }));
+
+  const seenIds = new Set(DEFAULT_GARMENT_CATEGORIES.map((c) => c.id as string));
+  const customs: CategoryOption[] = [];
+  for (const c of settings?.custom_categories ?? []) {
+    if (!seenIds.has(c.id)) {
+      seenIds.add(c.id);
+      customs.push({
+        id: c.id,
+        label: c.label,
+        isCustom: true,
+      });
+    }
+  }
+
+  const combined = [...builtIns, ...customs];
+  if (combined.length > 0) return combined;
+  return [
+    {
+      id: DEFAULT_GARMENT_CATEGORIES[0].id,
+      label: DEFAULT_GARMENT_CATEGORIES[0].label,
+      isCustom: false,
+    },
+  ];
+}
 
 export const GARMENT_SILHOUETTES = [
   'boxy',
@@ -134,7 +298,7 @@ export const OptionalStoreUrlSchema = z
 export const GarmentSchema = z.object({
   id: z.string(),
   name: z.string(),
-  category: z.enum(GARMENT_CATEGORIES),
+  category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES),
   fabric: z.string(),
   warmth: z.enum(GARMENT_WARMTHS),
@@ -165,7 +329,7 @@ export type Garment = z.infer<typeof GarmentSchema>;
 
 export const CreateGarmentSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  category: z.enum(GARMENT_CATEGORIES),
+  category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
   fabric: z.string().trim().min(1).max(120),
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
@@ -294,6 +458,8 @@ export const AppSettingsSchema = z.object({
   dust_collector_days: z.number().int().min(7).max(365),
   onboarding_completed: z.boolean(),
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
+  custom_categories: z.array(CustomCategorySchema).max(24).default([]),
+  hidden_categories: z.array(z.string().trim().min(1).max(60)).max(24).default([]),
   llm_configured: z.boolean().optional(),
   llm_provider: z.string().optional(),
   llm_model: z.string().optional(),
@@ -312,6 +478,8 @@ export const UpdateSettingsSchema = z.object({
   dust_collector_days: z.number().int().min(7).max(365).optional(),
   onboarding_completed: z.boolean().optional(),
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
+  custom_categories: z.array(CustomCategorySchema).max(24).optional(),
+  hidden_categories: z.array(z.string().trim().min(1).max(60)).max(24).optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 
@@ -353,7 +521,7 @@ export type PackingResponse = z.infer<typeof PackingResponseSchema>;
 export const PurchaseCheckRequestSchema = z.object({
   valet_id: z.string().optional(),
   name: z.string().trim().min(1).max(120),
-  category: z.enum(GARMENT_CATEGORIES),
+  category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
   fabric: z.string().trim().max(120).optional(),
   color: z.string().trim().max(60).optional(),
@@ -422,7 +590,7 @@ export type BackupImage = z.infer<typeof BackupImageSchema>;
 export const BackupGarmentSchema = z.object({
   id: z.string().trim().min(1).max(120).optional(),
   name: z.string().trim().min(1).max(120),
-  category: z.enum(GARMENT_CATEGORIES),
+  category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
   fabric: z.string().trim().min(1).max(120),
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
@@ -513,7 +681,7 @@ export type ImportGarmentFromUrlRequest = z.infer<
 
 export const ImportGarmentDraftSchema = z.object({
   name: z.string(),
-  category: z.enum(GARMENT_CATEGORIES),
+  category: GarmentCategorySchema,
   silhouette: z.enum(GARMENT_SILHOUETTES),
   fabric: z.string(),
   warmth: z.enum(GARMENT_WARMTHS),
@@ -555,7 +723,7 @@ export type FetchRemoteImageRequest = z.infer<
 export const DraftGarmentDescriptionRequestSchema = z.object({
   garment_id: z.string().trim().max(120).optional(),
   name: z.string().trim().max(120).optional(),
-  category: z.enum(GARMENT_CATEGORIES).optional(),
+  category: GarmentCategorySchema.optional(),
   silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
   fabric: z.string().trim().max(120).optional(),
   warmth: z.enum(GARMENT_WARMTHS).optional(),

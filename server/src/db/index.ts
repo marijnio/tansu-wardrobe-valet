@@ -40,7 +40,7 @@ export function runMigrations(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS garments (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      category TEXT NOT NULL CHECK (category IN ('top', 'outerwear', 'bottom', 'footwear', 'accessory')),
+      category TEXT NOT NULL CHECK (length(trim(category)) > 0),
       silhouette TEXT NOT NULL CHECK (silhouette IN ('boxy', 'cropped', 'wide', 'tailored', 'relaxed')),
       fabric TEXT NOT NULL,
       warmth TEXT NOT NULL DEFAULT 'mid' CHECK (warmth IN ('light', 'mid', 'heavy')),
@@ -143,8 +143,19 @@ export function runMigrations(db: DatabaseSync): void {
       "ALTER TABLE settings ADD COLUMN custom_occasions TEXT NOT NULL DEFAULT '[]';"
     );
   }
+  if (!settingsCols.some((c) => c.name === 'custom_categories')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN custom_categories TEXT NOT NULL DEFAULT '[]';"
+    );
+  }
+  if (!settingsCols.some((c) => c.name === 'hidden_categories')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN hidden_categories TEXT NOT NULL DEFAULT '[]';"
+    );
+  }
 
   migrateGarmentColumns(db);
+  migrateGarmentCategories(db);
 
   // Remove empty legacy ghost sessions with generic consult titles
   db.exec(`
@@ -211,5 +222,86 @@ export function migrateGarmentColumns(db: DatabaseSync): void {
     if (!existing.has(colName)) {
       db.exec(ddl);
     }
+  }
+}
+
+export function migrateGarmentCategories(db: DatabaseSync): void {
+  const tableRow = db
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'garments'"
+    )
+    .get() as { sql?: string } | undefined;
+
+  if (tableRow?.sql && /category\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*category\s+IN\s*\(/i.test(tableRow.sql)) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN;');
+    try {
+      db.exec(`
+        CREATE TABLE garments_new (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL CHECK (length(trim(category)) > 0),
+          silhouette TEXT NOT NULL CHECK (silhouette IN ('boxy', 'cropped', 'wide', 'tailored', 'relaxed')),
+          fabric TEXT NOT NULL,
+          warmth TEXT NOT NULL DEFAULT 'mid' CHECK (warmth IN ('light', 'mid', 'heavy')),
+          weather_sensitive INTEGER NOT NULL DEFAULT 0,
+          colors TEXT NOT NULL DEFAULT '[]',
+          size TEXT,
+          store_url TEXT,
+          image_path TEXT,
+          thumb_path TEXT,
+          wear_count INTEGER NOT NULL DEFAULT 0,
+          wears_since_wash INTEGER NOT NULL DEFAULT 0,
+          max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
+          laundry_status TEXT NOT NULL DEFAULT 'clean' CHECK (laundry_status IN ('clean', 'needs_wash')),
+          last_worn_at TEXT,
+          last_washed_at TEXT,
+          notes TEXT,
+          description TEXT,
+          archived INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        INSERT INTO garments_new (
+          id, name, category, silhouette, fabric, warmth, weather_sensitive,
+          colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
+          max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
+          notes, description, archived, created_at, updated_at
+        )
+        SELECT
+          id, name, category, silhouette, fabric, warmth, weather_sensitive,
+          colors, size, store_url, image_path, thumb_path, wear_count, wears_since_wash,
+          max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
+          notes, description, archived, created_at, updated_at
+        FROM garments;
+
+        DROP TABLE garments;
+        ALTER TABLE garments_new RENAME TO garments;
+
+        CREATE INDEX IF NOT EXISTS idx_garments_category ON garments(category);
+        CREATE INDEX IF NOT EXISTS idx_garments_laundry ON garments(laundry_status);
+        CREATE INDEX IF NOT EXISTS idx_garments_archived ON garments(archived);
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  const legacyMappings: Array<[string, string]> = [
+    ['top', 't-shirts'],
+    ['outerwear', 'jackets'],
+    ['bottom', 'pants-shorts'],
+    ['accessory', 'accessories'],
+  ];
+  const updateStmt = db.prepare(
+    'UPDATE garments SET category = ? WHERE category = ?'
+  );
+  for (const [legacy, next] of legacyMappings) {
+    updateStmt.run(next, legacy);
   }
 }

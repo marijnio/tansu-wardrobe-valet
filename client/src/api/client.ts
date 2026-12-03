@@ -214,6 +214,12 @@ export const api = {
       { method: 'POST' }
     ),
 
+  reassignGarmentCategory: (from: string, to: string) =>
+    request<{ updated_count: number }>('/api/garments/reassign-category', {
+      method: 'POST',
+      body: JSON.stringify({ from, to }),
+    }),
+
   exportWardrobe: async (options?: {
     includePhotos?: boolean;
   }): Promise<{ blob: Blob; filename: string }> => {

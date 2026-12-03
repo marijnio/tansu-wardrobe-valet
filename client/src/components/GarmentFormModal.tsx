@@ -14,9 +14,11 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import {
-  GARMENT_CATEGORIES,
   GARMENT_SILHOUETTES,
   GARMENT_WARMTHS,
+  getActiveCategories,
+  getCategoryLabel,
+  getCategorySizePlaceholder,
   type BackupImage,
   type CreateGarmentInput,
   type Garment,
@@ -41,14 +43,6 @@ const PREFERRED_IMAGE_MIMES = [
   'image/gif',
   'image/avif',
 ];
-
-const SIZE_PLACEHOLDERS: Record<GarmentCategory, string> = {
-  top: 'e.g. M, L, 48',
-  outerwear: 'e.g. M, L, 48',
-  bottom: 'e.g. 32x30, M, 48',
-  footwear: 'e.g. EU 43, US 10',
-  accessory: 'e.g. One size, M',
-};
 
 function normalizeStoreUrl(raw: string): { value: string | null; error?: string } {
   const trimmed = raw.trim();
@@ -155,22 +149,35 @@ function fileToBackupImage(file: File): Promise<BackupImage> {
 
 interface GarmentFormModalProps {
   garment?: Garment | null;
+  defaultCategory?: GarmentCategory;
   onClose: () => void;
   onSaved: () => void;
 }
 
 export function GarmentFormModal({
   garment,
+  defaultCategory,
   onClose,
   onSaved,
 }: GarmentFormModalProps) {
   const { settings } = useValet();
   const isEdit = Boolean(garment);
   const existingImageUrl = garment?.thumb_path || garment?.image_path || null;
+  const activeCategories = getActiveCategories(settings);
+  const initialCategory =
+    garment?.category ?? defaultCategory ?? activeCategories[0]?.id ?? 't-shirts';
+  const categoryOptions = activeCategories.some((c) => c.id === initialCategory)
+    ? activeCategories
+    : [
+        ...activeCategories,
+        {
+          id: initialCategory,
+          label: getCategoryLabel(initialCategory, settings?.custom_categories),
+          isCustom: true,
+        },
+      ];
   const [name, setName] = useState(garment?.name ?? '');
-  const [category, setCategory] = useState<GarmentCategory>(
-    garment?.category ?? 'top'
-  );
+  const [category, setCategory] = useState<GarmentCategory>(initialCategory);
   const [silhouette, setSilhouette] = useState<GarmentSilhouette>(
     garment?.silhouette ?? 'boxy'
   );
@@ -922,11 +929,11 @@ export function GarmentFormModal({
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as GarmentCategory)}
-                  className="tansu-input px-3 py-2 text-sm capitalize"
+                  className="tansu-input px-3 py-2 text-sm"
                 >
-                  {GARMENT_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
+                  {categoryOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
                     </option>
                   ))}
                 </select>
@@ -992,7 +999,7 @@ export function GarmentFormModal({
                       maxLength={40}
                       value={size}
                       onChange={(e) => setSize(e.target.value)}
-                      placeholder={SIZE_PLACEHOLDERS[category]}
+                      placeholder={getCategorySizePlaceholder(category)}
                       className="tansu-input px-3.5 py-2 text-sm"
                     />
                   </div>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { migrateGarmentColumns } from '../../db/index.js';
+import { migrateGarmentCategories, migrateGarmentColumns } from '../../db/index.js';
 import { buildLocalFallbackDraft } from '../garmentImport.js';
 
 test('buildLocalFallbackDraft applies user color & size overrides and garment heuristics', () => {
@@ -24,7 +24,7 @@ test('buildLocalFallbackDraft applies user color & size overrides and garment he
   });
 
   assert.equal(draft.name, '14oz Japanese Selvedge Denim Chore Jacket');
-  assert.equal(draft.category, 'outerwear');
+  assert.equal(draft.category, 'jackets');
   assert.equal(draft.silhouette, 'boxy');
   assert.equal(draft.weather_sensitive, true);
   assert.deepEqual(draft.colors, ['Raw Indigo']);
@@ -55,7 +55,7 @@ test('buildLocalFallbackDraft works from raw pasted text when no URL was scraped
   });
 
   assert.equal(draft.name, 'Merino Wool Ribbed Knit Cardigan');
-  assert.equal(draft.category, 'outerwear');
+  assert.equal(draft.category, 'sweaters');
   assert.equal(draft.silhouette, 'relaxed');
   assert.equal(draft.fabric, '100% merino wool');
   assert.deepEqual(draft.colors, ['oatmeal']);
@@ -117,3 +117,91 @@ test('migrateGarmentColumns adds size, store_url, and description idempotently w
 
   db.close();
 });
+
+test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy category slugs', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE garments (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('top', 'outerwear', 'bottom', 'footwear', 'accessory')),
+      silhouette TEXT NOT NULL CHECK (silhouette IN ('boxy', 'cropped', 'wide', 'tailored', 'relaxed')),
+      fabric TEXT NOT NULL,
+      warmth TEXT NOT NULL DEFAULT 'mid' CHECK (warmth IN ('light', 'mid', 'heavy')),
+      weather_sensitive INTEGER NOT NULL DEFAULT 0,
+      colors TEXT NOT NULL DEFAULT '[]',
+      size TEXT,
+      store_url TEXT,
+      image_path TEXT,
+      thumb_path TEXT,
+      wear_count INTEGER NOT NULL DEFAULT 0,
+      wears_since_wash INTEGER NOT NULL DEFAULT 0,
+      max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
+      laundry_status TEXT NOT NULL DEFAULT 'clean' CHECK (laundry_status IN ('clean', 'needs_wash')),
+      last_worn_at TEXT,
+      last_washed_at TEXT,
+      notes TEXT,
+      description TEXT,
+      archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE outfit_logs (
+      id TEXT PRIMARY KEY,
+      worn_at TEXT NOT NULL,
+      valet_id TEXT NOT NULL,
+      occasion TEXT NOT NULL DEFAULT 'Everyday',
+      briefing TEXT,
+      weather_snapshot TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE outfit_log_items (
+      outfit_log_id TEXT NOT NULL REFERENCES outfit_logs(id) ON DELETE CASCADE,
+      garment_id TEXT NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
+      PRIMARY KEY (outfit_log_id, garment_id)
+    );
+    INSERT INTO garments (id, name, category, silhouette, fabric, created_at, updated_at)
+    VALUES
+      ('g-top', 'Tee', 'top', 'boxy', 'cotton', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('g-out', 'Jacket', 'outerwear', 'cropped', 'canvas', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('g-bot', 'Chinos', 'bottom', 'wide', 'twill', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('g-acc', 'Cap', 'accessory', 'relaxed', 'cotton', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+    INSERT INTO outfit_logs (id, worn_at, valet_id, created_at)
+    VALUES ('log-1', '2026-01-02T00:00:00Z', 'chino', '2026-01-02T00:00:00Z');
+    INSERT INTO outfit_log_items (outfit_log_id, garment_id) VALUES ('log-1', 'g-top');
+  `);
+
+  migrateGarmentCategories(db);
+  // Idempotent on second run
+  migrateGarmentCategories(db);
+
+  const rows = db
+    .prepare('SELECT id, category FROM garments ORDER BY id')
+    .all() as Array<{ id: string; category: string }>;
+  const map = new Map(rows.map((r) => [r.id, r.category]));
+  assert.equal(map.get('g-top'), 't-shirts');
+  assert.equal(map.get('g-out'), 'jackets');
+  assert.equal(map.get('g-bot'), 'pants-shorts');
+  assert.equal(map.get('g-acc'), 'accessories');
+
+  // Verify custom categories can now be inserted without CHECK failure
+  db.prepare(
+    `INSERT INTO garments (id, name, category, silhouette, fabric, created_at, updated_at)
+     VALUES ('g-custom', 'Linen Robe', 'loungewear', 'relaxed', 'linen', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+  ).run();
+
+  const customRow = db
+    .prepare('SELECT category FROM garments WHERE id = ?')
+    .get('g-custom') as { category: string };
+  assert.equal(customRow.category, 'loungewear');
+
+  // Verify outfit_log_items foreign key rows survived
+  const logItem = db
+    .prepare('SELECT garment_id FROM outfit_log_items WHERE outfit_log_id = ?')
+    .get('log-1') as { garment_id: string };
+  assert.equal(logItem.garment_id, 'g-top');
+
+  db.close();
+});
+
