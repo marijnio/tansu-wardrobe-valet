@@ -39,6 +39,12 @@ export type TempUnit = (typeof TEMP_UNITS)[number];
 export const CHAT_MODES = ['chat', 'packing', 'purchase_check'] as const;
 export type ChatMode = (typeof CHAT_MODES)[number];
 
+const HttpUrlString = z
+  .string()
+  .trim()
+  .max(1000)
+  .refine((val) => /^https?:\/\//i.test(val), 'Must be an http(s) URL');
+
 export const ValetThemeSchema = z.object({
   bg: z.string(),
   surface: z.string(),
@@ -114,6 +120,9 @@ export const GarmentSchema = z.object({
   last_worn_at: z.string().nullable(),
   last_washed_at: z.string().nullable(),
   notes: z.string().nullable(),
+  size: z.string().nullable(),
+  description: z.string().nullable(),
+  source_url: z.string().nullable(),
   archived: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -136,6 +145,9 @@ export const CreateGarmentSchema = z.object({
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
   laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
   notes: z.string().trim().max(500).nullable().optional(),
+  size: z.string().trim().max(40).nullable().optional(),
+  description: z.string().trim().max(800).nullable().optional(),
+  source_url: HttpUrlString.nullable().optional(),
 });
 export type CreateGarmentInput = z.infer<typeof CreateGarmentSchema>;
 
@@ -385,6 +397,9 @@ export const BackupGarmentSchema = z.object({
   last_worn_at: z.string().nullable().optional(),
   last_washed_at: z.string().nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
+  size: z.string().trim().max(40).nullable().optional(),
+  description: z.string().trim().max(800).nullable().optional(),
+  source_url: HttpUrlString.nullable().optional(),
   archived: z.boolean().default(false),
   created_at: z.string().optional(),
   updated_at: z.string().optional(),
@@ -434,3 +449,94 @@ export const WardrobeImportResultSchema = z.object({
   total_garments: z.number().int().nonnegative(),
 });
 export type WardrobeImportResult = z.infer<typeof WardrobeImportResultSchema>;
+
+export const ScrapedImageAssetSchema = z.object({
+  url: z.string().min(1).max(2000),
+  mime: z.string().min(1).max(64),
+  data: z.string().min(1),
+  alt: z.string().nullable().optional(),
+});
+export type ScrapedImageAsset = z.infer<typeof ScrapedImageAssetSchema>;
+
+export const ImportGarmentFromUrlRequestSchema = z
+  .object({
+    url: HttpUrlString.optional(),
+    color: z.string().trim().max(80).optional(),
+    size: z.string().trim().max(40).optional(),
+    raw_text: z.string().trim().max(15000).optional(),
+  })
+  .refine(
+    (data) => Boolean(data.url?.trim() || data.raw_text?.trim()),
+    { message: 'Provide a product URL or pasted product text' }
+  );
+export type ImportGarmentFromUrlRequest = z.infer<
+  typeof ImportGarmentFromUrlRequestSchema
+>;
+
+export const ImportGarmentDraftSchema = z.object({
+  name: z.string(),
+  category: z.enum(GARMENT_CATEGORIES),
+  silhouette: z.enum(GARMENT_SILHOUETTES),
+  fabric: z.string(),
+  warmth: z.enum(GARMENT_WARMTHS),
+  weather_sensitive: z.boolean(),
+  colors: z.array(z.string()),
+  max_wears_before_wash: z.number().int().min(1).max(60),
+  size: z.string().nullable(),
+  description: z.string(),
+  notes: z.string().nullable(),
+  source_url: z.string().nullable(),
+});
+export type ImportGarmentDraft = z.infer<typeof ImportGarmentDraftSchema>;
+
+export const ImportGarmentFromUrlResponseSchema = z.object({
+  draft: ImportGarmentDraftSchema,
+  image: ScrapedImageAssetSchema.nullable(),
+  candidate_images: z.array(ScrapedImageAssetSchema),
+  selected_image_url: z.string().nullable(),
+  source: z.enum(['llm', 'local_fallback']),
+  warnings: z.array(z.string()),
+});
+export type ImportGarmentFromUrlResponse = z.infer<
+  typeof ImportGarmentFromUrlResponseSchema
+>;
+
+export const FetchRemoteImageRequestSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .refine((val) => /^https?:\/\//i.test(val), 'Must be an http(s) URL'),
+  referer: HttpUrlString.optional(),
+});
+export type FetchRemoteImageRequest = z.infer<
+  typeof FetchRemoteImageRequestSchema
+>;
+
+export const DraftGarmentDescriptionRequestSchema = z.object({
+  garment_id: z.string().trim().max(120).optional(),
+  name: z.string().trim().max(120).optional(),
+  category: z.enum(GARMENT_CATEGORIES).optional(),
+  silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
+  fabric: z.string().trim().max(120).optional(),
+  warmth: z.enum(GARMENT_WARMTHS).optional(),
+  weather_sensitive: z.boolean().optional(),
+  colors: z.array(z.string().trim().max(40)).max(8).optional(),
+  size: z.string().trim().max(40).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  source_url: HttpUrlString.nullable().optional(),
+  image: BackupImageSchema.nullable().optional(),
+});
+export type DraftGarmentDescriptionRequest = z.infer<
+  typeof DraftGarmentDescriptionRequestSchema
+>;
+
+export const DraftGarmentDescriptionResponseSchema = z.object({
+  description: z.string(),
+  source: z.enum(['llm', 'local_fallback']),
+  used_image: z.boolean(),
+});
+export type DraftGarmentDescriptionResponse = z.infer<
+  typeof DraftGarmentDescriptionResponseSchema
+>;

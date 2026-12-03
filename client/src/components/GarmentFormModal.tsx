@@ -1,17 +1,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Upload, Trash2, Clipboard, Check } from 'lucide-react';
+import {
+  X,
+  Upload,
+  Trash2,
+  Clipboard,
+  Check,
+  Link2,
+  Sparkles,
+  Loader2,
+  ExternalLink,
+  ChevronDown,
+  ChevronUp,
+  AlertCircle,
+} from 'lucide-react';
 import {
   GARMENT_CATEGORIES,
   GARMENT_SILHOUETTES,
   GARMENT_WARMTHS,
+  type BackupImage,
   type CreateGarmentInput,
   type Garment,
   type GarmentCategory,
   type GarmentSilhouette,
   type GarmentWarmth,
   type LaundryStatus,
+  type ScrapedImageAsset,
 } from '@tansu/shared';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
+import { useValet } from '../context/ValetContext';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IS_MAC =
@@ -72,6 +88,38 @@ function extractClipboardImage(data: DataTransfer | null): File | null {
   return null;
 }
 
+function base64ToImageFile(asset: ScrapedImageAsset): File {
+  const binary = atob(asset.data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], `imported-product.${extFromMime(asset.mime)}`, {
+    type: asset.mime,
+  });
+}
+
+function fileToBackupImage(file: File): Promise<BackupImage> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      const base64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : '';
+      if (!base64) {
+        reject(new Error('Could not read image'));
+        return;
+      }
+      resolve({
+        mime: file.type || 'image/webp',
+        data: base64,
+      });
+    };
+    reader.onerror = () => reject(new Error('Could not read image'));
+    reader.readAsDataURL(file);
+  });
+}
+
 interface GarmentFormModalProps {
   garment?: Garment | null;
   onClose: () => void;
@@ -83,6 +131,7 @@ export function GarmentFormModal({
   onClose,
   onSaved,
 }: GarmentFormModalProps) {
+  const { settings } = useValet();
   const isEdit = Boolean(garment);
   const existingImageUrl = garment?.thumb_path || garment?.image_path || null;
   const [name, setName] = useState(garment?.name ?? '');
@@ -108,12 +157,45 @@ export function GarmentFormModal({
   const [weatherSensitive, setWeatherSensitive] = useState(
     garment?.weather_sensitive ?? false
   );
+  const [size, setSize] = useState(garment?.size ?? '');
+  const [description, setDescription] = useState(garment?.description ?? '');
+  const [sourceUrl, setSourceUrl] = useState(garment?.source_url ?? '');
   const [notes, setNotes] = useState(garment?.notes ?? '');
+
+  // Quick URL import state
+  const [importOpen, setImportOpen] = useState(!isEdit);
+  const [importUrl, setImportUrl] = useState(garment?.source_url ?? '');
+  const [importColor, setImportColor] = useState('');
+  const [importSize, setImportSize] = useState(garment?.size ?? '');
+  const [rawTextOpen, setRawTextOpen] = useState(false);
+  const [rawText, setRawText] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [importSuccessNote, setImportSuccessNote] = useState<string | null>(
+    null
+  );
+
+  // Image & scraped candidates state
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(existingImageUrl);
   const [imageSource, setImageSource] = useState<
-    'file' | 'paste' | 'drop' | null
+    'file' | 'paste' | 'drop' | 'import' | null
   >(null);
+  const [candidateImages, setCandidateImages] = useState<ScrapedImageAsset[]>(
+    []
+  );
+  const [selectedCandidateUrl, setSelectedCandidateUrl] = useState<
+    string | null
+  >(null);
+  const [loadingCandidateUrl, setLoadingCandidateUrl] = useState<string | null>(
+    null
+  );
+
+  // Description drafting state
+  const [draftingDescription, setDraftingDescription] = useState(false);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+
   const [justPasted, setJustPasted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
@@ -125,7 +207,7 @@ export function GarmentFormModal({
   const pasteHighlightTimerRef = useRef<number | null>(null);
 
   const applyImageFile = useCallback(
-    (rawFile: File | Blob, source: 'file' | 'paste' | 'drop') => {
+    (rawFile: File | Blob, source: 'file' | 'paste' | 'drop' | 'import') => {
       if (rawFile.type && !rawFile.type.startsWith('image/')) {
         setPasteNotice('Only image files can be attached.');
         return;
@@ -282,6 +364,149 @@ export function GarmentFormModal({
     }
   };
 
+  const handleImportFromUrl = async () => {
+    const trimmedUrl = importUrl.trim();
+    const trimmedRaw = rawText.trim();
+    if ((!trimmedUrl && !trimmedRaw) || importing || saving) return;
+
+    setImporting(true);
+    setImportError(null);
+    setImportWarnings([]);
+    setImportSuccessNote(null);
+    setDraftNotice(null);
+
+    try {
+      const res = await api.importGarmentFromUrl({
+        url: trimmedUrl || undefined,
+        color: importColor.trim() || undefined,
+        size: importSize.trim() || undefined,
+        raw_text: trimmedRaw || undefined,
+      });
+
+      const d = res.draft;
+      setName(d.name);
+      setCategory(d.category);
+      setSilhouette(d.silhouette);
+      setFabric(d.fabric);
+      setWarmth(d.warmth);
+      setWeatherSensitive(d.weather_sensitive);
+      setColorsInput(d.colors.join(', '));
+      setMaxWears(d.max_wears_before_wash);
+      if (d.size) setSize(d.size);
+      setDescription(d.description);
+      if (d.notes && (!notes.trim() || !isEdit)) {
+        setNotes(d.notes);
+      }
+      if (d.source_url) {
+        setSourceUrl(d.source_url);
+        setImportUrl(d.source_url);
+      }
+
+      setCandidateImages(res.candidate_images);
+      setSelectedCandidateUrl(res.selected_image_url);
+      if (res.image) {
+        applyImageFile(base64ToImageFile(res.image), 'import');
+      }
+
+      setImportWarnings(res.warnings);
+      setImportSuccessNote(
+        res.source === 'llm'
+          ? 'Autofilled from product page & AI summary.'
+          : 'Autofilled from page metadata (configure an LLM key for richer summaries).'
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.canPasteText) {
+        setRawTextOpen(true);
+      }
+      setImportError(
+        err instanceof Error ? err.message : 'Failed to import product URL.'
+      );
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleSelectCandidateImage = async (candidate: ScrapedImageAsset) => {
+    if (loadingCandidateUrl || saving) return;
+    setLoadingCandidateUrl(candidate.url);
+    setPasteNotice(null);
+    try {
+      const res = await api.fetchRemoteImage({
+        url: candidate.url,
+        referer: /^https?:\/\//i.test(sourceUrl.trim())
+          ? sourceUrl.trim()
+          : /^https?:\/\//i.test(importUrl.trim())
+          ? importUrl.trim()
+          : undefined,
+      });
+      setSelectedCandidateUrl(candidate.url);
+      applyImageFile(base64ToImageFile(res.image), 'import');
+    } catch (err) {
+      setPasteNotice(
+        err instanceof Error ? err.message : 'Could not load selected photo.'
+      );
+    } finally {
+      setLoadingCandidateUrl(null);
+    }
+  };
+
+  const handleDraftDescription = async () => {
+    if (draftingDescription || saving) return;
+    setDraftingDescription(true);
+    setDraftNotice(null);
+    setError(null);
+
+    try {
+      const colors = colorsInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const pendingImage = imageFile
+        ? await fileToBackupImage(imageFile).catch(() => null)
+        : null;
+      const trimmedSourceUrl = sourceUrl.trim();
+
+      const res = await api.draftGarmentDescription({
+        garment_id: garment?.id,
+        name: name.trim() || undefined,
+        category,
+        silhouette,
+        fabric: fabric.trim() || undefined,
+        warmth,
+        weather_sensitive: weatherSensitive,
+        colors,
+        size: size.trim() || null,
+        notes: notes.trim() || null,
+        source_url: /^https?:\/\//i.test(trimmedSourceUrl)
+          ? trimmedSourceUrl
+          : null,
+        image: pendingImage,
+      });
+
+      setDescription(res.description);
+      setDraftNotice(
+        res.source === 'llm'
+          ? res.used_image
+            ? 'Drafted from photo & garment details.'
+            : 'Drafted from garment details.'
+          : 'Drafted local summary from garment details (no LLM configured).'
+      );
+    } catch (err) {
+      setDraftNotice(
+        err instanceof Error ? err.message : 'Could not draft description.'
+      );
+    } finally {
+      setDraftingDescription(false);
+    }
+  };
+
+  const handleImportInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void handleImportFromUrl();
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -292,6 +517,7 @@ export function GarmentFormModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const trimmedSourceUrl = sourceUrl.trim();
     const payload: CreateGarmentInput = {
       name: name.trim(),
       category,
@@ -302,6 +528,9 @@ export function GarmentFormModal({
       colors,
       max_wears_before_wash: Number(maxWears) || 3,
       laundry_status: laundryStatus,
+      size: size.trim() ? size.trim() : null,
+      description: description.trim() ? description.trim() : null,
+      source_url: trimmedSourceUrl ? trimmedSourceUrl : null,
       notes: notes.trim() ? notes.trim() : null,
     };
 
@@ -355,6 +584,154 @@ export function GarmentFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Quick fill from product URL */}
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3.5">
+            <button
+              type="button"
+              onClick={() => setImportOpen((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 bg-transparent border-0 p-0 cursor-pointer text-left"
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                <Link2 size={14} className="text-[var(--accent)]" />
+                Quick fill from product URL
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs text-muted">
+                {importOpen ? (
+                  <>
+                    Hide <ChevronUp size={14} />
+                  </>
+                ) : (
+                  <>
+                    Open <ChevronDown size={14} />
+                  </>
+                )}
+              </span>
+            </button>
+
+            {importOpen && (
+              <div className="mt-3 space-y-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-muted mb-1">
+                    Product URL
+                  </label>
+                  <input
+                    type="url"
+                    value={importUrl}
+                    onChange={(e) => setImportUrl(e.target.value)}
+                    onKeyDown={handleImportInputKeyDown}
+                    placeholder="https://store.example.com/products/..."
+                    className="tansu-input px-3 py-1.5 text-xs bg-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      Color bought
+                    </label>
+                    <input
+                      type="text"
+                      value={importColor}
+                      onChange={(e) => setImportColor(e.target.value)}
+                      onKeyDown={handleImportInputKeyDown}
+                      placeholder="e.g. Olive, Indigo"
+                      className="tansu-input px-3 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      Size bought
+                    </label>
+                    <input
+                      type="text"
+                      value={importSize}
+                      onChange={(e) => setImportSize(e.target.value)}
+                      onKeyDown={handleImportInputKeyDown}
+                      placeholder="e.g. M, 32x30, US 10"
+                      className="tansu-input px-3 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRawTextOpen((prev) => !prev)}
+                    className="text-xs text-muted hover:text-[var(--ink)] underline cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    {rawTextOpen
+                      ? 'Hide pasted product text'
+                      : 'Site blocked? Paste product text'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleImportFromUrl()}
+                    disabled={
+                      importing ||
+                      saving ||
+                      (!importUrl.trim() && !rawText.trim())
+                    }
+                    className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
+                  >
+                    {importing ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" />
+                        Reading page...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={13} />
+                        Scrape &amp; autofill
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {rawTextOpen && (
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      Pasted product details
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={rawText}
+                      onChange={(e) => setRawText(e.target.value)}
+                      placeholder="Copy-paste product title, fabric composition, and fit notes from the store page..."
+                      className="tansu-input px-3 py-1.5 text-xs bg-white"
+                    />
+                  </div>
+                )}
+
+                {!settings?.llm_configured && (
+                  <p className="text-[11px] text-muted m-0">
+                    Tip: Configure an LLM key in your environment for AI-written garment descriptions and visual color matching.
+                  </p>
+                )}
+
+                {importError && (
+                  <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                    <span>{importError}</span>
+                  </div>
+                )}
+
+                {importSuccessNote && (
+                  <div className="px-3 py-2 rounded-xl bg-white border border-[var(--border)] text-xs text-[var(--ink)]">
+                    <p className="m-0 font-medium">{importSuccessNote}</p>
+                    {importWarnings.length > 0 && (
+                      <ul className="m-0 mt-1 pl-4 text-muted space-y-0.5">
+                        {importWarnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Image upload */}
             <div
               onDragOver={handleDragOver}
@@ -435,6 +812,8 @@ export function GarmentFormModal({
                   <p className="text-xs text-muted mt-1.5 mb-0 truncate">
                     {imageSource === 'paste'
                       ? 'Pasted image ready (saved as WebP).'
+                      : imageSource === 'import'
+                      ? 'Imported product photo ready (saved as WebP).'
                       : `Ready to upload: ${imageFile.name} (saved as WebP).`}
                   </p>
                 ) : (
@@ -444,6 +823,45 @@ export function GarmentFormModal({
                 )}
               </div>
             </div>
+
+            {candidateImages.length > 1 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-muted m-0">
+                  Scraped product photos ({candidateImages.length}) — click to swap
+                </p>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {candidateImages.map((cand) => {
+                    const isSelected = cand.url === selectedCandidateUrl;
+                    const isLoading = cand.url === loadingCandidateUrl;
+                    return (
+                      <button
+                        key={cand.url}
+                        type="button"
+                        onClick={() => void handleSelectCandidateImage(cand)}
+                        disabled={Boolean(loadingCandidateUrl) || saving}
+                        title={cand.alt || 'Select scraped photo'}
+                        className={`relative w-14 h-16 shrink-0 rounded-xl overflow-hidden border-2 bg-white cursor-pointer p-0 transition-all ${
+                          isSelected
+                            ? 'border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
+                            : 'border-[var(--border)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <img
+                          src={`data:${cand.mime};base64,${cand.data}`}
+                          alt={cand.alt || 'Candidate'}
+                          className="w-full h-full object-cover block"
+                        />
+                        {isLoading && (
+                          <span className="absolute inset-0 bg-black/35 flex items-center justify-center text-white">
+                            <Loader2 size={14} className="animate-spin" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-muted mb-1">
@@ -524,7 +942,19 @@ export function GarmentFormModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Size
+                </label>
+                <input
+                  type="text"
+                  value={size}
+                  onChange={(e) => setSize(e.target.value)}
+                  placeholder="e.g. M, 32"
+                  className="tansu-input px-3 py-2 text-sm"
+                />
+              </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
                   Warmth
@@ -584,6 +1014,42 @@ export function GarmentFormModal({
             </label>
 
             <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-muted m-0">
+                  Description (for valet AI)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleDraftDescription()}
+                  disabled={draftingDescription || saving}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:opacity-80 cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50"
+                >
+                  {draftingDescription ? (
+                    <>
+                      <Loader2 size={12} className="animate-spin" />
+                      Drafting...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={12} />
+                      Draft with AI
+                    </>
+                  )}
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Concise summary of cut, collar/pockets, fabric drape, texture, and formality so your valets understand this piece..."
+                className="tansu-input px-3.5 py-2 text-sm"
+              />
+              {draftNotice && (
+                <p className="text-[11px] text-muted mt-1 mb-0">{draftNotice}</p>
+              )}
+            </div>
+
+            <div>
               <label className="block text-xs font-medium text-muted mb-1">
                 Care or styling notes
               </label>
@@ -594,6 +1060,32 @@ export function GarmentFormModal({
                 placeholder="Fit notes, break-in state, or pairing reminders..."
                 className="tansu-input px-3.5 py-2 text-sm"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">
+                Product URL (optional)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="tansu-input px-3.5 py-2 text-sm flex-1"
+                />
+                {/^https?:\/\//i.test(sourceUrl.trim()) && (
+                  <a
+                    href={sourceUrl.trim()}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open product page"
+                    className="tansu-btn tansu-btn-secondary p-2.5 shrink-0"
+                  >
+                    <ExternalLink size={14} />
+                  </a>
+                )}
+              </div>
             </div>
 
             {error && (

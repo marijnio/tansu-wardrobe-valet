@@ -26,6 +26,8 @@ function summarizeInventoryForLlm(garments: Garment[]) {
     warmth: g.warmth,
     weather_sensitive: g.weather_sensitive,
     colors: g.colors,
+    ...(g.size ? { size: g.size } : {}),
+    ...(g.description ? { description: g.description } : {}),
     laundry_status: g.laundry_status,
     wear_count: g.wear_count,
     days_since_worn: g.days_since_worn,

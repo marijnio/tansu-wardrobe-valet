@@ -1,5 +1,11 @@
 import { config } from '../config.js';
 
+export interface LlmImageInput {
+  mime: string;
+  data: string; // base64
+  label?: string;
+}
+
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -48,10 +54,15 @@ export function isLlmConfigured(): boolean {
 
 export async function callLlmChat(params: {
   systemPrompt: string;
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    images?: LlmImageInput[];
+  }>;
   jsonMode?: boolean;
   maxTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
 }): Promise<string> {
   const { provider, model, baseUrl, configured } = getResolvedLlmSettings();
   if (!configured) {
@@ -60,6 +71,7 @@ export async function callLlmChat(params: {
 
   const maxTokens = params.maxTokens ?? 900;
   const temperature = params.temperature ?? 0.6;
+  const timeoutMs = params.timeoutMs ?? 30000;
 
   if (provider === 'anthropic') {
     const res = await fetch(`${baseUrl}/messages`, {
@@ -74,12 +86,30 @@ export async function callLlmChat(params: {
         max_tokens: maxTokens,
         temperature,
         system: params.systemPrompt,
-        messages: params.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
+        messages: params.messages.map((m) => {
+          if (!m.images || m.images.length === 0) {
+            return { role: m.role, content: m.content };
+          }
+          const blocks: Array<Record<string, unknown>> = [
+            { type: 'text', text: m.content },
+          ];
+          for (const img of m.images) {
+            if (img.label) {
+              blocks.push({ type: 'text', text: img.label });
+            }
+            blocks.push({
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: img.mime,
+                data: img.data,
+              },
+            });
+          }
+          return { role: m.role, content: blocks };
+        }),
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!res.ok) {
@@ -113,7 +143,26 @@ export async function callLlmChat(params: {
     max_tokens: maxTokens,
     messages: [
       { role: 'system', content: params.systemPrompt },
-      ...params.messages,
+      ...params.messages.map((m) => {
+        if (!m.images || m.images.length === 0) {
+          return { role: m.role, content: m.content };
+        }
+        const parts: Array<Record<string, unknown>> = [
+          { type: 'text', text: m.content },
+        ];
+        for (const img of m.images) {
+          if (img.label) {
+            parts.push({ type: 'text', text: img.label });
+          }
+          parts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${img.mime};base64,${img.data}`,
+            },
+          });
+        }
+        return { role: m.role, content: parts };
+      }),
     ],
   };
 
@@ -133,7 +182,7 @@ export async function callLlmChat(params: {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!res.ok) {

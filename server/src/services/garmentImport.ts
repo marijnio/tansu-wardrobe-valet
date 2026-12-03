@@ -1,0 +1,701 @@
+import sharp from 'sharp';
+import { z } from 'zod';
+import {
+  GARMENT_CATEGORIES,
+  GARMENT_SILHOUETTES,
+  GARMENT_WARMTHS,
+  type DraftGarmentDescriptionRequest,
+  type DraftGarmentDescriptionResponse,
+  type GarmentCategory,
+  type GarmentSilhouette,
+  type GarmentWarmth,
+  type ImportGarmentDraft,
+  type ImportGarmentFromUrlRequest,
+  type ImportGarmentFromUrlResponse,
+  type ScrapedImageAsset,
+} from '@tansu/shared';
+import { getGarmentById } from '../db/repositories.js';
+import {
+  callLlmChat,
+  extractJsonObject,
+  isLlmConfigured,
+  type LlmImageInput,
+} from './llm.js';
+import {
+  fetchRemoteImageBuffer,
+  processImageBuffer,
+  ProductScrapeError,
+  scrapeProductPage,
+  type ScrapedProductPage,
+} from './productScraper.js';
+import { readGarmentImageForBackup } from './uploads.js';
+
+const ImportLlmOutputSchema = z.object({
+  name: z.string().min(1),
+  category: z.enum(GARMENT_CATEGORIES).default('top'),
+  silhouette: z.enum(GARMENT_SILHOUETTES).default('relaxed'),
+  fabric: z.string().min(1),
+  warmth: z.enum(GARMENT_WARMTHS).default('mid'),
+  weather_sensitive: z.boolean().default(false),
+  colors: z.array(z.string()).default([]),
+  max_wears_before_wash: z.number().int().min(1).max(60).default(3),
+  description: z.string().min(1),
+  notes: z.string().nullable().optional(),
+  selected_image_index: z.number().int().min(0).nullable().optional(),
+});
+
+const DraftDescriptionLlmSchema = z.object({
+  description: z.string().min(1),
+});
+
+interface PreparedCandidate {
+  url: string;
+  alt: string | null;
+  variantColor: string | null;
+  buffer: Buffer;
+  thumb: ScrapedImageAsset;
+  vision: LlmImageInput;
+}
+
+function clampString(val: string, maxLen: number): string {
+  const cleaned = val.replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return cleaned.slice(0, maxLen - 1).trimEnd() + '…';
+}
+
+function normalizeColorsInput(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+function inferCategory(text: string): GarmentCategory {
+  const lower = text.toLowerCase();
+  if (
+    /\b(sneaker|shoe|boot|loafer|moccasin|derby|oxford shoe|runner|sandal|clog|mule|trainer)\b/.test(
+      lower
+    )
+  ) {
+    return 'footwear';
+  }
+  if (
+    /\b(jacket|coat|parka|blazer|trench|anorak|windbreaker|overshirt|chore|bomber|vest|gilet|puffer|shell|cardigan)\b/.test(
+      lower
+    )
+  ) {
+    return 'outerwear';
+  }
+  if (
+    /\b(pant|pants|trouser|trousers|jean|jeans|denim|chino|chinos|short|shorts|skirt|cargo|legging|sweatpant)\b/.test(
+      lower
+    )
+  ) {
+    return 'bottom';
+  }
+  if (
+    /\b(bag|tote|backpack|sling|cap|hat|beanie|belt|scarf|glove|sock|socks|tie|wallet|watch|sunglass)\b/.test(
+      lower
+    )
+  ) {
+    return 'accessory';
+  }
+  return 'top';
+}
+
+function inferSilhouette(text: string): GarmentSilhouette {
+  const lower = text.toLowerCase();
+  if (/\b(boxy|square fit|drop shoulder)\b/.test(lower)) return 'boxy';
+  if (/\b(cropped|short length)\b/.test(lower)) return 'cropped';
+  if (/\b(wide|baggy|loose|balloon|full leg|wide-leg)\b/.test(lower)) {
+    return 'wide';
+  }
+  if (/\b(tailored|slim|structured|fitted|pleated trouser|blazer)\b/.test(lower)) {
+    return 'tailored';
+  }
+  return 'relaxed';
+}
+
+function inferWarmth(text: string, category: GarmentCategory): GarmentWarmth {
+  const lower = text.toLowerCase();
+  if (
+    /\b(heavyweight|down|insulated|fleece|shearling|melton|wool coat|puffer|parka|chunky knit|cashmere)\b/.test(
+      lower
+    )
+  ) {
+    return 'heavy';
+  }
+  if (
+    /\b(linen|poplin|jersey|t-shirt|tee|mesh|lightweight|chambray|seersucker|short sleeve|camp shirt|rayon)\b/.test(
+      lower
+    )
+  ) {
+    return 'light';
+  }
+  return category === 'outerwear' ? 'mid' : 'mid';
+}
+
+function inferFabric(scraped: ScrapedProductPage): string {
+  if (scraped.material) {
+    return clampString(scraped.material, 120);
+  }
+  const combined = `${scraped.title ?? ''} ${scraped.description ?? ''} ${scraped.cleanedText}`;
+  const pctMatch =
+    /\b\d{1,3}%\s*[a-z]+(?:\s+[a-z]+)?(?:\s*,\s*\d{1,3}%\s*[a-z]+(?:\s+[a-z]+)?){0,2}/i.exec(
+      combined
+    );
+  if (pctMatch) {
+    return clampString(pctMatch[0], 120);
+  }
+
+  const fabricKeywords = [
+    'selvedge denim',
+    'raw denim',
+    'duck canvas',
+    'organic cotton',
+    'cotton twill',
+    'cotton oxford',
+    'cotton jersey',
+    'merino wool',
+    'tropical wool',
+    'ripstop nylon',
+    'waxed canvas',
+    'suede',
+    'leather',
+    'linen',
+    'corduroy',
+    'fleece',
+    'cashmere',
+    'silk',
+    'denim',
+    'cotton',
+    'wool',
+    'nylon',
+  ];
+  const lower = combined.toLowerCase();
+  for (const kw of fabricKeywords) {
+    if (lower.includes(kw)) return kw;
+  }
+  return 'cotton blend';
+}
+
+function inferWeatherSensitive(text: string): boolean {
+  return /\b(suede|nubuck|leather|raw denim|selvedge|silk|cashmere|velvet)\b/i.test(
+    text
+  );
+}
+
+function defaultWearsBeforeWash(
+  category: GarmentCategory,
+  fabric: string
+): number {
+  const lower = fabric.toLowerCase();
+  if (lower.includes('denim')) return 15;
+  if (category === 'outerwear' || category === 'footwear' || category === 'accessory') {
+    return 20;
+  }
+  if (category === 'bottom') return 5;
+  if (/\b(knit|sweater|wool|cardigan|hoodie|oxford)\b/i.test(lower)) return 4;
+  return 2;
+}
+
+/** Deterministic local fallback when no LLM is configured or LLM parsing fails. */
+export function buildLocalFallbackDraft(params: {
+  scraped: ScrapedProductPage;
+  colorInput?: string;
+  sizeInput?: string;
+  sourceUrl: string | null;
+}): ImportGarmentDraft {
+  const { scraped, colorInput, sizeInput, sourceUrl } = params;
+  const combined = [
+    scraped.title,
+    scraped.category,
+    scraped.description,
+    scraped.shopifyTags.join(' '),
+    scraped.cleanedText.slice(0, 1500),
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const rawTitle = scraped.title || scraped.cleanedText.slice(0, 80) || 'New Garment';
+  const name = clampString(rawTitle.split(/[|–—]/)[0]?.trim() || rawTitle, 100);
+  const category = inferCategory(combined);
+  const silhouette = inferSilhouette(combined);
+  const fabric = inferFabric(scraped);
+  const warmth = inferWarmth(combined, category);
+  const weatherSensitive = inferWeatherSensitive(`${name} ${fabric} ${combined}`);
+  const maxWears = defaultWearsBeforeWash(category, `${name} ${fabric}`);
+
+  const userColors = normalizeColorsInput(colorInput);
+  const colors =
+    userColors.length > 0 ? userColors : scraped.colors.slice(0, 4);
+
+  const colorPhrase = colors.length > 0 ? ` in ${colors.join(' / ')}` : '';
+  const cleanSnippet = scraped.description
+    ? clampString(scraped.description, 320)
+    : clampString(scraped.cleanedText, 240);
+
+  const description = clampString(
+    `${name}${colorPhrase} (${silhouette} ${category}, ${fabric}). ${cleanSnippet}`.trim(),
+    450
+  );
+
+  return {
+    name,
+    category,
+    silhouette,
+    fabric,
+    warmth,
+    weather_sensitive: weatherSensitive,
+    colors,
+    max_wears_before_wash: maxWears,
+    size: sizeInput?.trim() ? clampString(sizeInput, 40) : null,
+    description,
+    notes: null,
+    source_url: sourceUrl,
+  };
+}
+
+async function prepareCandidateImages(
+  scraped: ScrapedProductPage,
+  referer?: string
+): Promise<PreparedCandidate[]> {
+  const slice = scraped.candidateImages.slice(0, 6);
+  if (slice.length === 0) return [];
+
+  const settled = await Promise.allSettled(
+    slice.map(async (candidate, idx): Promise<PreparedCandidate> => {
+      const { url: finalUrl, buffer } = await fetchRemoteImageBuffer(
+        candidate.url,
+        referer
+      );
+      const [thumb, vision] = await Promise.all([
+        processImageBuffer(buffer, 'thumb'),
+        processImageBuffer(buffer, 'vision'),
+      ]);
+      return {
+        url: finalUrl,
+        alt: candidate.alt,
+        variantColor: candidate.variantColor,
+        buffer,
+        thumb: {
+          url: finalUrl,
+          mime: thumb.mime,
+          data: thumb.data,
+          alt: candidate.alt,
+        },
+        vision: {
+          mime: vision.mime,
+          data: vision.data,
+          label: `Candidate image ${idx}${
+            candidate.variantColor ? ` (variant: ${candidate.variantColor})` : ''
+          }${candidate.alt ? ` — ${candidate.alt}` : ''}`,
+        },
+      };
+    })
+  );
+
+  const prepared: PreparedCandidate[] = [];
+  for (const result of settled) {
+    if (result.status === 'fulfilled') {
+      prepared.push(result.value);
+    }
+  }
+  return prepared;
+}
+
+export async function importGarmentFromUrl(
+  input: ImportGarmentFromUrlRequest
+): Promise<ImportGarmentFromUrlResponse> {
+  const warnings: string[] = [];
+  const sourceUrl = input.url?.trim() || null;
+  let scraped: ScrapedProductPage;
+
+  if (sourceUrl) {
+    try {
+      scraped = await scrapeProductPage(sourceUrl, input.color);
+    } catch (err) {
+      if (!input.raw_text?.trim()) {
+        throw err;
+      }
+      warnings.push(
+        err instanceof ProductScrapeError
+          ? `${err.message} Used your pasted product text instead.`
+          : 'Could not reach product URL; used your pasted product text instead.'
+      );
+      scraped = {
+        url: sourceUrl,
+        title: null,
+        brand: null,
+        description: null,
+        material: null,
+        category: null,
+        colors: [],
+        shopifyTags: [],
+        cleanedText: input.raw_text.trim().slice(0, 7000),
+        candidateImages: [],
+      };
+    }
+
+    if (input.raw_text?.trim()) {
+      scraped.cleanedText = `${input.raw_text.trim()}\n\n${scraped.cleanedText}`.slice(
+        0,
+        7000
+      );
+    }
+  } else {
+    const pasted = input.raw_text?.trim() ?? '';
+    scraped = {
+      url: '',
+      title: null,
+      brand: null,
+      description: null,
+      material: null,
+      category: null,
+      colors: [],
+      shopifyTags: [],
+      cleanedText: pasted.slice(0, 7000),
+      candidateImages: [],
+    };
+  }
+
+  const preparedCandidates = await prepareCandidateImages(
+    scraped,
+    scraped.url || sourceUrl || undefined
+  );
+
+  let draft: ImportGarmentDraft | null = null;
+  let selectedIndex = 0;
+  let source: 'llm' | 'local_fallback' = 'local_fallback';
+
+  if (isLlmConfigured()) {
+    const systemPrompt = `You are a meticulous wardrobe archivist for a personal capsule closet app (Tansu).
+Extract structured garment metadata from a scraped product page (and attached candidate product photos, if any) so the user's wardrobe form is accurately pre-filled, and write a concise, objective description so wardrobe styling chatbots understand the piece deeply without seeing the photo.
+
+Output strictly valid JSON matching:
+{
+  "name": "Concise piece name (2-6 words, brand optional, <= 100 chars)",
+  "category": "top | outerwear | bottom | footwear | accessory",
+  "silhouette": "boxy | cropped | wide | tailored | relaxed",
+  "fabric": "Concise material & weight, e.g. '12oz organic duck canvas' or 'heavyweight merino wool' (<= 100 chars)",
+  "warmth": "light | mid | heavy",
+  "weather_sensitive": false,
+  "colors": ["primary color", "optional secondary color"],
+  "max_wears_before_wash": 3,
+  "description": "2-3 concise, factual sentences (<= 450 chars) describing silhouette/fit/drape, construction details (collar/neckline, pockets, closures, cuffs/hem, hardware), fabric texture/weight/finish, pattern if any, and formality/styling role. Zero marketing hype, prices, or store promos.",
+  "notes": "Short care, wash, or fit reminder if mentioned on page (<= 200 chars), or null",
+  "selected_image_index": 0
+}
+
+Rules:
+- COLOR OVERRIDE: If color_bought is provided, the user bought THAT specific colorway (the webpage often shows all variants or defaults to another color). Set "colors" to reflect color_bought, describe the piece in that colorway, and pick "selected_image_index" (0..N-1) matching the attached candidate image that best shows the garment in color_bought (avoid zoomed-in fabric swatches or unrelated lifestyle banners when a clean full-garment shot is available).
+- SIZE CONTEXT: If size_bought is provided, keep it in mind for fit notes if relevant, without inventing fit claims not supported by the page.
+- WEATHER SENSITIVITY: Set weather_sensitive=true for suede, nubuck, untreated leather, raw/selvedge denim, silk, or delicate cashmere/wool that shouldn't get soaked.
+- WASH CADENCE: Tees/base tops 1-2, button-downs 2-3, knits/chinos 4-6, denim 15-20, outerwear/footwear/accessories 15-30.
+- If no candidate images are attached, set selected_image_index to null.`;
+
+    const userPayload = JSON.stringify({
+      color_bought: input.color?.trim() || null,
+      size_bought: input.size?.trim() || null,
+      scraped_page: {
+        url: sourceUrl,
+        title: scraped.title,
+        brand: scraped.brand,
+        product_type: scraped.category,
+        material: scraped.material,
+        colors_on_page: scraped.colors,
+        tags: scraped.shopifyTags,
+        meta_description: scraped.description,
+        page_text: scraped.cleanedText,
+      },
+      candidate_images: preparedCandidates.map((c, idx) => ({
+        index: idx,
+        variant_color: c.variantColor,
+        alt: c.alt,
+      })),
+    });
+
+    const visionImages = preparedCandidates.map((c) => c.vision);
+    let rawLlm: string | null = null;
+
+    try {
+      rawLlm = await callLlmChat({
+        systemPrompt,
+        messages: [
+          {
+            role: 'user',
+            content: userPayload,
+            images: visionImages.length > 0 ? visionImages : undefined,
+          },
+        ],
+        jsonMode: true,
+        temperature: 0.2,
+        maxTokens: 900,
+        timeoutMs: 40000,
+      });
+    } catch (err) {
+      if (visionImages.length > 0) {
+        try {
+          rawLlm = await callLlmChat({
+            systemPrompt,
+            messages: [{ role: 'user', content: userPayload }],
+            jsonMode: true,
+            temperature: 0.2,
+            maxTokens: 900,
+            timeoutMs: 30000,
+          });
+        } catch (retryErr) {
+          console.warn('[garmentImport] LLM extraction failed:', retryErr);
+        }
+      } else {
+        console.warn('[garmentImport] LLM extraction failed:', err);
+      }
+    }
+
+    if (rawLlm) {
+      try {
+        const parsed = ImportLlmOutputSchema.parse(extractJsonObject(rawLlm));
+        const userColors = normalizeColorsInput(input.color);
+        const finalColors =
+          userColors.length > 0
+            ? userColors
+            : parsed.colors
+                .map((c) => c.trim())
+                .filter(Boolean)
+                .slice(0, 8);
+
+        draft = {
+          name: clampString(parsed.name, 120),
+          category: parsed.category,
+          silhouette: parsed.silhouette,
+          fabric: clampString(parsed.fabric, 120),
+          warmth: parsed.warmth,
+          weather_sensitive: parsed.weather_sensitive,
+          colors: finalColors,
+          max_wears_before_wash: parsed.max_wears_before_wash,
+          size: input.size?.trim() ? clampString(input.size, 40) : null,
+          description: clampString(parsed.description, 800),
+          notes: parsed.notes?.trim() ? clampString(parsed.notes, 500) : null,
+          source_url: sourceUrl,
+        };
+
+        if (
+          typeof parsed.selected_image_index === 'number' &&
+          parsed.selected_image_index >= 0 &&
+          parsed.selected_image_index < preparedCandidates.length
+        ) {
+          selectedIndex = parsed.selected_image_index;
+        }
+        source = 'llm';
+      } catch (parseErr) {
+        console.warn('[garmentImport] Failed to parse LLM JSON:', parseErr);
+      }
+    }
+  } else {
+    warnings.push(
+      'No LLM API key configured — filled from page metadata using local heuristics.'
+    );
+  }
+
+  if (!draft) {
+    if (isLlmConfigured()) {
+      warnings.push(
+        'AI extraction encountered an issue — filled from page metadata using local heuristics.'
+      );
+    }
+    draft = buildLocalFallbackDraft({
+      scraped,
+      colorInput: input.color,
+      sizeInput: input.size,
+      sourceUrl,
+    });
+  }
+
+  let primaryImage: ScrapedImageAsset | null = null;
+  let selectedImageUrl: string | null = null;
+
+  if (preparedCandidates.length > 0) {
+    const orderedCandidates = [
+      preparedCandidates[selectedIndex]!,
+      ...preparedCandidates.filter((_, i) => i !== selectedIndex),
+    ];
+
+    for (const candidate of orderedCandidates) {
+      try {
+        const fullEncoded = await processImageBuffer(candidate.buffer, 'full');
+        primaryImage = {
+          url: candidate.url,
+          mime: fullEncoded.mime,
+          data: fullEncoded.data,
+          alt: candidate.alt,
+        };
+        selectedImageUrl = candidate.url;
+        break;
+      } catch {
+        // Try next candidate
+      }
+    }
+  } else if (sourceUrl) {
+    warnings.push(
+      'No product photo could be extracted automatically; you can still paste (⌘V / Ctrl+V) or upload one.'
+    );
+  }
+
+  return {
+    draft,
+    image: primaryImage,
+    candidate_images: preparedCandidates.map((c) => c.thumb),
+    selected_image_url: selectedImageUrl,
+    source,
+    warnings,
+  };
+}
+
+function buildFallbackDescription(input: DraftGarmentDescriptionRequest): string {
+  const parts: string[] = [];
+  const colorStr = input.colors?.filter(Boolean).join(' / ');
+  const name = input.name?.trim() || 'Garment';
+  const category = input.category || 'piece';
+  const silhouette = input.silhouette ? `${input.silhouette} ` : '';
+  const fabric = input.fabric?.trim() || 'woven fabric';
+
+  parts.push(
+    `${name} is a ${silhouette}${category} in ${fabric}${
+      colorStr ? ` (${colorStr})` : ''
+    }.`
+  );
+
+  const qualifiers: string[] = [];
+  if (input.warmth) qualifiers.push(`${input.warmth} warmth`);
+  if (input.weather_sensitive) qualifiers.push('weather-sensitive finish');
+  if (input.size?.trim()) qualifiers.push(`size ${input.size.trim()}`);
+  if (qualifiers.length > 0) {
+    parts.push(`Logged with ${qualifiers.join(', ')}.`);
+  }
+  if (input.notes?.trim()) {
+    parts.push(clampString(input.notes, 180));
+  }
+
+  return clampString(parts.join(' '), 450);
+}
+
+export async function draftGarmentDescription(
+  input: DraftGarmentDescriptionRequest
+): Promise<DraftGarmentDescriptionResponse> {
+  let imageBuffer: Buffer | null = null;
+
+  if (input.image?.data) {
+    try {
+      imageBuffer = Buffer.from(input.image.data, 'base64');
+    } catch {
+      imageBuffer = null;
+    }
+  } else if (input.garment_id) {
+    const existing = getGarmentById(input.garment_id);
+    if (existing) {
+      const savedImg = readGarmentImageForBackup(
+        existing.image_path,
+        existing.thumb_path
+      );
+      if (savedImg?.data) {
+        imageBuffer = Buffer.from(savedImg.data, 'base64');
+      }
+    }
+  }
+
+  let visionImage: LlmImageInput | undefined;
+  if (imageBuffer && imageBuffer.length > 0) {
+    try {
+      const resized = await sharp(imageBuffer)
+        .rotate()
+        .resize({ width: 512, height: 640, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80 })
+        .toBuffer();
+      visionImage = {
+        mime: 'image/jpeg',
+        data: resized.toString('base64'),
+        label: 'Garment photo',
+      };
+    } catch {
+      visionImage = undefined;
+    }
+  }
+
+  if (isLlmConfigured()) {
+    const systemPrompt = `You are a wardrobe archivist writing a concise, factual garment description for a styling AI (Tansu).
+Output strictly valid JSON:
+{
+  "description": "2-3 concise, factual sentences (<= 450 chars) describing silhouette/fit/drape, visual construction details (collar/neckline, pockets, closures, cuffs/hem, stitching/hardware), fabric texture/finish/pattern, and formality/pairing role."
+}
+Rules:
+- Combine any attached garment photo with the logged metadata (respecting logged colors/fabric/size if photo lighting differs).
+- Be specific, concrete, and objective. Avoid marketing copy or filler phrases.`;
+
+    const metadataPayload = JSON.stringify({
+      name: input.name?.trim() || null,
+      category: input.category || null,
+      silhouette: input.silhouette || null,
+      fabric: input.fabric?.trim() || null,
+      warmth: input.warmth || null,
+      weather_sensitive: input.weather_sensitive ?? null,
+      colors: input.colors?.filter(Boolean) ?? [],
+      size: input.size?.trim() || null,
+      notes: input.notes?.trim() || null,
+    });
+
+    const tryDraft = async (withImage: boolean): Promise<string | null> => {
+      const raw = await callLlmChat({
+        systemPrompt,
+        messages: [
+          {
+            role: 'user',
+            content: metadataPayload,
+            images: withImage && visionImage ? [visionImage] : undefined,
+          },
+        ],
+        jsonMode: true,
+        temperature: 0.25,
+        maxTokens: 450,
+        timeoutMs: 30000,
+      });
+      const parsed = DraftDescriptionLlmSchema.parse(extractJsonObject(raw));
+      return clampString(parsed.description, 800);
+    };
+
+    try {
+      const description = await tryDraft(Boolean(visionImage));
+      if (description) {
+        return {
+          description,
+          source: 'llm',
+          used_image: Boolean(visionImage),
+        };
+      }
+    } catch (err) {
+      if (visionImage) {
+        try {
+          const description = await tryDraft(false);
+          if (description) {
+            return {
+              description,
+              source: 'llm',
+              used_image: false,
+            };
+          }
+        } catch (retryErr) {
+          console.warn('[garmentImport] Draft description failed:', retryErr);
+        }
+      } else {
+        console.warn('[garmentImport] Draft description failed:', err);
+      }
+    }
+  }
+
+  return {
+    description: buildFallbackDescription(input),
+    source: 'local_fallback',
+    used_image: false,
+  };
+}

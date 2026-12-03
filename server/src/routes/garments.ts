@@ -3,6 +3,9 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import {
   CreateGarmentSchema,
+  DraftGarmentDescriptionRequestSchema,
+  FetchRemoteImageRequestSchema,
+  ImportGarmentFromUrlRequestSchema,
   UpdateGarmentSchema,
   WardrobeImportRequestSchema,
 } from '@tansu/shared';
@@ -19,6 +22,14 @@ import {
   exportWardrobeBackup,
   importWardrobeBackup,
 } from '../services/backup.js';
+import {
+  draftGarmentDescription,
+  importGarmentFromUrl,
+} from '../services/garmentImport.js';
+import {
+  fetchRemoteImageAsWebp,
+  ProductScrapeError,
+} from '../services/productScraper.js';
 import { enrichGarmentsWithRotation } from '../services/rotation.js';
 import { seedSampleWardrobe } from '../services/sampleSeed.js';
 import {
@@ -62,6 +73,8 @@ garmentRoutes.get('/garments', (c) => {
         g.name.toLowerCase().includes(q) ||
         g.fabric.toLowerCase().includes(q) ||
         g.colors.some((col) => col.toLowerCase().includes(q)) ||
+        (g.size?.toLowerCase().includes(q) ?? false) ||
+        (g.description?.toLowerCase().includes(q) ?? false) ||
         (g.notes?.toLowerCase().includes(q) ?? false)
     );
   }
@@ -123,6 +136,13 @@ garmentRoutes.post('/garments', async (c) => {
         ),
         laundry_status: formData.get('laundry_status') || 'clean',
         notes: formData.get('notes') ? String(formData.get('notes')) : null,
+        size: formData.get('size') ? String(formData.get('size')) : null,
+        description: formData.get('description')
+          ? String(formData.get('description'))
+          : null,
+        source_url: formData.get('source_url')
+          ? String(formData.get('source_url'))
+          : null,
       };
     }
 
@@ -202,6 +222,77 @@ garmentRoutes.post('/wardrobe/import', async (c) => {
   }
 
   const result = await importWardrobeBackup(parsed.data);
+  return c.json(result);
+});
+
+garmentRoutes.post('/garments/import-url', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = ImportGarmentFromUrlRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid import request', details: parsed.error.flatten() },
+      400
+    );
+  }
+
+  try {
+    const result = await importGarmentFromUrl(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    if (err instanceof ProductScrapeError) {
+      const status = err.code === 'INVALID_URL' ? 400 : 422;
+      return c.json(
+        {
+          error: err.message,
+          code: err.code,
+          can_paste_text:
+            err.code === 'BLOCKED' ||
+            err.code === 'TIMEOUT' ||
+            err.code === 'UNREACHABLE',
+        },
+        status
+      );
+    }
+    throw err;
+  }
+});
+
+garmentRoutes.post('/garments/fetch-image', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = FetchRemoteImageRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid image fetch request', details: parsed.error.flatten() },
+      400
+    );
+  }
+
+  try {
+    const image = await fetchRemoteImageAsWebp(parsed.data.url, {
+      referer: parsed.data.referer,
+      variant: 'full',
+    });
+    return c.json({ image });
+  } catch (err) {
+    if (err instanceof ProductScrapeError) {
+      const status = err.code === 'INVALID_URL' ? 400 : 422;
+      return c.json({ error: err.message, code: err.code }, status);
+    }
+    throw err;
+  }
+});
+
+garmentRoutes.post('/garments/draft-description', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = DraftGarmentDescriptionRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid draft request', details: parsed.error.flatten() },
+      400
+    );
+  }
+
+  const result = await draftGarmentDescription(parsed.data);
   return c.json(result);
 });
 

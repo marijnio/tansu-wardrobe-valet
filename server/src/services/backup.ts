@@ -42,6 +42,9 @@ export function exportWardrobeBackup(options?: {
     last_worn_at: g.last_worn_at,
     last_washed_at: g.last_washed_at,
     notes: g.notes,
+    size: g.size,
+    description: g.description,
+    source_url: g.source_url,
     archived: g.archived,
     created_at: g.created_at,
     updated_at: g.updated_at,
@@ -78,6 +81,9 @@ interface PreparedGarment {
   last_worn_at: string | null;
   last_washed_at: string | null;
   notes: string | null;
+  size: string | null;
+  description: string | null;
+  source_url: string | null;
   archived: boolean;
   created_at: string;
   updated_at: string;
@@ -129,6 +135,9 @@ export async function importWardrobeBackup(
       .filter(Boolean)
       .slice(0, 8);
     const notes = g.notes?.trim() ? g.notes.trim() : null;
+    const size = g.size?.trim() ? g.size.trim() : null;
+    const description = g.description?.trim() ? g.description.trim() : null;
+    const sourceUrl = g.source_url?.trim() ? g.source_url.trim() : null;
     const createdAt = g.created_at ?? now;
     const updatedAt = g.updated_at ?? createdAt;
 
@@ -165,6 +174,9 @@ export async function importWardrobeBackup(
       last_worn_at: g.last_worn_at ?? null,
       last_washed_at: g.last_washed_at ?? null,
       notes,
+      size,
+      description,
+      source_url: sourceUrl,
       archived: g.archived,
       created_at: createdAt,
       updated_at: updatedAt,
@@ -191,8 +203,8 @@ export async function importWardrobeBackup(
         id, name, category, silhouette, fabric, warmth, weather_sensitive,
         colors, image_path, thumb_path, wear_count, wears_since_wash,
         max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-        notes, archived, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        notes, size, description, source_url, archived, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const g of preparedGarments) {
@@ -214,6 +226,9 @@ export async function importWardrobeBackup(
         g.last_worn_at,
         g.last_washed_at,
         g.notes,
+        g.size,
+        g.description,
+        g.source_url,
         g.archived ? 1 : 0,
         g.created_at,
         g.updated_at

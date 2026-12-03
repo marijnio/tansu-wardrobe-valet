@@ -6,13 +6,19 @@ import type {
   ChatSession,
   CreateGarmentInput,
   DailyPullResponse,
+  DraftGarmentDescriptionRequest,
+  DraftGarmentDescriptionResponse,
+  FetchRemoteImageRequest,
   Garment,
   GeocodingResult,
+  ImportGarmentFromUrlRequest,
+  ImportGarmentFromUrlResponse,
   OutfitLog,
   PackingRequest,
   PackingResponse,
   PurchaseCheckRequest,
   PurchaseCheckResponse,
+  ScrapedImageAsset,
   UpdateGarmentInput,
   UpdateSettingsInput,
   UpdateValetPreferenceInput,
@@ -26,9 +32,17 @@ import type {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  canPasteText?: boolean;
+  constructor(
+    message: string,
+    status: number,
+    extra?: { code?: string; canPasteText?: boolean }
+  ) {
     super(message);
     this.status = status;
+    this.code = extra?.code;
+    this.canPasteText = extra?.canPasteText;
   }
 }
 
@@ -46,13 +60,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
+    let code: string | undefined;
+    let canPasteText: boolean | undefined;
     try {
-      const errBody = (await res.json()) as { error?: string; message?: string };
+      const errBody = (await res.json()) as {
+        error?: string;
+        message?: string;
+        code?: string;
+        can_paste_text?: boolean;
+      };
       msg = errBody.error || errBody.message || msg;
+      code = errBody.code;
+      canPasteText = errBody.can_paste_text;
     } catch {
       // Ignore parse error
     }
-    throw new ApiError(msg, res.status);
+    throw new ApiError(msg, res.status, { code, canPasteText });
   }
 
   return res.json() as Promise<T>;
@@ -165,6 +188,24 @@ export const api = {
   deleteGarment: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/api/garments/${id}`, {
       method: 'DELETE',
+    }),
+
+  importGarmentFromUrl: (body: ImportGarmentFromUrlRequest) =>
+    request<ImportGarmentFromUrlResponse>('/api/garments/import-url', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  fetchRemoteImage: (body: FetchRemoteImageRequest) =>
+    request<{ image: ScrapedImageAsset }>('/api/garments/fetch-image', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  draftGarmentDescription: (body: DraftGarmentDescriptionRequest) =>
+    request<DraftGarmentDescriptionResponse>('/api/garments/draft-description', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 
   seedSampleWardrobe: () =>

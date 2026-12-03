@@ -124,6 +124,7 @@ export function GarmentCard({
           </h3>
           <p className="text-xs text-muted m-0 mt-1">
             {capitalize(garment.silhouette)} · {garment.fabric}
+            {garment.size ? ` · ${garment.size}` : ''}
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5 mt-3 text-xs">

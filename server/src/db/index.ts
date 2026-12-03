@@ -20,7 +20,7 @@ export function getDb(): DatabaseSync {
   return db;
 }
 
-function runMigrations(db: DatabaseSync): void {
+export function runMigrations(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -54,6 +54,9 @@ function runMigrations(db: DatabaseSync): void {
       last_worn_at TEXT,
       last_washed_at TEXT,
       notes TEXT,
+      size TEXT,
+      description TEXT,
+      source_url TEXT,
       archived INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -131,6 +134,8 @@ function runMigrations(db: DatabaseSync): void {
     );
   `);
 
+  migrateGarmentColumns(db);
+
   const now = new Date().toISOString();
   db.prepare(
     `INSERT OR IGNORE INTO settings (
@@ -139,4 +144,23 @@ function runMigrations(db: DatabaseSync): void {
       onboarding_completed, updated_at
     ) VALUES (1, NULL, 'Tokyo, Japan', 35.6762, 139.6503, 'C', 7, 3, 30, 0, ?)`
   ).run(now);
+}
+
+export function migrateGarmentColumns(db: DatabaseSync): void {
+  const columns = db
+    .prepare('PRAGMA table_info(garments)')
+    .all() as Array<{ name?: unknown }>;
+  const existing = new Set(columns.map((col) => String(col.name ?? '')));
+
+  const migrations: Array<[string, string]> = [
+    ['size', 'ALTER TABLE garments ADD COLUMN size TEXT'],
+    ['description', 'ALTER TABLE garments ADD COLUMN description TEXT'],
+    ['source_url', 'ALTER TABLE garments ADD COLUMN source_url TEXT'],
+  ];
+
+  for (const [colName, ddl] of migrations) {
+    if (!existing.has(colName)) {
+      db.exec(ddl);
+    }
+  }
 }

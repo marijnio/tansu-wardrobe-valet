@@ -64,6 +64,9 @@ export function mapGarmentRow(row: Row): Garment {
     last_worn_at: (row.last_worn_at as string | null) ?? null,
     last_washed_at: (row.last_washed_at as string | null) ?? null,
     notes: (row.notes as string | null) ?? null,
+    size: (row.size as string | null) ?? null,
+    description: (row.description as string | null) ?? null,
+    source_url: (row.source_url as string | null) ?? null,
     archived: Number(row.archived) === 1,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -166,8 +169,8 @@ export function createGarment(
       id, name, category, silhouette, fabric, warmth, weather_sensitive,
       colors, image_path, thumb_path, wear_count, wears_since_wash,
       max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-      notes, archived, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+      notes, size, description, source_url, archived, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
   ).run(
     id,
     input.name,
@@ -186,6 +189,9 @@ export function createGarment(
     extra?.last_worn_at ?? null,
     extra?.last_washed_at ?? null,
     input.notes ?? null,
+    input.size ?? null,
+    input.description ?? null,
+    input.source_url ?? null,
     now,
     now
   );
@@ -231,6 +237,11 @@ export function updateGarment(
         ? patch.last_washed_at
         : existing.last_washed_at,
     notes: patch.notes !== undefined ? patch.notes : existing.notes,
+    size: patch.size !== undefined ? patch.size : existing.size,
+    description:
+      patch.description !== undefined ? patch.description : existing.description,
+    source_url:
+      patch.source_url !== undefined ? patch.source_url : existing.source_url,
     archived: patch.archived !== undefined ? patch.archived : existing.archived,
   };
 
@@ -248,8 +259,8 @@ export function updateGarment(
       name = ?, category = ?, silhouette = ?, fabric = ?, warmth = ?,
       weather_sensitive = ?, colors = ?, image_path = ?, thumb_path = ?,
       wear_count = ?, wears_since_wash = ?, max_wears_before_wash = ?,
-      laundry_status = ?, last_washed_at = ?, notes = ?, archived = ?,
-      updated_at = ?
+      laundry_status = ?, last_washed_at = ?, notes = ?, size = ?,
+      description = ?, source_url = ?, archived = ?, updated_at = ?
     WHERE id = ?`
   ).run(
     next.name,
@@ -267,6 +278,9 @@ export function updateGarment(
     next.laundry_status,
     next.last_washed_at,
     next.notes,
+    next.size,
+    next.description,
+    next.source_url,
     next.archived ? 1 : 0,
     now,
     id
