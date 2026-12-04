@@ -214,8 +214,14 @@ export function GarmentFormModal({
   const [maxWears, setMaxWears] = useState(
     garment?.max_wears_before_wash ?? 3
   );
-  const [laundryStatus, setLaundryStatus] = useState<LaundryStatus>(
-    garment?.laundry_status ?? 'clean'
+  const [wearsSinceWashInput, setWearsSinceWashInput] = useState<string>(
+    garment?.wears_since_wash !== null &&
+      garment?.wears_since_wash !== undefined
+      ? String(garment.wears_since_wash)
+      : ''
+  );
+  const [laundryStatus, setLaundryStatus] = useState<LaundryStatus | ''>(
+    garment?.laundry_status ?? ''
   );
   const [weatherSensitive, setWeatherSensitive] = useState(
     garment?.weather_sensitive ?? false
@@ -626,6 +632,17 @@ export function GarmentFormModal({
       parsedPurchasePrice = Math.round(n * 100) / 100;
     }
 
+    const trimmedWearsSinceWash = wearsSinceWashInput.trim();
+    let parsedWearsSinceWash: number | null = null;
+    if (trimmedWearsSinceWash !== '') {
+      const n = Number(trimmedWearsSinceWash);
+      if (!Number.isInteger(n) || n < 0) {
+        setError('Times worn since wash must be a whole number (0 or more).');
+        return;
+      }
+      parsedWearsSinceWash = n;
+    }
+
     setSaving(true);
 
     const colors = colorsInput
@@ -647,8 +664,9 @@ export function GarmentFormModal({
       purchase_date: purchaseDate.trim() ? purchaseDate.trim() : null,
       purchase_price: parsedPurchasePrice,
       condition: condition || null,
+      wears_since_wash: parsedWearsSinceWash,
       max_wears_before_wash: Number(maxWears) || 3,
-      laundry_status: laundryStatus,
+      laundry_status: laundryStatus || null,
       description: description.trim() ? description.trim() : null,
       notes: notes.trim() ? notes.trim() : null,
     };
@@ -1221,7 +1239,7 @@ export function GarmentFormModal({
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
                   Warmth
@@ -1253,18 +1271,39 @@ export function GarmentFormModal({
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
-                  Status
+                  Cleanliness
                 </label>
                 <select
                   value={laundryStatus}
-                  onChange={(e) =>
-                    setLaundryStatus(e.target.value as LaundryStatus)
-                  }
+                  onChange={(e) => {
+                    const next = e.target.value as LaundryStatus | '';
+                    setLaundryStatus(next);
+                    if (next === '') {
+                      setWearsSinceWashInput('');
+                    } else if (next === 'clean' && wearsSinceWashInput === '') {
+                      setWearsSinceWashInput('0');
+                    }
+                  }}
                   className="tansu-input px-2.5 py-2 text-sm"
                 >
+                  <option value="">Not tracked</option>
                   <option value="clean">Clean</option>
                   <option value="needs_wash">Needs wash</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Wears since wash
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  placeholder="Not tracked"
+                  value={wearsSinceWashInput}
+                  onChange={(e) => setWearsSinceWashInput(e.target.value)}
+                  className="tansu-input px-3 py-2 text-sm tabular-nums"
+                />
               </div>
             </div>
 

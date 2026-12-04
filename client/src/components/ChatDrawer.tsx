@@ -777,10 +777,14 @@ export function ChatDrawer() {
                               key={g.id}
                               className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]"
                             >
-                              {g.name} ·{' '}
-                              {g.laundry_status === 'needs_wash'
-                                ? 'Needs wash'
-                                : 'Clean'}
+                              {g.name}
+                              {g.laundry_status
+                                ? ` · ${
+                                    g.laundry_status === 'needs_wash'
+                                      ? 'Needs wash'
+                                      : 'Clean'
+                                  }`
+                                : ''}
                             </span>
                           ))}
                         </div>

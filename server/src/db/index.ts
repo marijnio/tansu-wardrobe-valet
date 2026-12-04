@@ -56,9 +56,9 @@ export function runMigrations(db: DatabaseSync): void {
       image_path TEXT,
       thumb_path TEXT,
       wear_count INTEGER NOT NULL DEFAULT 0,
-      wears_since_wash INTEGER NOT NULL DEFAULT 0,
+      wears_since_wash INTEGER DEFAULT NULL,
       max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
-      laundry_status TEXT NOT NULL DEFAULT 'clean' CHECK (laundry_status IN ('clean', 'needs_wash')),
+      laundry_status TEXT DEFAULT NULL CHECK (laundry_status IS NULL OR laundry_status IN ('clean', 'needs_wash')),
       last_worn_at TEXT,
       last_washed_at TEXT,
       notes TEXT,
@@ -246,7 +246,17 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
     )
     .get() as { sql?: string } | undefined;
 
-  if (tableRow?.sql && /category\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*category\s+IN\s*\(/i.test(tableRow.sql)) {
+  const needsCategoryCheckMigration =
+    tableRow?.sql &&
+    /category\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*category\s+IN\s*\(/i.test(
+      tableRow.sql
+    );
+  const needsNullableLaundryMigration =
+    tableRow?.sql &&
+    (/wears_since_wash\s+INTEGER\s+NOT\s+NULL/i.test(tableRow.sql) ||
+      /laundry_status\s+TEXT\s+NOT\s+NULL/i.test(tableRow.sql));
+
+  if (needsCategoryCheckMigration || needsNullableLaundryMigration) {
     migrateGarmentColumns(db);
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec('BEGIN;');
@@ -270,9 +280,9 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
           image_path TEXT,
           thumb_path TEXT,
           wear_count INTEGER NOT NULL DEFAULT 0,
-          wears_since_wash INTEGER NOT NULL DEFAULT 0,
+          wears_since_wash INTEGER DEFAULT NULL,
           max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
-          laundry_status TEXT NOT NULL DEFAULT 'clean' CHECK (laundry_status IN ('clean', 'needs_wash')),
+          laundry_status TEXT DEFAULT NULL CHECK (laundry_status IS NULL OR laundry_status IN ('clean', 'needs_wash')),
           last_worn_at TEXT,
           last_washed_at TEXT,
           notes TEXT,

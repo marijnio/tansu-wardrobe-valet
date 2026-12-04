@@ -415,9 +415,9 @@ export const GarmentSchema = z.object({
   image_path: z.string().nullable(),
   thumb_path: z.string().nullable(),
   wear_count: z.number().int().nonnegative(),
-  wears_since_wash: z.number().int().nonnegative(),
+  wears_since_wash: z.number().int().nonnegative().nullable(),
   max_wears_before_wash: z.number().int().positive(),
-  laundry_status: z.enum(LAUNDRY_STATUSES),
+  laundry_status: z.enum(LAUNDRY_STATUSES).nullable(),
   last_worn_at: z.string().nullable(),
   last_washed_at: z.string().nullable(),
   notes: z.string().nullable(),
@@ -447,8 +447,9 @@ export const CreateGarmentSchema = z.object({
   purchase_date: OptionalPurchaseDateSchema,
   purchase_price: OptionalPurchasePriceSchema,
   condition: OptionalConditionSchema,
+  wears_since_wash: z.number().int().min(0).nullable().optional(),
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
-  laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
+  laundry_status: z.enum(LAUNDRY_STATUSES).nullable().default(null),
   notes: z.string().trim().max(500).nullable().optional(),
   description: z.string().trim().max(800).nullable().optional(),
 });
@@ -456,7 +457,7 @@ export type CreateGarmentInput = z.infer<typeof CreateGarmentSchema>;
 
 export const UpdateGarmentSchema = CreateGarmentSchema.partial().extend({
   wear_count: z.number().int().min(0).optional(),
-  wears_since_wash: z.number().int().min(0).optional(),
+  wears_since_wash: z.number().int().min(0).nullable().optional(),
   archived: z.boolean().optional(),
 });
 export type UpdateGarmentInput = z.infer<typeof UpdateGarmentSchema>;
@@ -715,9 +716,9 @@ export const BackupGarmentSchema = z.object({
   purchase_price: OptionalPurchasePriceSchema,
   condition: OptionalConditionSchema,
   wear_count: z.number().int().min(0).default(0),
-  wears_since_wash: z.number().int().min(0).default(0),
+  wears_since_wash: z.number().int().min(0).nullable().default(null),
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
-  laundry_status: z.enum(LAUNDRY_STATUSES).default('clean'),
+  laundry_status: z.enum(LAUNDRY_STATUSES).nullable().default(null),
   last_worn_at: z.string().nullable().optional(),
   last_washed_at: z.string().nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),

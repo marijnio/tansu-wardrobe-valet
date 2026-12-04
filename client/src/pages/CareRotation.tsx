@@ -138,8 +138,10 @@ export function CareRotation() {
                         {g.name}
                       </p>
                       <p className="text-xs text-muted m-0 mt-0.5 tabular-nums">
-                        {g.fabric} · {g.wears_since_wash}/{g.max_wears_before_wash}{' '}
-                        wears
+                        {g.fabric}
+                        {g.wears_since_wash !== null
+                          ? ` · ${g.wears_since_wash}/${g.max_wears_before_wash} wears`
+                          : ''}
                       </p>
                     </div>
                     <button

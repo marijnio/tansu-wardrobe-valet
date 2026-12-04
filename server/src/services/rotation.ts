@@ -61,7 +61,7 @@ export function enrichGarmentsWithRotation(
       recentWears >= settings.overworn_threshold || wornConsecutive;
 
     const isDustCollector =
-      g.laundry_status === 'clean' &&
+      g.laundry_status !== 'needs_wash' &&
       ((daysSinceWorn !== null &&
         daysSinceWorn >= settings.dust_collector_days) ||
         (daysSinceWorn === null && daysSinceCreated >= 7));

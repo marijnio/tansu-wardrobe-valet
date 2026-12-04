@@ -42,7 +42,7 @@ function hydrateRecommendations(
     .map((rec) => {
       const garments = rec.garment_ids
         .map((id) => allEnrichedMap.get(id))
-        .filter((g): g is NonNullable<typeof g> => Boolean(g && g.laundry_status === 'clean'));
+        .filter((g): g is NonNullable<typeof g> => Boolean(g && g.laundry_status !== 'needs_wash'));
       return {
         ...rec,
         garment_ids: garments.map((g) => g.id),
@@ -67,7 +67,7 @@ outfitRoutes.get('/daily-pull', async (c) => {
   const activeGarments = enriched.filter((g) => !g.archived);
   const totalCount = activeGarments.length;
   const cleanCount = activeGarments.filter(
-    (g) => g.laundry_status === 'clean'
+    (g) => g.laundry_status !== 'needs_wash'
   ).length;
   const washCount = activeGarments.filter(
     (g) => g.laundry_status === 'needs_wash'
@@ -154,7 +154,7 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
   const activeGarments = enriched.filter((g) => !g.archived);
   const totalCount = activeGarments.length;
   const cleanCount = activeGarments.filter(
-    (g) => g.laundry_status === 'clean'
+    (g) => g.laundry_status !== 'needs_wash'
   ).length;
   const weather = await getWeather({
     locationName: settings.location_name,

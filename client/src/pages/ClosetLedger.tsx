@@ -126,7 +126,9 @@ export function ClosetLedger() {
       }
       try {
         const status =
-          filterMode === 'clean' || filterMode === 'needs_wash'
+          filterMode === 'clean' ||
+          filterMode === 'needs_wash' ||
+          filterMode === 'untracked'
             ? filterMode
             : undefined;
         const flag =
@@ -374,6 +376,7 @@ export function ClosetLedger() {
               <option value="all">All statuses</option>
               <option value="clean">Clean only</option>
               <option value="needs_wash">Needs wash</option>
+              <option value="untracked">Untracked</option>
               <option value="overworn">Needs rest</option>
               <option value="dust_collector">Unworn pieces</option>
             </select>

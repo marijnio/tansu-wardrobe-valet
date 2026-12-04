@@ -90,7 +90,7 @@ interface PreparedGarment {
   image_path: string | null;
   thumb_path: string | null;
   wear_count: number;
-  wears_since_wash: number;
+  wears_since_wash: number | null;
   max_wears_before_wash: number;
   laundry_status: BackupGarment['laundry_status'];
   last_worn_at: string | null;

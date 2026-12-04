@@ -67,7 +67,7 @@ export async function generateDailyPull(params: {
 }): Promise<DailyPullResponse> {
   const valet = getValetById(params.valetId);
   const cleanGarments = params.garments.filter(
-    (g) => g.laundry_status === 'clean' && !g.archived
+    (g) => g.laundry_status !== 'needs_wash' && !g.archived
   );
   const cleanById = new Map(cleanGarments.map((g) => [g.id, g]));
   const dateKey = new Date().toISOString().slice(0, 10);
@@ -216,7 +216,7 @@ export async function generatePackingPlan(params: {
 }): Promise<PackingResponse> {
   const valet = getValetById(params.valetId);
   const cleanGarments = params.garments.filter(
-    (g) => g.laundry_status === 'clean' && !g.archived
+    (g) => g.laundry_status !== 'needs_wash' && !g.archived
   );
   if (cleanGarments.length < 2) {
     throw new LlmError(

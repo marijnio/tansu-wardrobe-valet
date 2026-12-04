@@ -110,6 +110,11 @@ export function GarmentCard({
                 <Droplets size={11} /> Needs wash
               </span>
             )}
+            {garment.laundry_status === 'clean' && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-white/95 border border-[var(--border)] text-[var(--ink)] inline-flex items-center gap-1 font-medium">
+                <Check size={11} /> Clean
+              </span>
+            )}
             {garment.is_overworn && (
               <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--ink)] text-white inline-flex items-center gap-1 font-medium">
                 <AlertTriangle size={11} /> Rest
@@ -159,9 +164,11 @@ export function GarmentCard({
             <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]">
               {garment.wear_count} wears
             </span>
-            <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
-              Cycle {garment.wears_since_wash}/{garment.max_wears_before_wash}
-            </span>
+            {garment.wears_since_wash !== null && (
+              <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
+                Cycle {garment.wears_since_wash}/{garment.max_wears_before_wash}
+              </span>
+            )}
             {garment.purchase_price !== null && (
               <span
                 className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted"

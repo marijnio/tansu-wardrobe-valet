@@ -62,7 +62,9 @@ garmentRoutes.get('/garments', (c) => {
       (g) => g.category === normalized || g.category === category
     );
   }
-  if (status && status !== 'all') {
+  if (status === 'untracked') {
+    garments = garments.filter((g) => g.laundry_status === null);
+  } else if (status && status !== 'all') {
     garments = garments.filter((g) => g.laundry_status === status);
   }
   if (silhouette && silhouette !== 'all') {
@@ -160,6 +162,13 @@ garmentRoutes.post('/garments', async (c) => {
       const conditionStr =
         typeof rawCondition === 'string' ? rawCondition.trim() : '';
 
+      const rawWearsSinceWash = formData.get('wears_since_wash');
+      const wearsSinceWashStr =
+        typeof rawWearsSinceWash === 'string' ? rawWearsSinceWash.trim() : '';
+      const rawLaundryStatus = formData.get('laundry_status');
+      const laundryStatusStr =
+        typeof rawLaundryStatus === 'string' ? rawLaundryStatus.trim() : '';
+
       rawPayload = {
         name: formData.get('name'),
         brand: formData.get('brand') ? String(formData.get('brand')) : null,
@@ -178,10 +187,12 @@ garmentRoutes.post('/garments', async (c) => {
           : null,
         purchase_price: purchasePriceStr ? Number(purchasePriceStr) : null,
         condition: conditionStr ? conditionStr : null,
+        wears_since_wash:
+          wearsSinceWashStr !== '' ? Number(wearsSinceWashStr) : null,
         max_wears_before_wash: Number(
           formData.get('max_wears_before_wash') || 3
         ),
-        laundry_status: formData.get('laundry_status') || 'clean',
+        laundry_status: laundryStatusStr ? laundryStatusStr : null,
         notes: formData.get('notes') ? String(formData.get('notes')) : null,
         description: formData.get('description')
           ? String(formData.get('description'))

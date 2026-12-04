@@ -114,6 +114,11 @@ export function GarmentListRow({
                 <Droplets size={10} /> Needs wash
               </span>
             )}
+            {garment.laundry_status === 'clean' && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-[var(--ink)] inline-flex items-center gap-1 font-medium shrink-0">
+                <Check size={10} /> Clean
+              </span>
+            )}
             {garment.is_overworn && (
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--ink)] text-white inline-flex items-center gap-1 font-medium shrink-0">
                 <AlertTriangle size={10} /> Rest
@@ -197,8 +202,10 @@ export function GarmentListRow({
               </a>
             )}
             <span className="md:hidden tabular-nums shrink-0">
-              · {garment.wear_count}w · {garment.wears_since_wash}/
-              {garment.max_wears_before_wash}
+              · {garment.wear_count}w
+              {garment.wears_since_wash !== null
+                ? ` · ${garment.wears_since_wash}/${garment.max_wears_before_wash}`
+                : ''}
             </span>
           </div>
         </div>
@@ -208,9 +215,11 @@ export function GarmentListRow({
       <div className="flex items-center gap-2 shrink-0">
         <div className="hidden md:flex items-center gap-2.5 text-xs text-muted tabular-nums mr-1">
           <span>{garment.wear_count} wears</span>
-          <span className="px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]">
-            {garment.wears_since_wash}/{garment.max_wears_before_wash}
-          </span>
+          {garment.wears_since_wash !== null && (
+            <span className="px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+              {garment.wears_since_wash}/{garment.max_wears_before_wash}
+            </span>
+          )}
           <span className="w-14 text-right">{lastWornLabel}</span>
         </div>
 

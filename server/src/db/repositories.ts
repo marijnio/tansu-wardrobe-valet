@@ -86,9 +86,12 @@ export function mapGarmentRow(row: Row): Garment {
     image_path: (row.image_path as string | null) ?? null,
     thumb_path: (row.thumb_path as string | null) ?? null,
     wear_count: Number(row.wear_count ?? 0),
-    wears_since_wash: Number(row.wears_since_wash ?? 0),
+    wears_since_wash:
+      row.wears_since_wash !== null && row.wears_since_wash !== undefined
+        ? Number(row.wears_since_wash)
+        : null,
     max_wears_before_wash: Number(row.max_wears_before_wash ?? 3),
-    laundry_status: row.laundry_status as Garment['laundry_status'],
+    laundry_status: (row.laundry_status as Garment['laundry_status']) ?? null,
     last_worn_at: (row.last_worn_at as string | null) ?? null,
     last_washed_at: (row.last_washed_at as string | null) ?? null,
     notes: (row.notes as string | null) ?? null,
@@ -188,7 +191,7 @@ export function createGarment(
     image_path?: string | null;
     thumb_path?: string | null;
     wear_count?: number;
-    wears_since_wash?: number;
+    wears_since_wash?: number | null;
     last_worn_at?: string | null;
     last_washed_at?: string | null;
     created_at?: string;
@@ -197,6 +200,15 @@ export function createGarment(
   const db = getDb();
   const id = extra?.id ?? crypto.randomUUID();
   const now = extra?.created_at ?? new Date().toISOString();
+  const laundryStatus = input.laundry_status ?? null;
+  const wearsSinceWash =
+    extra?.wears_since_wash !== undefined
+      ? extra.wears_since_wash
+      : input.wears_since_wash !== undefined
+      ? input.wears_since_wash
+      : laundryStatus === 'clean'
+      ? 0
+      : null;
 
   db.prepare(
     `INSERT INTO garments (
@@ -224,9 +236,9 @@ export function createGarment(
     extra?.image_path ?? null,
     extra?.thumb_path ?? null,
     extra?.wear_count ?? 0,
-    extra?.wears_since_wash ?? 0,
+    wearsSinceWash,
     input.max_wears_before_wash,
-    input.laundry_status,
+    laundryStatus,
     extra?.last_worn_at ?? null,
     extra?.last_washed_at ?? null,
     input.notes ?? null,
@@ -284,10 +296,16 @@ export function updateGarment(
     thumb_path:
       patch.thumb_path !== undefined ? patch.thumb_path : existing.thumb_path,
     wear_count: patch.wear_count ?? existing.wear_count,
-    wears_since_wash: patch.wears_since_wash ?? existing.wears_since_wash,
+    wears_since_wash:
+      patch.wears_since_wash !== undefined
+        ? patch.wears_since_wash
+        : existing.wears_since_wash,
     max_wears_before_wash:
       patch.max_wears_before_wash ?? existing.max_wears_before_wash,
-    laundry_status: patch.laundry_status ?? existing.laundry_status,
+    laundry_status:
+      patch.laundry_status !== undefined
+        ? patch.laundry_status
+        : existing.laundry_status,
     last_washed_at:
       patch.last_washed_at !== undefined
         ? patch.last_washed_at
@@ -298,13 +316,20 @@ export function updateGarment(
     archived: patch.archived !== undefined ? patch.archived : existing.archived,
   };
 
-  // If user marks clean manually, reset wears_since_wash and set last_washed_at
+  // If user marks clean manually, reset wears_since_wash (unless explicitly provided) and set last_washed_at
   if (
     patch.laundry_status === 'clean' &&
-    existing.laundry_status === 'needs_wash'
+    existing.laundry_status !== 'clean'
   ) {
-    next.wears_since_wash = 0;
+    if (patch.wears_since_wash === undefined) {
+      next.wears_since_wash = 0;
+    }
     next.last_washed_at = now;
+  } else if (
+    patch.laundry_status === null &&
+    patch.wears_since_wash === undefined
+  ) {
+    next.wears_since_wash = null;
   }
 
   db.prepare(
@@ -437,7 +462,7 @@ export function recordOutfitWear(params: {
       'INSERT INTO outfit_log_items (outfit_log_id, garment_id) VALUES (?, ?)'
     );
     const selectGarment = db.prepare(
-      'SELECT wears_since_wash, max_wears_before_wash, wear_count, last_worn_at FROM garments WHERE id = ?'
+      'SELECT wears_since_wash, max_wears_before_wash, laundry_status, wear_count, last_worn_at FROM garments WHERE id = ?'
     );
     const updateGarmentStats = db.prepare(
       `UPDATE garments SET
@@ -454,9 +479,21 @@ export function recordOutfitWear(params: {
       if (!gRow) continue;
       insertItem.run(id, gid);
       const nextWearCount = Number(gRow.wear_count ?? 0) + 1;
-      const nextSinceWash = Number(gRow.wears_since_wash ?? 0) + 1;
+      const currentLaundryStatus =
+        (gRow.laundry_status as Garment['laundry_status']) ?? null;
+      const hasTrackedSinceWash =
+        gRow.wears_since_wash !== null && gRow.wears_since_wash !== undefined;
       const maxWears = Number(gRow.max_wears_before_wash ?? 3);
-      const nextStatus = nextSinceWash >= maxWears ? 'needs_wash' : 'clean';
+
+      let nextSinceWash: number | null = null;
+      let nextStatus: Garment['laundry_status'] = currentLaundryStatus;
+      if (hasTrackedSinceWash) {
+        nextSinceWash = Number(gRow.wears_since_wash) + 1;
+        nextStatus = nextSinceWash >= maxWears ? 'needs_wash' : 'clean';
+      } else if (currentLaundryStatus === 'clean') {
+        nextSinceWash = 1;
+        nextStatus = nextSinceWash >= maxWears ? 'needs_wash' : 'clean';
+      }
       const prevWorn = gRow.last_worn_at as string | null;
       const effectiveLastWorn =
         !prevWorn || wornAt > prevWorn ? wornAt : prevWorn;
