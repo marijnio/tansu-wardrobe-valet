@@ -3,6 +3,8 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  BulkDeleteGarmentsRequestSchema,
+  BulkUpdateGarmentsRequestSchema,
   CreateGarmentSchema,
   DraftGarmentDescriptionRequestSchema,
   FetchRemoteImageRequestSchema,
@@ -14,6 +16,8 @@ import {
   normalizeGarmentCategory,
 } from '@tansu/shared';
 import {
+  bulkDeleteGarments,
+  bulkUpdateGarments,
   clearDailyPullsForToday,
   createGarment,
   deleteGarment,
@@ -52,6 +56,7 @@ garmentRoutes.get('/garments', (c) => {
 
   const category = c.req.query('category');
   const status = c.req.query('status');
+  const condition = c.req.query('condition');
   const silhouette = c.req.query('silhouette');
   const flag = c.req.query('flag');
   const q = c.req.query('q')?.trim().toLowerCase();
@@ -66,6 +71,11 @@ garmentRoutes.get('/garments', (c) => {
     garments = garments.filter((g) => g.laundry_status === null);
   } else if (status && status !== 'all') {
     garments = garments.filter((g) => g.laundry_status === status);
+  }
+  if (condition === 'unspecified') {
+    garments = garments.filter((g) => g.condition === null);
+  } else if (condition && condition !== 'all') {
+    garments = garments.filter((g) => g.condition === condition);
   }
   if (silhouette && silhouette !== 'all') {
     garments = garments.filter((g) => g.silhouette === silhouette);
@@ -127,6 +137,57 @@ garmentRoutes.post('/garments/reassign-category', async (c) => {
   return c.json({ updated_count: updated });
 });
 
+garmentRoutes.patch('/garments/bulk', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = BulkUpdateGarmentsRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Invalid bulk garment update payload',
+        details: parsed.error.flatten(),
+      },
+      400
+    );
+  }
+
+  const { updated, undoUpdates } = bulkUpdateGarments(parsed.data);
+  if (updated.length > 0) {
+    clearDailyPullsForToday();
+  }
+  const enriched = enrichGarmentsWithRotation(updated, getSettings());
+  return c.json({
+    updated_count: enriched.length,
+    garments: enriched,
+    undo_updates: undoUpdates,
+  });
+});
+
+garmentRoutes.post('/garments/bulk-delete', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = BulkDeleteGarmentsRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: 'Invalid bulk delete payload',
+        details: parsed.error.flatten(),
+      },
+      400
+    );
+  }
+
+  const deleted = bulkDeleteGarments(parsed.data.ids);
+  for (const g of deleted) {
+    removeGarmentImages(g.image_path, g.thumb_path);
+  }
+  if (deleted.length > 0) {
+    clearDailyPullsForToday();
+  }
+  return c.json({
+    deleted_count: deleted.length,
+    deleted_ids: deleted.map((g) => g.id),
+  });
+});
+
 garmentRoutes.post('/garments', async (c) => {
   const contentType = c.req.header('content-type') ?? '';
   let rawPayload: Record<string, unknown> = {};
@@ -162,6 +223,9 @@ garmentRoutes.post('/garments', async (c) => {
       const conditionStr =
         typeof rawCondition === 'string' ? rawCondition.trim() : '';
 
+      const rawWearCount = formData.get('wear_count');
+      const wearCountStr =
+        typeof rawWearCount === 'string' ? rawWearCount.trim() : '';
       const rawWearsSinceWash = formData.get('wears_since_wash');
       const wearsSinceWashStr =
         typeof rawWearsSinceWash === 'string' ? rawWearsSinceWash.trim() : '';
@@ -187,6 +251,7 @@ garmentRoutes.post('/garments', async (c) => {
           : null,
         purchase_price: purchasePriceStr ? Number(purchasePriceStr) : null,
         condition: conditionStr ? conditionStr : null,
+        wear_count: wearCountStr !== '' ? Number(wearCountStr) : undefined,
         wears_since_wash:
           wearsSinceWashStr !== '' ? Number(wearsSinceWashStr) : null,
         max_wears_before_wash: Number(

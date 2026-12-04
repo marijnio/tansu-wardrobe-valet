@@ -447,7 +447,8 @@ export const CreateGarmentSchema = z.object({
   purchase_date: OptionalPurchaseDateSchema,
   purchase_price: OptionalPurchasePriceSchema,
   condition: OptionalConditionSchema,
-  wears_since_wash: z.number().int().min(0).nullable().optional(),
+  wear_count: z.number().int().min(0).max(100000).optional(),
+  wears_since_wash: z.number().int().min(0).max(10000).nullable().optional(),
   max_wears_before_wash: z.number().int().min(1).max(60).default(3),
   laundry_status: z.enum(LAUNDRY_STATUSES).nullable().default(null),
   notes: z.string().trim().max(500).nullable().optional(),
@@ -456,8 +457,10 @@ export const CreateGarmentSchema = z.object({
 export type CreateGarmentInput = z.infer<typeof CreateGarmentSchema>;
 
 export const UpdateGarmentSchema = CreateGarmentSchema.partial().extend({
-  wear_count: z.number().int().min(0).optional(),
-  wears_since_wash: z.number().int().min(0).nullable().optional(),
+  wear_count: z.number().int().min(0).max(100000).optional(),
+  wears_since_wash: z.number().int().min(0).max(10000).nullable().optional(),
+  last_worn_at: z.string().nullable().optional(),
+  last_washed_at: z.string().nullable().optional(),
   archived: z.boolean().optional(),
 });
 export type UpdateGarmentInput = z.infer<typeof UpdateGarmentSchema>;
@@ -964,4 +967,76 @@ export function sortGarments<
 
   return copy;
 }
+
+export const BulkGarmentPatchSchema = z
+  .object({
+    // Primary fields
+    condition: OptionalConditionSchema,
+    laundry_status: z.enum(LAUNDRY_STATUSES).nullable().optional(),
+    wears_since_wash: z.number().int().min(0).max(10000).nullable().optional(),
+    max_wears_before_wash: z.number().int().min(1).max(60).optional(),
+    wear_count: z.number().int().min(0).max(100000).optional(),
+    wear_count_delta: z.number().int().min(-10000).max(10000).optional(),
+    // Extra fields (for "More fields" and future expansion)
+    category: GarmentCategorySchema.optional(),
+    silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
+    warmth: z.enum(GARMENT_WARMTHS).optional(),
+    weather_sensitive: z.boolean().optional(),
+    brand: OptionalBrandSchema,
+    size: OptionalSizeSchema,
+    // Restore/timestamp fields (for lossless Undo)
+    last_worn_at: z.string().nullable().optional(),
+    last_washed_at: z.string().nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (p) => !(p.wear_count !== undefined && p.wear_count_delta !== undefined),
+    {
+      message: 'Cannot specify both wear_count and wear_count_delta',
+    }
+  )
+  .refine((p) => Object.values(p).some((v) => v !== undefined), {
+    message: 'Bulk patch must include at least one field to update',
+  });
+export type BulkGarmentPatch = z.infer<typeof BulkGarmentPatchSchema>;
+
+export const BulkGarmentPerItemUpdateSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  patch: BulkGarmentPatchSchema,
+});
+export type BulkGarmentPerItemUpdate = z.infer<
+  typeof BulkGarmentPerItemUpdateSchema
+>;
+
+export const BulkUpdateGarmentsRequestSchema = z.union([
+  z.object({
+    ids: z.array(z.string().trim().min(1).max(120)).min(1).max(500),
+    patch: BulkGarmentPatchSchema,
+  }),
+  z.object({
+    updates: z.array(BulkGarmentPerItemUpdateSchema).min(1).max(500),
+  }),
+]);
+export type BulkUpdateGarmentsRequest = z.infer<
+  typeof BulkUpdateGarmentsRequestSchema
+>;
+
+export interface BulkUpdateGarmentsResponse {
+  updated_count: number;
+  garments: Garment[];
+  undo_updates: BulkGarmentPerItemUpdate[];
+}
+
+export const BulkDeleteGarmentsRequestSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(120)).min(1).max(500),
+});
+export type BulkDeleteGarmentsRequest = z.infer<
+  typeof BulkDeleteGarmentsRequestSchema
+>;
+
+export interface BulkDeleteGarmentsResponse {
+  deleted_count: number;
+  deleted_ids: string[];
+}
+
 

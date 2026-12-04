@@ -5,6 +5,9 @@ import {
   type AppSettings,
   type AvatarState,
   type BackupOutfitLog,
+  type BulkGarmentPatch,
+  type BulkGarmentPerItemUpdate,
+  type BulkUpdateGarmentsRequest,
   type ChatMessage,
   type ChatMode,
   type ChatSession,
@@ -235,7 +238,7 @@ export function createGarment(
     input.condition ?? null,
     extra?.image_path ?? null,
     extra?.thumb_path ?? null,
-    extra?.wear_count ?? 0,
+    extra?.wear_count ?? input.wear_count ?? 0,
     wearsSinceWash,
     input.max_wears_before_wash,
     laundryStatus,
@@ -255,6 +258,7 @@ export function updateGarment(
   patch: UpdateGarmentInput & {
     image_path?: string | null;
     thumb_path?: string | null;
+    last_worn_at?: string | null;
     last_washed_at?: string | null;
   }
 ): Garment | null {
@@ -306,6 +310,10 @@ export function updateGarment(
       patch.laundry_status !== undefined
         ? patch.laundry_status
         : existing.laundry_status,
+    last_worn_at:
+      patch.last_worn_at !== undefined
+        ? patch.last_worn_at
+        : existing.last_worn_at,
     last_washed_at:
       patch.last_washed_at !== undefined
         ? patch.last_washed_at
@@ -316,7 +324,15 @@ export function updateGarment(
     archived: patch.archived !== undefined ? patch.archived : existing.archived,
   };
 
-  // If user marks clean manually, reset wears_since_wash (unless explicitly provided) and set last_washed_at
+  if (
+    patch.wear_count === 0 &&
+    existing.wear_count !== 0 &&
+    patch.last_worn_at === undefined
+  ) {
+    next.last_worn_at = null;
+  }
+
+  // If user marks clean manually, reset wears_since_wash (unless explicitly provided) and set last_washed_at (unless explicitly provided)
   if (
     patch.laundry_status === 'clean' &&
     existing.laundry_status !== 'clean'
@@ -324,7 +340,9 @@ export function updateGarment(
     if (patch.wears_since_wash === undefined) {
       next.wears_since_wash = 0;
     }
-    next.last_washed_at = now;
+    if (patch.last_washed_at === undefined) {
+      next.last_washed_at = now;
+    }
   } else if (
     patch.laundry_status === null &&
     patch.wears_since_wash === undefined
@@ -339,7 +357,7 @@ export function updateGarment(
       purchase_date = ?, purchase_price = ?, condition = ?,
       image_path = ?, thumb_path = ?,
       wear_count = ?, wears_since_wash = ?, max_wears_before_wash = ?,
-      laundry_status = ?, last_washed_at = ?, notes = ?,
+      laundry_status = ?, last_worn_at = ?, last_washed_at = ?, notes = ?,
       description = ?, archived = ?, updated_at = ?
     WHERE id = ?`
   ).run(
@@ -362,6 +380,7 @@ export function updateGarment(
     next.wears_since_wash,
     next.max_wears_before_wash,
     next.laundry_status,
+    next.last_worn_at,
     next.last_washed_at,
     next.notes,
     next.description,
@@ -371,6 +390,178 @@ export function updateGarment(
   );
 
   return getGarmentById(id);
+}
+
+export function bulkUpdateGarments(
+  request: BulkUpdateGarmentsRequest
+): { updated: Garment[]; undoUpdates: BulkGarmentPerItemUpdate[] } {
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const entries: Array<{ id: string; patch: BulkGarmentPatch }> =
+    'updates' in request
+      ? request.updates
+      : Array.from(new Set(request.ids)).map((id) => ({
+          id,
+          patch: request.patch,
+        }));
+
+  const updated: Garment[] = [];
+  const undoUpdates: BulkGarmentPerItemUpdate[] = [];
+
+  db.exec('BEGIN');
+  try {
+    const updateStmt = db.prepare(
+      `UPDATE garments SET
+        brand = ?, category = ?, silhouette = ?, warmth = ?, weather_sensitive = ?,
+        size = ?, condition = ?, wear_count = ?, wears_since_wash = ?,
+        max_wears_before_wash = ?, laundry_status = ?, last_worn_at = ?,
+        last_washed_at = ?, updated_at = ?
+      WHERE id = ?`
+    );
+
+    for (const { id, patch } of entries) {
+      const existing = getGarmentById(id);
+      if (!existing) continue;
+
+      const undoPatch: BulkGarmentPatch = {};
+      if (patch.condition !== undefined) {
+        undoPatch.condition = existing.condition;
+      }
+      if (patch.laundry_status !== undefined) {
+        undoPatch.laundry_status = existing.laundry_status;
+        undoPatch.wears_since_wash = existing.wears_since_wash;
+        undoPatch.last_washed_at = existing.last_washed_at;
+      }
+      if (patch.wears_since_wash !== undefined) {
+        undoPatch.wears_since_wash = existing.wears_since_wash;
+      }
+      if (patch.max_wears_before_wash !== undefined) {
+        undoPatch.max_wears_before_wash = existing.max_wears_before_wash;
+      }
+      if (patch.wear_count !== undefined || patch.wear_count_delta !== undefined) {
+        undoPatch.wear_count = existing.wear_count;
+        undoPatch.last_worn_at = existing.last_worn_at;
+      }
+      if (patch.category !== undefined) {
+        undoPatch.category = existing.category;
+      }
+      if (patch.silhouette !== undefined) {
+        undoPatch.silhouette = existing.silhouette;
+      }
+      if (patch.warmth !== undefined) {
+        undoPatch.warmth = existing.warmth;
+      }
+      if (patch.weather_sensitive !== undefined) {
+        undoPatch.weather_sensitive = existing.weather_sensitive;
+      }
+      if (patch.brand !== undefined) {
+        undoPatch.brand = existing.brand;
+      }
+      if (patch.size !== undefined) {
+        undoPatch.size = existing.size;
+      }
+      if (patch.last_worn_at !== undefined) {
+        undoPatch.last_worn_at = existing.last_worn_at;
+      }
+      if (patch.last_washed_at !== undefined) {
+        undoPatch.last_washed_at = existing.last_washed_at;
+      }
+
+      const nextBrand = patch.brand !== undefined ? patch.brand : existing.brand;
+      const nextCategory =
+        patch.category !== undefined
+          ? normalizeGarmentCategory(patch.category)
+          : existing.category;
+      const nextSilhouette = patch.silhouette ?? existing.silhouette;
+      const nextWarmth = patch.warmth ?? existing.warmth;
+      const nextWeatherSensitive =
+        patch.weather_sensitive !== undefined
+          ? patch.weather_sensitive
+          : existing.weather_sensitive;
+      const nextSize = patch.size !== undefined ? patch.size : existing.size;
+      const nextCondition =
+        patch.condition !== undefined ? patch.condition : existing.condition;
+
+      const nextWearCount =
+        patch.wear_count !== undefined
+          ? patch.wear_count
+          : patch.wear_count_delta !== undefined
+          ? Math.max(0, existing.wear_count + patch.wear_count_delta)
+          : existing.wear_count;
+
+      const nextLastWornAt =
+        patch.last_worn_at !== undefined
+          ? patch.last_worn_at
+          : (patch.wear_count !== undefined ||
+              patch.wear_count_delta !== undefined) &&
+            nextWearCount === 0
+          ? null
+          : existing.last_worn_at;
+
+      const nextMaxWears =
+        patch.max_wears_before_wash ?? existing.max_wears_before_wash;
+
+      const nextLaundryStatus =
+        patch.laundry_status !== undefined
+          ? patch.laundry_status
+          : existing.laundry_status;
+
+      let nextWearsSinceWash =
+        patch.wears_since_wash !== undefined
+          ? patch.wears_since_wash
+          : existing.wears_since_wash;
+      let nextLastWashedAt =
+        patch.last_washed_at !== undefined
+          ? patch.last_washed_at
+          : existing.last_washed_at;
+
+      if (patch.laundry_status === 'clean') {
+        if (patch.wears_since_wash === undefined) {
+          nextWearsSinceWash = 0;
+        }
+        if (patch.last_washed_at === undefined) {
+          nextLastWashedAt = now;
+        }
+      } else if (
+        patch.laundry_status === null &&
+        patch.wears_since_wash === undefined
+      ) {
+        nextWearsSinceWash = null;
+      }
+
+      updateStmt.run(
+        nextBrand,
+        nextCategory,
+        nextSilhouette,
+        nextWarmth,
+        nextWeatherSensitive ? 1 : 0,
+        nextSize,
+        nextCondition,
+        nextWearCount,
+        nextWearsSinceWash,
+        nextMaxWears,
+        nextLaundryStatus,
+        nextLastWornAt,
+        nextLastWashedAt,
+        now,
+        id
+      );
+
+      const refreshed = getGarmentById(id);
+      if (refreshed) {
+        updated.push(refreshed);
+        undoUpdates.push({ id, patch: undoPatch });
+      }
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return { updated, undoUpdates };
 }
 
 export function reassignGarmentCategory(
@@ -395,6 +586,28 @@ export function deleteGarment(id: string): Garment | null {
   const db = getDb();
   db.prepare('DELETE FROM garments WHERE id = ?').run(id);
   return existing;
+}
+
+export function bulkDeleteGarments(ids: string[]): Garment[] {
+  const uniqueIds = Array.from(new Set(ids));
+  if (uniqueIds.length === 0) return [];
+  const db = getDb();
+
+  db.exec('BEGIN');
+  try {
+    const existing = getGarmentsByIds(uniqueIds);
+    if (existing.length > 0) {
+      const placeholders = uniqueIds.map(() => '?').join(', ');
+      db.prepare(`DELETE FROM garments WHERE id IN (${placeholders})`).run(
+        ...uniqueIds
+      );
+    }
+    db.exec('COMMIT');
+    return existing;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 export function washGarments(garmentIds?: string[]): number {

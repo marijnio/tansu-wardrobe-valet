@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   FolderKanban,
@@ -10,15 +11,24 @@ import {
   Search,
 } from 'lucide-react';
 import {
+  GARMENT_CONDITIONS,
+  GARMENT_CONDITION_LABELS,
   GARMENT_SORT_OPTIONS,
   getActiveCategories,
   getCategoryLabel,
   sortGarments,
+  type BulkGarmentPerItemUpdate,
+  type BulkUpdateGarmentsResponse,
   type CategoryOption,
   type Garment,
+  type GarmentCondition,
   type GarmentSortOption,
+  type LaundryStatus,
 } from '@tansu/shared';
 import { api } from '../api/client';
+import { BulkActionBar } from '../components/BulkActionBar';
+import { BulkDeleteConfirmModal } from '../components/BulkDeleteConfirmModal';
+import { BulkEditGarmentsModal } from '../components/BulkEditGarmentsModal';
 import { GarmentCard } from '../components/GarmentCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
 import { GarmentListRow } from '../components/GarmentListRow';
@@ -29,6 +39,7 @@ import {
 import { useValet } from '../context/ValetContext';
 
 type ViewMode = 'grid' | 'list';
+type ConditionFilter = 'all' | 'unspecified' | GarmentCondition;
 
 const VIEW_MODE_STORAGE_KEY = 'tansu.closet.viewMode';
 const GROUP_BY_CATEGORY_STORAGE_KEY = 'tansu.closet.groupByCategory';
@@ -64,11 +75,18 @@ function readStoredSortBy(): GarmentSortOption {
 }
 
 export function ClosetLedger() {
-  const { activeValet, settings, refreshCareBadge, showToast } = useValet();
+  const {
+    activeValet,
+    settings,
+    refreshCareBadge,
+    showToast,
+    setFloatingDockActive,
+  } = useValet();
   const [garments, setGarments] = useState<Garment[]>([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState('all');
   const [filterMode, setFilterMode] = useState('all');
+  const [conditionFilter, setConditionFilter] = useState<ConditionFilter>('all');
   const [sortBy, setSortBy] = useState<GarmentSortOption>(readStoredSortBy);
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>(readStoredViewMode);
@@ -83,6 +101,14 @@ export function ClosetLedger() {
   );
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
+
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const lastSelectedIdRef = useRef<string | null>(null);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
 
   const handleChangeSortBy = (nextSort: GarmentSortOption) => {
     setSortBy(nextSort);
@@ -135,9 +161,12 @@ export function ClosetLedger() {
           filterMode === 'overworn' || filterMode === 'dust_collector'
             ? filterMode
             : undefined;
+        const condition =
+          conditionFilter !== 'all' ? conditionFilter : undefined;
 
         const res = await api.listGarments({
           status,
+          condition,
           flag,
           q: query.trim() || undefined,
         });
@@ -149,12 +178,40 @@ export function ClosetLedger() {
         setLoading(false);
       }
     },
-    [filterMode, query, showToast]
+    [conditionFilter, filterMode, query, showToast]
   );
 
   useEffect(() => {
     void loadGarments();
   }, [loadGarments]);
+
+  useEffect(() => {
+    setFloatingDockActive(selectionMode);
+    return () => setFloatingDockActive(false);
+  }, [selectionMode, setFloatingDockActive]);
+
+  useEffect(() => {
+    const existingIds = new Set(garments.map((g) => g.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (existingIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    if (
+      lastSelectedIdRef.current &&
+      !existingIds.has(lastSelectedIdRef.current)
+    ) {
+      lastSelectedIdRef.current = null;
+    }
+  }, [garments]);
 
   const activeCategories = useMemo<CategoryOption[]>(() => {
     const base = getActiveCategories(settings);
@@ -231,6 +288,176 @@ export function ClosetLedger() {
     visibleGarments,
   ]);
 
+  const orderedVisibleGarments = useMemo(
+    () =>
+      groupByCategory
+        ? groupedSections.flatMap((section) => section.items)
+        : visibleGarments,
+    [groupByCategory, groupedSections, visibleGarments]
+  );
+
+  const selectedGarments = useMemo(
+    () => garments.filter((g) => selectedIds.has(g.id)),
+    [garments, selectedIds]
+  );
+
+  const visibleSelectedCount = useMemo(() => {
+    let count = 0;
+    for (const g of visibleGarments) {
+      if (selectedIds.has(g.id)) count += 1;
+    }
+    return count;
+  }, [selectedIds, visibleGarments]);
+
+  const hiddenSelectedCount = Math.max(
+    0,
+    selectedIds.size - visibleSelectedCount
+  );
+  const allVisibleSelected =
+    visibleGarments.length > 0 &&
+    visibleSelectedCount === visibleGarments.length;
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    lastSelectedIdRef.current = null;
+  }, []);
+
+  const handleToggleSelectMode = () => {
+    if (selectionMode) {
+      exitSelectionMode();
+    } else {
+      setSelectionMode(true);
+    }
+  };
+
+  const handleToggleSelect = useCallback(
+    (garment: Garment, shiftKey: boolean) => {
+      setSelectionMode(true);
+      const anchorId = lastSelectedIdRef.current;
+
+      if (shiftKey && anchorId && anchorId !== garment.id) {
+        const anchorIdx = orderedVisibleGarments.findIndex(
+          (item) => item.id === anchorId
+        );
+        const targetIdx = orderedVisibleGarments.findIndex(
+          (item) => item.id === garment.id
+        );
+        if (anchorIdx !== -1 && targetIdx !== -1) {
+          const start = Math.min(anchorIdx, targetIdx);
+          const end = Math.max(anchorIdx, targetIdx);
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            for (let i = start; i <= end; i++) {
+              const item = orderedVisibleGarments[i];
+              if (item) next.add(item.id);
+            }
+            return next;
+          });
+          lastSelectedIdRef.current = garment.id;
+          return;
+        }
+      }
+
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(garment.id)) {
+          next.delete(garment.id);
+        } else {
+          next.add(garment.id);
+        }
+        return next;
+      });
+      lastSelectedIdRef.current = garment.id;
+    },
+    [orderedVisibleGarments]
+  );
+
+  const handleSelectAllVisible = useCallback(() => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const g of visibleGarments) {
+        next.add(g.id);
+      }
+      return next;
+    });
+  }, [visibleGarments]);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    lastSelectedIdRef.current = null;
+  }, []);
+
+  const handleKeepVisibleOnly = useCallback(() => {
+    const visibleSet = new Set(visibleGarments.map((g) => g.id));
+    setSelectedIds((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleSet.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [visibleGarments]);
+
+  const handleToggleGroupSelection = useCallback((items: Garment[]) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allSelected =
+        items.length > 0 && items.every((item) => next.has(item.id));
+      for (const item of items) {
+        if (allSelected) {
+          next.delete(item.id);
+        } else {
+          next.add(item.id);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!selectionMode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        modalGarment !== undefined ||
+        backupModalOpen ||
+        bulkEditOpen ||
+        bulkDeleteOpen
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        exitSelectionMode();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        handleSelectAllVisible();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    backupModalOpen,
+    bulkDeleteOpen,
+    bulkEditOpen,
+    exitSelectionMode,
+    handleSelectAllVisible,
+    modalGarment,
+    selectionMode,
+  ]);
+
   const toggleGroupCollapsed = (groupId: string) => {
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
@@ -252,6 +479,122 @@ export function ClosetLedger() {
       setCollapsedGroups(new Set());
     } else {
       setCollapsedGroups(new Set(groupedSections.map((s) => s.id)));
+    }
+  };
+
+  const reloadPreservingScroll = useCallback(async () => {
+    const scrollY = window.scrollY;
+    await loadGarments({ silent: true });
+    requestAnimationFrame(() => {
+      if (Math.abs(window.scrollY - scrollY) > 4) {
+        window.scrollTo({ top: scrollY });
+      }
+    });
+    await refreshCareBadge();
+  }, [loadGarments, refreshCareBadge]);
+
+  const handleUndoBulkUpdate = useCallback(
+    async (undoUpdates: BulkGarmentPerItemUpdate[]) => {
+      if (undoUpdates.length === 0) return;
+      setBulkBusy(true);
+      try {
+        const res = await api.bulkUpdateGarments({ updates: undoUpdates });
+        await reloadPreservingScroll();
+        showToast(
+          `Reverted ${res.updated_count} ${
+            res.updated_count === 1 ? 'piece' : 'pieces'
+          }.`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Undo failed');
+      } finally {
+        setBulkBusy(false);
+      }
+    },
+    [reloadPreservingScroll, showToast]
+  );
+
+  const handleQuickCleanliness = async (status: LaundryStatus | null) => {
+    if (bulkBusy || selectedGarments.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkUpdateGarments({
+        ids: selectedGarments.map((g) => g.id),
+        patch: { laundry_status: status },
+      });
+      await reloadPreservingScroll();
+      const label =
+        status === 'clean'
+          ? 'Cleanliness → Clean'
+          : status === 'needs_wash'
+          ? 'Cleanliness → Needs wash'
+          : 'Cleanliness → Not tracked';
+      showToast(
+        `Updated ${res.updated_count} ${
+          res.updated_count === 1 ? 'piece' : 'pieces'
+        } (${label}).`,
+        res.undo_updates.length > 0
+          ? {
+              action: {
+                label: 'Undo',
+                onClick: () => handleUndoBulkUpdate(res.undo_updates),
+              },
+            }
+          : undefined
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Bulk update failed');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkEditApplied = (
+    res: BulkUpdateGarmentsResponse,
+    summary: string
+  ) => {
+    setBulkEditOpen(false);
+    void reloadPreservingScroll();
+    const detail = summary ? ` (${summary})` : '';
+    showToast(
+      `Updated ${res.updated_count} ${
+        res.updated_count === 1 ? 'piece' : 'pieces'
+      }${detail}.`,
+      res.undo_updates.length > 0
+        ? {
+            action: {
+              label: 'Undo',
+              onClick: () => handleUndoBulkUpdate(res.undo_updates),
+            },
+          }
+        : undefined
+    );
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (bulkBusy || selectedGarments.length === 0) return;
+    setBulkBusy(true);
+    setBulkDeleteError(null);
+    try {
+      const res = await api.bulkDeleteGarments(
+        selectedGarments.map((g) => g.id)
+      );
+      setBulkDeleteOpen(false);
+      setSelectedIds(new Set());
+      lastSelectedIdRef.current = null;
+      setSelectionMode(false);
+      await reloadPreservingScroll();
+      showToast(
+        `Deleted ${res.deleted_count} ${
+          res.deleted_count === 1 ? 'piece' : 'pieces'
+        }.`
+      );
+    } catch (err) {
+      setBulkDeleteError(
+        err instanceof Error ? err.message : 'Bulk delete failed'
+      );
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -296,6 +639,9 @@ export function ClosetLedger() {
               customCategories={settings?.custom_categories}
               hideCategoryBadge={hideCategoryBadge}
               currency={settings?.currency ?? 'EUR'}
+              selectionMode={selectionMode}
+              selected={selectedIds.has(g.id)}
+              onToggleSelect={handleToggleSelect}
             />
           ))}
         </div>
@@ -314,6 +660,9 @@ export function ClosetLedger() {
             customCategories={settings?.custom_categories}
             hideCategoryBadge={hideCategoryBadge}
             currency={settings?.currency ?? 'EUR'}
+            selectionMode={selectionMode}
+            selected={selectedIds.has(g.id)}
+            onToggleSelect={handleToggleSelect}
           />
         ))}
       </div>
@@ -321,7 +670,7 @@ export function ClosetLedger() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className={selectionMode ? 'space-y-6 pb-28' : 'space-y-6'}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
@@ -331,7 +680,20 @@ export function ClosetLedger() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleToggleSelectMode}
+            aria-pressed={selectionMode}
+            disabled={garments.length === 0 && !selectionMode}
+            className={`tansu-btn px-3.5 py-2 text-xs ${
+              selectionMode
+                ? 'tansu-btn-primary'
+                : 'tansu-btn-secondary bg-white'
+            }`}
+          >
+            <CheckSquare size={14} /> {selectionMode ? 'Done' : 'Select'}
+          </button>
           <button
             type="button"
             onClick={() => setBackupModalOpen(true)}
@@ -351,7 +713,7 @@ export function ClosetLedger() {
 
       {/* Filters & View Controls */}
       <div className="space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
           <div className="relative flex-1">
             <Search
               size={15}
@@ -371,7 +733,7 @@ export function ClosetLedger() {
               value={filterMode}
               onChange={(e) => setFilterMode(e.target.value)}
               aria-label="Filter by status"
-              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-40 px-3.5 py-2 text-xs font-medium"
+              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-36 px-3.5 py-2 text-xs font-medium"
             >
               <option value="all">All statuses</option>
               <option value="clean">Clean only</option>
@@ -382,12 +744,29 @@ export function ClosetLedger() {
             </select>
 
             <select
+              value={conditionFilter}
+              onChange={(e) =>
+                setConditionFilter(e.target.value as ConditionFilter)
+              }
+              aria-label="Filter by condition"
+              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-40 px-3.5 py-2 text-xs font-medium"
+            >
+              <option value="all">All conditions</option>
+              <option value="unspecified">Not specified</option>
+              {GARMENT_CONDITIONS.map((c) => (
+                <option key={c} value={c}>
+                  {GARMENT_CONDITION_LABELS[c]}
+                </option>
+              ))}
+            </select>
+
+            <select
               value={sortBy}
               onChange={(e) =>
                 handleChangeSortBy(e.target.value as GarmentSortOption)
               }
               aria-label="Sort pieces"
-              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-48 px-3.5 py-2 text-xs font-medium"
+              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-44 px-3.5 py-2 text-xs font-medium"
             >
               <option value="created_desc">Newest added</option>
               <option value="purchase_date_desc">Purchase date: Newest</option>
@@ -529,29 +908,46 @@ export function ClosetLedger() {
 
           {groupedSections.map((section) => {
             const isCollapsed = collapsedGroups.has(section.id);
+            const allInGroupSelected =
+              section.items.length > 0 &&
+              section.items.every((item) => selectedIds.has(item.id));
             return (
               <section key={section.id} className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => toggleGroupCollapsed(section.id)}
-                  aria-expanded={!isCollapsed}
-                  className="w-full flex items-center gap-2.5 py-1 bg-transparent border-0 cursor-pointer text-left group"
-                >
-                  <span className="text-muted group-hover:text-[var(--ink)] transition-colors flex items-center">
-                    {isCollapsed ? (
-                      <ChevronRight size={15} />
-                    ) : (
-                      <ChevronDown size={15} />
-                    )}
-                  </span>
-                  <h2 className="text-sm font-semibold tracking-tight m-0 text-[var(--ink)]">
-                    {section.label}
-                  </h2>
-                  <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--surface)] text-[var(--ink)] tabular-nums font-medium">
-                    {section.items.length}
-                  </span>
-                  <span className="flex-1 h-px bg-[var(--border)]" />
-                </button>
+                <div className="flex items-center gap-2.5 py-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapsed(section.id)}
+                    aria-expanded={!isCollapsed}
+                    className="flex-1 flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer text-left group min-w-0"
+                  >
+                    <span className="text-muted group-hover:text-[var(--ink)] transition-colors flex items-center">
+                      {isCollapsed ? (
+                        <ChevronRight size={15} />
+                      ) : (
+                        <ChevronDown size={15} />
+                      )}
+                    </span>
+                    <h2 className="text-sm font-semibold tracking-tight m-0 text-[var(--ink)] truncate">
+                      {section.label}
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--surface)] text-[var(--ink)] tabular-nums font-medium shrink-0">
+                      {section.items.length}
+                    </span>
+                    <span className="flex-1 h-px bg-[var(--border)]" />
+                  </button>
+
+                  {selectionMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGroupSelection(section.items)}
+                      className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer bg-transparent border-0 p-0 shrink-0 tabular-nums"
+                    >
+                      {allInGroupSelected
+                        ? `Deselect (${section.items.length})`
+                        : `Select all (${section.items.length})`}
+                    </button>
+                  )}
+                </div>
 
                 {!isCollapsed && renderGarmentsCollection(section.items, true)}
               </section>
@@ -562,22 +958,56 @@ export function ClosetLedger() {
         renderGarmentsCollection(visibleGarments, false)
       )}
 
+      {selectionMode && (
+        <BulkActionBar
+          selectedCount={selectedIds.size}
+          visibleCount={visibleGarments.length}
+          allVisibleSelected={allVisibleSelected}
+          hiddenSelectedCount={hiddenSelectedCount}
+          busy={bulkBusy}
+          onSelectAllVisible={handleSelectAllVisible}
+          onClearSelection={handleClearSelection}
+          onKeepVisibleOnly={handleKeepVisibleOnly}
+          onQuickCleanliness={(status) => void handleQuickCleanliness(status)}
+          onOpenBulkEdit={() => setBulkEditOpen(true)}
+          onOpenBulkDelete={() => {
+            setBulkDeleteError(null);
+            setBulkDeleteOpen(true);
+          }}
+          onExitSelectionMode={exitSelectionMode}
+        />
+      )}
+
+      {bulkEditOpen && selectedGarments.length > 0 && (
+        <BulkEditGarmentsModal
+          garments={selectedGarments}
+          customCategories={settings?.custom_categories}
+          activeCategories={activeCategories}
+          onClose={() => setBulkEditOpen(false)}
+          onApplied={handleBulkEditApplied}
+        />
+      )}
+
+      {bulkDeleteOpen && selectedGarments.length > 0 && (
+        <BulkDeleteConfirmModal
+          garments={selectedGarments}
+          deleting={bulkBusy}
+          error={bulkDeleteError}
+          onClose={() => {
+            if (!bulkBusy) setBulkDeleteOpen(false);
+          }}
+          onConfirm={() => void handleConfirmBulkDelete()}
+        />
+      )}
+
       {modalGarment !== undefined && (
         <GarmentFormModal
           garment={modalGarment}
           defaultCategory={category !== 'all' ? category : undefined}
           onClose={() => setModalGarment(undefined)}
           onSaved={() => {
-            const scrollY = window.scrollY;
             setModalGarment(undefined);
-            void loadGarments({ silent: true }).then(() => {
-              requestAnimationFrame(() => {
-                if (Math.abs(window.scrollY - scrollY) > 4) {
-                  window.scrollTo({ top: scrollY });
-                }
-              });
-            });
-            void refreshCareBadge();
+            void reloadPreservingScroll();
           }}
         />
       )}

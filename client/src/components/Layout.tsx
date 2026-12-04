@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Users,
   X,
+  Undo2,
 } from 'lucide-react';
 import { useValet } from '../context/ValetContext';
 import { ChatDrawer } from './ChatDrawer';
@@ -24,6 +25,8 @@ export function Layout() {
     setChatOpen,
     setCallInModalOpen,
     toast,
+    dismissToast,
+    floatingDockActive,
   } = useValet();
 
   const navItems = [
@@ -160,8 +163,42 @@ export function Layout() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[var(--ink)] text-white px-5 py-2.5 text-xs font-medium shadow-lg">
-          {toast}
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-1/2 -translate-x-1/2 z-50 rounded-full bg-[var(--ink)] text-white text-xs font-medium shadow-lg flex items-center gap-2.5 max-w-[calc(100vw-2rem)] ${
+            toast.action ? 'pl-4 pr-2.5 py-2' : 'px-5 py-2.5'
+          } ${
+            floatingDockActive
+              ? 'bottom-40 sm:bottom-24'
+              : 'bottom-20 sm:bottom-6'
+          }`}
+        >
+          <span className="truncate">{toast.message}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.action?.onClick;
+                dismissToast();
+                if (fn) void fn();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer border-0 shrink-0 transition-colors"
+            >
+              <Undo2 size={12} />
+              <span>{toast.action.label}</span>
+            </button>
+          )}
+          {toast.action && (
+            <button
+              type="button"
+              onClick={dismissToast}
+              aria-label="Dismiss notification"
+              className="w-6 h-6 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 cursor-pointer bg-transparent border-0 shrink-0 transition-colors"
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
       )}
 

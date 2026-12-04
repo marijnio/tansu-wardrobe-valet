@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type {
@@ -25,6 +26,18 @@ function computeContrastInk(hex: string): string {
   const lum =
     0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
   return lum > 0.45 ? '#1A1A1A' : '#FFFFFF';
+}
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
+export interface ToastState {
+  id: number;
+  message: string;
+  action?: ToastAction;
+  durationMs: number;
 }
 
 interface ValetContextValue {
@@ -50,8 +63,14 @@ interface ValetContextValue {
   refreshSettings: () => Promise<void>;
   refreshCareBadge: () => Promise<void>;
   refreshAuth: () => Promise<void>;
-  toast: string | null;
-  showToast: (msg: string) => void;
+  toast: ToastState | null;
+  showToast: (
+    msg: string,
+    options?: { action?: ToastAction; durationMs?: number }
+  ) => void;
+  dismissToast: () => void;
+  floatingDockActive: boolean;
+  setFloatingDockActive: (active: boolean) => void;
 }
 
 const ValetContext = createContext<ValetContextValue | null>(null);
@@ -67,15 +86,35 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   const [careBadgeCount, setCareBadgeCount] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
   const [callInModalOpen, setCallInModalOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [floatingDockActive, setFloatingDockActive] = useState(false);
+  const toastSeqRef = useRef(0);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback(
+    (
+      msg: string,
+      options?: { action?: ToastAction; durationMs?: number }
+    ) => {
+      toastSeqRef.current += 1;
+      const durationMs =
+        options?.durationMs ?? (options?.action ? 6500 : 3400);
+      setToast({
+        id: toastSeqRef.current,
+        message: msg,
+        action: options?.action,
+        durationMs,
+      });
+    },
+    []
+  );
+
+  const dismissToast = useCallback(() => {
+    setToast(null);
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3400);
+    const t = setTimeout(() => setToast(null), toast.durationMs);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -238,6 +277,9 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     },
     toast,
     showToast,
+    dismissToast,
+    floatingDockActive,
+    setFloatingDockActive,
   };
 
   return (

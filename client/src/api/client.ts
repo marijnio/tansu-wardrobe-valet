@@ -1,6 +1,9 @@
 import type {
   AppSettings,
   AuthStatus,
+  BulkDeleteGarmentsResponse,
+  BulkUpdateGarmentsRequest,
+  BulkUpdateGarmentsResponse,
   CareSummary,
   ChatMessage,
   ChatSession,
@@ -138,6 +141,7 @@ export const api = {
   listGarments: (params?: {
     category?: string;
     status?: string;
+    condition?: string;
     silhouette?: string;
     flag?: string;
     q?: string;
@@ -145,6 +149,7 @@ export const api = {
     const sp = new URLSearchParams();
     if (params?.category) sp.set('category', params.category);
     if (params?.status) sp.set('status', params.status);
+    if (params?.condition) sp.set('condition', params.condition);
     if (params?.silhouette) sp.set('silhouette', params.silhouette);
     if (params?.flag) sp.set('flag', params.flag);
     if (params?.q) sp.set('q', params.q);
@@ -176,6 +181,12 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
+  bulkUpdateGarments: (body: BulkUpdateGarmentsRequest) =>
+    request<BulkUpdateGarmentsResponse>('/api/garments/bulk', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
   uploadGarmentImage: (id: string, imageFile: File) => {
     const fd = new FormData();
     fd.set('image', imageFile);
@@ -188,6 +199,12 @@ export const api = {
   deleteGarment: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/api/garments/${id}`, {
       method: 'DELETE',
+    }),
+
+  bulkDeleteGarments: (ids: string[]) =>
+    request<BulkDeleteGarmentsResponse>('/api/garments/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
     }),
 
   importGarmentFromUrl: (body: ImportGarmentFromUrlRequest) =>

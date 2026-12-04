@@ -33,6 +33,9 @@ interface GarmentCardProps {
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
   currency?: CurrencyCode;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (garment: Garment, shiftKey: boolean) => void;
 }
 
 export function GarmentCard({
@@ -43,6 +46,9 @@ export function GarmentCard({
   customCategories,
   hideCategoryBadge = false,
   currency = 'EUR',
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: GarmentCardProps) {
   const isWash = garment.laundry_status === 'needs_wash';
   const storeLink = parseSafeStoreLink(garment.store_url);
@@ -56,7 +62,29 @@ export function GarmentCard({
     : '#EAE8E1';
 
   return (
-    <article className="tansu-card flex flex-col justify-between overflow-hidden">
+    <article
+      onMouseDown={
+        selectionMode
+          ? (e) => {
+              if (e.shiftKey) e.preventDefault();
+            }
+          : undefined
+      }
+      onClick={
+        selectionMode && onToggleSelect
+          ? (e) => onToggleSelect(garment, e.shiftKey)
+          : undefined
+      }
+      className={`group tansu-card flex flex-col justify-between overflow-hidden ${
+        selectionMode ? 'cursor-pointer select-none' : ''
+      } ${
+        selectionMode && selected
+          ? 'ring-2 ring-[var(--accent)] !border-[var(--accent)]'
+          : selectionMode
+          ? 'hover:border-[var(--border-strong)]'
+          : ''
+      }`}
+    >
       <div>
         {/* Image or soft fabric & swatch tile */}
         <div className="relative aspect-[4/3] bg-[var(--surface)] overflow-hidden border-b border-[var(--border)]">
@@ -127,14 +155,51 @@ export function GarmentCard({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onEdit(garment)}
-            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 border border-[var(--border)] flex items-center justify-center text-[var(--ink)] hover:bg-white cursor-pointer shadow-xs"
-            title="Edit garment"
-          >
-            <Pencil size={13} />
-          </button>
+          {selectionMode ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect?.(garment, e.shiftKey);
+              }}
+              aria-pressed={selected}
+              aria-label={
+                selected ? `Deselect ${garment.name}` : `Select ${garment.name}`
+              }
+              className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer shadow-xs transition-colors ${
+                selected
+                  ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-transparent'
+                  : 'bg-white/95 border-[var(--border-strong)] text-transparent hover:border-[var(--accent)]'
+              }`}
+            >
+              <Check size={14} strokeWidth={2.5} />
+            </button>
+          ) : (
+            <>
+              {onToggleSelect && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSelect(garment, e.shiftKey);
+                  }}
+                  title={`Select ${garment.name}`}
+                  aria-label={`Select ${garment.name}`}
+                  className="hidden sm:flex opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute top-2.5 right-12 w-8 h-8 rounded-full bg-white/95 border border-[var(--border-strong)] items-center justify-center text-muted hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer shadow-xs transition-opacity"
+                >
+                  <Check size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onEdit(garment)}
+                className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 border border-[var(--border)] flex items-center justify-center text-[var(--ink)] hover:bg-white cursor-pointer shadow-xs"
+                title="Edit garment"
+              >
+                <Pencil size={13} />
+              </button>
+            </>
+          )}
         </div>
 
         {/* Details */}
@@ -204,6 +269,9 @@ export function GarmentCard({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={storeLink.href}
+                onClick={(e) => {
+                  if (selectionMode) e.preventDefault();
+                }}
                 className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted hover:text-[var(--ink)] hover:border-[var(--border-strong)] inline-flex items-center gap-1 max-w-[160px] no-underline transition-colors"
               >
                 <ExternalLink size={11} className="shrink-0" />
@@ -214,7 +282,7 @@ export function GarmentCard({
         </div>
       </div>
 
-      <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
+      <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2 min-h-[45px]">
         <span
           className="text-xs text-muted truncate tabular-nums"
           title={boughtFull ? `Bought ${boughtFull}` : undefined}
@@ -231,23 +299,25 @@ export function GarmentCard({
             : ''}
         </span>
 
-        <button
-          type="button"
-          disabled={togglingLaundry}
-          onClick={() => onToggleLaundry(garment)}
-          title={isWash ? 'Mark as clean' : 'Mark as dirty'}
-          aria-label={
-            isWash
-              ? `Mark ${garment.name} as clean`
-              : `Mark ${garment.name} as dirty`
-          }
-          className={`tansu-btn px-3 py-1 text-xs ${
-            isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
-          }`}
-        >
-          {isWash ? <Check size={12} /> : <Droplets size={12} />}
-          {isWash ? 'Mark clean' : 'Mark dirty'}
-        </button>
+        {!selectionMode && (
+          <button
+            type="button"
+            disabled={togglingLaundry}
+            onClick={() => onToggleLaundry(garment)}
+            title={isWash ? 'Mark as clean' : 'Mark as dirty'}
+            aria-label={
+              isWash
+                ? `Mark ${garment.name} as clean`
+                : `Mark ${garment.name} as dirty`
+            }
+            className={`tansu-btn px-3 py-1 text-xs ${
+              isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
+            }`}
+          >
+            {isWash ? <Check size={12} /> : <Droplets size={12} />}
+            {isWash ? 'Mark clean' : 'Mark dirty'}
+          </button>
+        )}
       </div>
     </article>
   );

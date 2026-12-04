@@ -211,6 +211,9 @@ export function GarmentFormModal({
   const [condition, setCondition] = useState<GarmentCondition | ''>(
     garment?.condition ?? ''
   );
+  const [wearCountInput, setWearCountInput] = useState<string>(
+    String(garment?.wear_count ?? 0)
+  );
   const [maxWears, setMaxWears] = useState(
     garment?.max_wears_before_wash ?? 3
   );
@@ -237,14 +240,20 @@ export function GarmentFormModal({
     const n = Number(trimmed);
     return Number.isFinite(n) && n >= 0 && n <= 1000000 ? n : null;
   })();
+  const parsedWearCountPreview = (() => {
+    const trimmed = wearCountInput.trim();
+    if (!trimmed) return 0;
+    const n = Number(trimmed);
+    return Number.isInteger(n) && n >= 0 && n <= 100000 ? n : null;
+  })();
   const cpwPreview = (() => {
-    if (!garment || parsedPricePreview === null) return null;
-    if (garment.wear_count > 0) {
-      const cpw = computeCostPerWear(parsedPricePreview, garment.wear_count);
+    if (parsedPricePreview === null) return null;
+    if (parsedWearCountPreview !== null && parsedWearCountPreview > 0) {
+      const cpw = computeCostPerWear(parsedPricePreview, parsedWearCountPreview);
       if (cpw === null) return null;
-      return `Cost per wear: ${formatPrice(cpw, currency)} across ${
-        garment.wear_count
-      } ${garment.wear_count === 1 ? 'wear' : 'wears'}`;
+      return `Cost per wear: ${formatPrice(cpw, currency)} across ${parsedWearCountPreview} ${
+        parsedWearCountPreview === 1 ? 'wear' : 'wears'
+      }`;
     }
     return `Paid ${formatPrice(parsedPricePreview, currency)} · Not worn yet`;
   })();
@@ -632,6 +641,17 @@ export function GarmentFormModal({
       parsedPurchasePrice = Math.round(n * 100) / 100;
     }
 
+    const trimmedWearCount = wearCountInput.trim();
+    let parsedWearCount = 0;
+    if (trimmedWearCount !== '') {
+      const n = Number(trimmedWearCount);
+      if (!Number.isInteger(n) || n < 0 || n > 100000) {
+        setError('Total wears must be a whole number (0 or more).');
+        return;
+      }
+      parsedWearCount = n;
+    }
+
     const trimmedWearsSinceWash = wearsSinceWashInput.trim();
     let parsedWearsSinceWash: number | null = null;
     if (trimmedWearsSinceWash !== '') {
@@ -664,6 +684,7 @@ export function GarmentFormModal({
       purchase_date: purchaseDate.trim() ? purchaseDate.trim() : null,
       purchase_price: parsedPurchasePrice,
       condition: condition || null,
+      wear_count: parsedWearCount,
       wears_since_wash: parsedWearsSinceWash,
       max_wears_before_wash: Number(maxWears) || 3,
       laundry_status: laundryStatus || null,
@@ -1239,7 +1260,7 @@ export function GarmentFormModal({
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
                   Warmth
@@ -1255,19 +1276,6 @@ export function GarmentFormModal({
                     </option>
                   ))}
                 </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">
-                  Wears / wash
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={maxWears}
-                  onChange={(e) => setMaxWears(Number(e.target.value))}
-                  className="tansu-input px-3 py-2 text-sm tabular-nums"
-                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
@@ -1302,6 +1310,36 @@ export function GarmentFormModal({
                   placeholder="Not tracked"
                   value={wearsSinceWashInput}
                   onChange={(e) => setWearsSinceWashInput(e.target.value)}
+                  className="tansu-input px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Total wears
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  step={1}
+                  value={wearCountInput}
+                  onChange={(e) => setWearCountInput(e.target.value)}
+                  className="tansu-input px-3 py-2 text-sm tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  Wears / wash
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={maxWears}
+                  onChange={(e) => setMaxWears(Number(e.target.value))}
                   className="tansu-input px-3 py-2 text-sm tabular-nums"
                 />
               </div>

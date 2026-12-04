@@ -33,6 +33,9 @@ interface GarmentListRowProps {
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
   currency?: CurrencyCode;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (garment: Garment, shiftKey: boolean) => void;
 }
 
 export function GarmentListRow({
@@ -43,6 +46,9 @@ export function GarmentListRow({
   customCategories,
   hideCategoryBadge = false,
   currency = 'EUR',
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: GarmentListRowProps) {
   const isWash = garment.laundry_status === 'needs_wash';
   const storeLink = parseSafeStoreLink(garment.store_url);
@@ -65,37 +71,105 @@ export function GarmentListRow({
         : `Worn ${garment.days_since_worn}d ago`
       : null;
 
+  const thumbnailInner =
+    garment.thumb_path || garment.image_path ? (
+      <img
+        src={garment.thumb_path || garment.image_path || ''}
+        alt={garment.name}
+        className="w-full h-full object-cover block"
+        loading="lazy"
+      />
+    ) : (
+      <div
+        className="w-full h-full flex items-end justify-end p-1.5"
+        style={{ backgroundColor: primarySwatch }}
+      >
+        {secondarySwatch && (
+          <span
+            className="w-3 h-3 rounded-full border border-white/80 shadow-xs"
+            style={{ backgroundColor: secondarySwatch }}
+          />
+        )}
+      </div>
+    );
+
   return (
-    <article className="px-3.5 py-2.5 sm:px-4 flex items-center justify-between gap-3 hover:bg-[var(--bg)]/60 transition-colors">
-      {/* Left: Small visible thumbnail + core garment info */}
+    <article
+      onMouseDown={
+        selectionMode
+          ? (e) => {
+              if (e.shiftKey) e.preventDefault();
+            }
+          : undefined
+      }
+      onClick={
+        selectionMode && onToggleSelect
+          ? (e) => onToggleSelect(garment, e.shiftKey)
+          : undefined
+      }
+      className={`group px-3.5 py-2.5 sm:px-4 flex items-center justify-between gap-3 transition-colors ${
+        selectionMode ? 'cursor-pointer select-none' : ''
+      } ${
+        selectionMode && selected
+          ? 'bg-[var(--accent-soft)]/45'
+          : 'hover:bg-[var(--bg)]/60'
+      }`}
+    >
+      {/* Left: Selection checkbox (when active), thumbnail + core garment info */}
       <div className="flex items-center gap-3 min-w-0 flex-1">
-        <button
-          type="button"
-          onClick={() => onEdit(garment)}
-          className="relative w-12 h-12 rounded-xl shrink-0 border border-[var(--border)] bg-[var(--surface)] overflow-hidden p-0 cursor-pointer block focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-          title={`View or edit ${garment.name}`}
-        >
-          {garment.thumb_path || garment.image_path ? (
-            <img
-              src={garment.thumb_path || garment.image_path || ''}
-              alt={garment.name}
-              className="w-full h-full object-cover block"
-              loading="lazy"
-            />
-          ) : (
-            <div
-              className="w-full h-full flex items-end justify-end p-1.5"
-              style={{ backgroundColor: primarySwatch }}
-            >
-              {secondarySwatch && (
-                <span
-                  className="w-3 h-3 rounded-full border border-white/80 shadow-xs"
-                  style={{ backgroundColor: secondarySwatch }}
-                />
-              )}
+        {selectionMode && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect?.(garment, e.shiftKey);
+            }}
+            aria-pressed={selected}
+            aria-label={
+              selected ? `Deselect ${garment.name}` : `Select ${garment.name}`
+            }
+            className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+              selected
+                ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-transparent'
+                : 'bg-white border-[var(--border-strong)] text-transparent hover:border-[var(--accent)]'
+            }`}
+          >
+            <Check size={13} strokeWidth={2.5} />
+          </button>
+        )}
+
+        <div className="relative w-12 h-12 shrink-0">
+          {selectionMode ? (
+            <div className="w-full h-full rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+              {thumbnailInner}
             </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onEdit(garment)}
+                className="w-full h-full rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden p-0 cursor-pointer block focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                title={`View or edit ${garment.name}`}
+              >
+                {thumbnailInner}
+              </button>
+              {onToggleSelect && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSelect(garment, e.shiftKey);
+                  }}
+                  title={`Select ${garment.name}`}
+                  aria-label={`Select ${garment.name}`}
+                  className="hidden sm:flex opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute -top-1 -left-1 w-5 h-5 rounded-full bg-white/95 border border-[var(--border-strong)] items-center justify-center text-muted hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer shadow-xs transition-opacity"
+                >
+                  <Check size={11} />
+                </button>
+              )}
+            </>
           )}
-        </button>
+        </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -194,6 +268,9 @@ export function GarmentListRow({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={storeLink.href}
+                onClick={(e) => {
+                  if (selectionMode) e.preventDefault();
+                }}
                 className="inline-flex items-center gap-1 text-muted hover:text-[var(--ink)] no-underline shrink-0 max-w-[130px]"
               >
                 <span aria-hidden="true">·</span>
@@ -231,35 +308,39 @@ export function GarmentListRow({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onEdit(garment)}
-          className="w-8 h-8 rounded-full bg-white border border-[var(--border)] flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer transition-colors"
-          title={`Edit ${garment.name}`}
-          aria-label={`Edit ${garment.name}`}
-        >
-          <Pencil size={13} />
-        </button>
+        {!selectionMode && (
+          <>
+            <button
+              type="button"
+              onClick={() => onEdit(garment)}
+              className="w-8 h-8 rounded-full bg-white border border-[var(--border)] flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer transition-colors"
+              title={`Edit ${garment.name}`}
+              aria-label={`Edit ${garment.name}`}
+            >
+              <Pencil size={13} />
+            </button>
 
-        <button
-          type="button"
-          disabled={togglingLaundry}
-          onClick={() => onToggleLaundry(garment)}
-          title={isWash ? 'Mark as clean' : 'Mark as dirty'}
-          aria-label={
-            isWash
-              ? `Mark ${garment.name} as clean`
-              : `Mark ${garment.name} as dirty`
-          }
-          className={`tansu-btn px-2.5 sm:px-3 py-1.5 text-xs ${
-            isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
-          }`}
-        >
-          {isWash ? <Check size={12} /> : <Droplets size={12} />}
-          <span className="hidden sm:inline">
-            {isWash ? 'Mark clean' : 'Mark dirty'}
-          </span>
-        </button>
+            <button
+              type="button"
+              disabled={togglingLaundry}
+              onClick={() => onToggleLaundry(garment)}
+              title={isWash ? 'Mark as clean' : 'Mark as dirty'}
+              aria-label={
+                isWash
+                  ? `Mark ${garment.name} as clean`
+                  : `Mark ${garment.name} as dirty`
+              }
+              className={`tansu-btn px-2.5 sm:px-3 py-1.5 text-xs ${
+                isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
+              }`}
+            >
+              {isWash ? <Check size={12} /> : <Droplets size={12} />}
+              <span className="hidden sm:inline">
+                {isWash ? 'Mark clean' : 'Mark dirty'}
+              </span>
+            </button>
+          </>
+        )}
       </div>
     </article>
   );
