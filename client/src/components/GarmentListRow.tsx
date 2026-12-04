@@ -61,9 +61,9 @@ export function GarmentListRow({
   const lastWornLabel =
     garment.days_since_worn !== null && garment.days_since_worn !== undefined
       ? garment.days_since_worn === 0
-        ? 'Today'
-        : `${garment.days_since_worn}d ago`
-      : 'Never';
+        ? 'Worn today'
+        : `Worn ${garment.days_since_worn}d ago`
+      : null;
 
   return (
     <article className="px-3.5 py-2.5 sm:px-4 flex items-center justify-between gap-3 hover:bg-[var(--bg)]/60 transition-colors">
@@ -201,12 +201,14 @@ export function GarmentListRow({
                 <span className="truncate">{storeLink.label}</span>
               </a>
             )}
-            <span className="md:hidden tabular-nums shrink-0">
-              · {garment.wear_count}w
-              {garment.wears_since_wash !== null
-                ? ` · ${garment.wears_since_wash}/${garment.max_wears_before_wash}`
-                : ''}
-            </span>
+            {(garment.wear_count > 0 || garment.wears_since_wash !== null) && (
+              <span className="md:hidden tabular-nums shrink-0">
+                {garment.wear_count > 0 ? ` · ${garment.wear_count}w` : ''}
+                {garment.wears_since_wash !== null
+                  ? ` · ${garment.wears_since_wash}/${garment.max_wears_before_wash}`
+                  : ''}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -214,13 +216,19 @@ export function GarmentListRow({
       {/* Right: Wear stats + quick actions */}
       <div className="flex items-center gap-2 shrink-0">
         <div className="hidden md:flex items-center gap-2.5 text-xs text-muted tabular-nums mr-1">
-          <span>{garment.wear_count} wears</span>
+          {garment.wear_count > 0 && (
+            <span>
+              {garment.wear_count} {garment.wear_count === 1 ? 'wear' : 'wears'}
+            </span>
+          )}
           {garment.wears_since_wash !== null && (
             <span className="px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]">
               {garment.wears_since_wash}/{garment.max_wears_before_wash}
             </span>
           )}
-          <span className="w-14 text-right">{lastWornLabel}</span>
+          {lastWornLabel && (
+            <span className="text-right">{lastWornLabel}</span>
+          )}
         </div>
 
         <button

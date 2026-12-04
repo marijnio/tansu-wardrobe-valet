@@ -161,9 +161,11 @@ export function GarmentCard({
                 Size {garment.size}
               </span>
             )}
-            <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]">
-              {garment.wear_count} wears
-            </span>
+            {garment.wear_count > 0 && (
+              <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]">
+                {garment.wear_count} {garment.wear_count === 1 ? 'wear' : 'wears'}
+              </span>
+            )}
             {garment.wears_since_wash !== null && (
               <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
                 Cycle {garment.wears_since_wash}/{garment.max_wears_before_wash}
@@ -220,9 +222,13 @@ export function GarmentCard({
           {garment.days_since_worn !== null && garment.days_since_worn !== undefined
             ? garment.days_since_worn === 0
               ? 'Worn today'
-              : `${garment.days_since_worn}d ago`
-            : 'Never logged'}
-          {boughtShort ? ` · Bought ${boughtShort}` : ''}
+              : `Worn ${garment.days_since_worn}d ago`
+            : ''}
+          {boughtShort
+            ? garment.days_since_worn !== null && garment.days_since_worn !== undefined
+              ? ` · Bought ${boughtShort}`
+              : `Bought ${boughtShort}`
+            : ''}
         </span>
 
         <button
