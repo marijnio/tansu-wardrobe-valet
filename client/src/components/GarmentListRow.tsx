@@ -7,6 +7,7 @@ import {
   Pencil,
   Check,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import {
   computeCostPerWear,
@@ -29,6 +30,7 @@ interface GarmentListRowProps {
   garment: Garment;
   onToggleLaundry: (garment: Garment) => void;
   onEdit: (garment: Garment) => void;
+  onAskValet?: (garment: Garment) => void;
   togglingLaundry?: boolean;
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
@@ -42,6 +44,7 @@ export function GarmentListRow({
   garment,
   onToggleLaundry,
   onEdit,
+  onAskValet,
   togglingLaundry = false,
   customCategories,
   hideCategoryBadge = false,
@@ -310,6 +313,19 @@ export function GarmentListRow({
 
         {!selectionMode && (
           <>
+            {onAskValet && (
+              <button
+                type="button"
+                onClick={() => onAskValet(garment)}
+                title={`Ask valet about ${garment.name}`}
+                aria-label={`Ask valet about ${garment.name}`}
+                className="tansu-btn tansu-btn-secondary px-2.5 sm:px-3 py-1.5 text-xs bg-white"
+              >
+                <Sparkles size={12} />
+                <span className="hidden sm:inline">Ask</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onEdit(garment)}

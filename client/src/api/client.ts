@@ -339,13 +339,17 @@ export const api = {
     valet_id?: string;
     mode?: 'chat' | 'packing' | 'purchase_check';
     title?: string;
+    focus_garment_ids?: string[];
   }) =>
     request<{ session: ChatSession }>('/api/chat/sessions', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
 
-  updateChatSession: (id: string, patch: { title: string }) =>
+  updateChatSession: (
+    id: string,
+    patch: { title?: string; focus_garment_ids?: string[] }
+  ) =>
     request<{ session: ChatSession }>(`/api/chat/sessions/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -361,14 +365,25 @@ export const api = {
       `/api/chat/sessions/${sessionId}/messages`
     ),
 
-  sendChatMessage: (sessionId: string, content: string, valetId?: string) =>
+  sendChatMessage: (
+    sessionId: string,
+    content: string,
+    valetId?: string,
+    attachedGarmentIds?: string[]
+  ) =>
     request<{
       session?: ChatSession;
       user_message: ChatMessage;
       assistant_message: ChatMessage;
     }>(`/api/chat/sessions/${sessionId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ content, valet_id: valetId }),
+      body: JSON.stringify({
+        content,
+        valet_id: valetId,
+        ...(attachedGarmentIds && attachedGarmentIds.length > 0
+          ? { attached_garment_ids: attachedGarmentIds }
+          : {}),
+      }),
     }),
 
   generatePacking: (body: PackingRequest) =>

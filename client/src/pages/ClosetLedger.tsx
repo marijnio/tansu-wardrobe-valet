@@ -81,6 +81,8 @@ export function ClosetLedger() {
     refreshCareBadge,
     showToast,
     setFloatingDockActive,
+    chatOpen,
+    openChatWithGarments,
   } = useValet();
   const [garments, setGarments] = useState<Garment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -419,6 +421,7 @@ export function ClosetLedger() {
     if (!selectionMode) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
+        chatOpen ||
         modalGarment !== undefined ||
         backupModalOpen ||
         bulkEditOpen ||
@@ -452,6 +455,7 @@ export function ClosetLedger() {
     backupModalOpen,
     bulkDeleteOpen,
     bulkEditOpen,
+    chatOpen,
     exitSelectionMode,
     handleSelectAllVisible,
     modalGarment,
@@ -635,6 +639,7 @@ export function ClosetLedger() {
               garment={g}
               onToggleLaundry={handleToggleLaundry}
               onEdit={(item) => setModalGarment(item)}
+              onAskValet={(item) => openChatWithGarments([item])}
               togglingLaundry={togglingIds.has(g.id)}
               customCategories={settings?.custom_categories}
               hideCategoryBadge={hideCategoryBadge}
@@ -656,6 +661,7 @@ export function ClosetLedger() {
             garment={g}
             onToggleLaundry={handleToggleLaundry}
             onEdit={(item) => setModalGarment(item)}
+            onAskValet={(item) => openChatWithGarments([item])}
             togglingLaundry={togglingIds.has(g.id)}
             customCategories={settings?.custom_categories}
             hideCategoryBadge={hideCategoryBadge}
@@ -965,10 +971,12 @@ export function ClosetLedger() {
           allVisibleSelected={allVisibleSelected}
           hiddenSelectedCount={hiddenSelectedCount}
           busy={bulkBusy}
+          valetName={activeValet?.name}
           onSelectAllVisible={handleSelectAllVisible}
           onClearSelection={handleClearSelection}
           onKeepVisibleOnly={handleKeepVisibleOnly}
           onQuickCleanliness={(status) => void handleQuickCleanliness(status)}
+          onAskValet={() => openChatWithGarments(selectedGarments)}
           onOpenBulkEdit={() => setBulkEditOpen(true)}
           onOpenBulkDelete={() => {
             setBulkDeleteError(null);

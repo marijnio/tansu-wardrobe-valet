@@ -7,6 +7,7 @@ import {
   Pencil,
   Check,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react';
 import {
   computeCostPerWear,
@@ -29,6 +30,7 @@ interface GarmentCardProps {
   garment: Garment;
   onToggleLaundry: (garment: Garment) => void;
   onEdit: (garment: Garment) => void;
+  onAskValet?: (garment: Garment) => void;
   togglingLaundry?: boolean;
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
@@ -42,6 +44,7 @@ export function GarmentCard({
   garment,
   onToggleLaundry,
   onEdit,
+  onAskValet,
   togglingLaundry = false,
   customCategories,
   hideCategoryBadge = false,
@@ -300,23 +303,37 @@ export function GarmentCard({
         </span>
 
         {!selectionMode && (
-          <button
-            type="button"
-            disabled={togglingLaundry}
-            onClick={() => onToggleLaundry(garment)}
-            title={isWash ? 'Mark as clean' : 'Mark as dirty'}
-            aria-label={
-              isWash
-                ? `Mark ${garment.name} as clean`
-                : `Mark ${garment.name} as dirty`
-            }
-            className={`tansu-btn px-3 py-1 text-xs ${
-              isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
-            }`}
-          >
-            {isWash ? <Check size={12} /> : <Droplets size={12} />}
-            {isWash ? 'Mark clean' : 'Mark dirty'}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onAskValet && (
+              <button
+                type="button"
+                onClick={() => onAskValet(garment)}
+                title={`Ask valet about ${garment.name}`}
+                aria-label={`Ask valet about ${garment.name}`}
+                className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-xs bg-white"
+              >
+                <Sparkles size={12} />
+                Ask
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={togglingLaundry}
+              onClick={() => onToggleLaundry(garment)}
+              title={isWash ? 'Mark as clean' : 'Mark as dirty'}
+              aria-label={
+                isWash
+                  ? `Mark ${garment.name} as clean`
+                  : `Mark ${garment.name} as dirty`
+              }
+              className={`tansu-btn px-3 py-1 text-xs ${
+                isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
+              }`}
+            >
+              {isWash ? <Check size={12} /> : <Droplets size={12} />}
+              {isWash ? 'Mark clean' : 'Mark dirty'}
+            </button>
+          </div>
         )}
       </div>
     </article>

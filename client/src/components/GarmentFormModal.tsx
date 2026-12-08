@@ -169,7 +169,7 @@ export function GarmentFormModal({
   onClose,
   onSaved,
 }: GarmentFormModalProps) {
-  const { settings } = useValet();
+  const { settings, activeValet, openChatWithGarments } = useValet();
   const isEdit = Boolean(garment);
   const existingImageUrl = garment?.thumb_path || garment?.image_path || null;
   const activeCategories = getActiveCategories(settings);
@@ -724,21 +724,36 @@ export function GarmentFormModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="tansu-modal w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6">
-        <div className="flex items-center justify-between pb-3.5 mb-4 soft-divider">
-          <div>
+        <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 soft-divider">
+          <div className="min-w-0">
             <p className="text-xs font-medium text-muted m-0">Wardrobe</p>
             <h2 className="text-lg font-semibold m-0">
               {isEdit ? 'Edit piece' : 'Add a piece'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="tansu-btn tansu-btn-secondary p-2"
-            aria-label="Close"
-          >
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isEdit && garment && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  openChatWithGarments([garment]);
+                }}
+                className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white"
+              >
+                <Sparkles size={13} />
+                <span>Ask {activeValet?.name ?? 'valet'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="tansu-btn tansu-btn-secondary p-2"
+              aria-label="Close"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">

@@ -15,12 +15,18 @@ import {
   Trash2,
   Check,
   Search,
+  Shirt,
+  Sparkles,
+  Droplets,
 } from 'lucide-react';
 import {
   GARMENT_SILHOUETTES,
+  MAX_CHAT_ATTACHED_GARMENTS,
+  buildContextualChatPrompts,
   getActiveCategories,
   type ChatMessage,
   type ChatSession,
+  type Garment,
   type GarmentCategory,
   type GarmentSilhouette,
   type GeocodingResult,
@@ -29,11 +35,14 @@ import {
 } from '@tansu/shared';
 import { api } from '../api/client';
 import { useValet } from '../context/ValetContext';
+import { capitalize, swatchHex } from '../utils/garmentDisplay';
+import { ChatGarmentPicker } from './ChatGarmentPicker';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
 
 type DrawerTab = 'chat' | 'packing' | 'purchase';
 type ChatView = 'conversation' | 'history';
 type HistoryScope = 'valet' | 'all';
+type PickerMode = 'composer' | 'session_focus' | null;
 
 const VERDICT_LABELS: Record<PurchaseCheckResponse['verdict'], string> = {
   PASS_DUPLICATE: 'Skip — duplicate',
@@ -41,8 +50,39 @@ const VERDICT_LABELS: Record<PurchaseCheckResponse['verdict'], string> = {
   GENUINE_GAP: 'Genuine gap',
 };
 
-function deriveLocalTitle(text: string, maxLength = 48): string {
+function deriveLocalTitle(
+  text: string,
+  maxLength = 48,
+  focusedGarmentNames?: string[]
+): string {
   const cleaned = text.replace(/\s+/g, ' ').trim();
+  const names = (focusedGarmentNames ?? [])
+    .map((n) => n.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  if (names.length > 0) {
+    const lower = cleaned.toLowerCase();
+    const mentionsFirst = lower.includes(names[0]!.toLowerCase());
+    if (
+      !mentionsFirst &&
+      (!cleaned ||
+        cleaned.length <= 64 ||
+        /\b(this|these|it|them)\b/i.test(cleaned))
+    ) {
+      const focusedTitle =
+        names.length === 1
+          ? `Styling ${names[0]!}`
+          : names.length === 2
+          ? `${names[0]!} + ${names[1]!}`
+          : `${names[0]!}, ${names[1]!} + ${names.length - 2} more`;
+      if (focusedTitle.length <= maxLength) return focusedTitle;
+      const sliced = focusedTitle.slice(0, maxLength);
+      const lastSpace = sliced.lastIndexOf(' ');
+      const base = lastSpace >= 20 ? sliced.slice(0, lastSpace) : sliced;
+      return `${base.trimEnd()}…`;
+    }
+  }
+
   if (!cleaned) return 'New chat';
   const capitalized =
     cleaned.charAt(0) >= 'a' && cleaned.charAt(0) <= 'z'
@@ -83,15 +123,27 @@ function formatRelativeTime(iso: string): string {
   });
 }
 
+function sameGarmentIdList(a: readonly Garment[], b: readonly Garment[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.id !== b[i]?.id) return false;
+  }
+  return true;
+}
+
 export function ChatDrawer() {
   const {
     chatOpen,
     setChatOpen,
+    chatLaunchIntent,
+    consumeChatLaunchIntent,
     activeValet,
     settings,
     valets,
     callInValet,
+    callInModalOpen,
     setCallInModalOpen,
+    refreshCareBadge,
     showToast,
   } = useValet();
   const activeCategories = useMemo(
@@ -111,6 +163,24 @@ export function ChatDrawer() {
   const [sending, setSending] = useState(false);
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
 
+  // Garment attachment & outfit state
+  const [pendingAttachedGarments, setPendingAttachedGarments] = useState<
+    Garment[]
+  >([]);
+  const [pendingAttachedForBubble, setPendingAttachedForBubble] = useState<
+    Garment[]
+  >([]);
+  const [pickerMode, setPickerMode] = useState<PickerMode>(null);
+  const [sessionFocusDraft, setSessionFocusDraft] = useState<Garment[]>([]);
+  const [cachedWardrobeGarments, setCachedWardrobeGarments] = useState<
+    Garment[] | null
+  >(null);
+  const [updatingFocus, setUpdatingFocus] = useState(false);
+  const [wearingMessageId, setWearingMessageId] = useState<string | null>(null);
+  const [wornOutfitMessageIds, setWornOutfitMessageIds] = useState<Set<string>>(
+    () => new Set()
+  );
+
   // Conversation management state
   const [searchQuery, setSearchQuery] = useState('');
   const [historyScope, setHistoryScope] = useState<HistoryScope>('valet');
@@ -122,6 +192,16 @@ export function ChatDrawer() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Refs for coordinating launch intents and valet switching cleanly
+  const handledIntentIdRef = useRef<number>(0);
+  const suppressAutoSelectRef = useRef(false);
+  const activeSessionRef = useRef<ChatSession | null>(null);
+  const messagesLenRef = useRef(0);
+  const pendingAttachedRef = useRef<Garment[]>([]);
+  activeSessionRef.current = activeSession;
+  messagesLenRef.current = messages.length;
+  pendingAttachedRef.current = pendingAttachedGarments;
 
   // Packing state
   const [destination, setDestination] = useState('');
@@ -150,10 +230,57 @@ export function ChatDrawer() {
     useState<PurchaseCheckResponse | null>(null);
   const [purchaseBusy, setPurchaseBusy] = useState(false);
 
+  // Handle explicit garment-launch intents (from Wardrobe cards/rows/modal/bulk bar)
   useEffect(() => {
-    if (!chatOpen || !activeValet) return;
-    let cancelled = false;
+    if (!chatOpen || !chatLaunchIntent) return;
+    if (chatLaunchIntent.id === handledIntentIdRef.current) return;
+
+    handledIntentIdRef.current = chatLaunchIntent.id;
+    suppressAutoSelectRef.current = true;
+    setTab('chat');
     setView('conversation');
+    setActiveSession(null);
+    setMessages([]);
+    setPendingUserText(null);
+    setPendingAttachedForBubble([]);
+    setPendingAttachedGarments(chatLaunchIntent.garments);
+    setInput(chatLaunchIntent.initialPrompt ?? '');
+    setPickerMode(null);
+    setEditingSessionId(null);
+    setConfirmDeleteId(null);
+    consumeChatLaunchIntent(chatLaunchIntent.id);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }, [chatOpen, chatLaunchIntent, consumeChatLaunchIntent]);
+
+  // Load sessions & auto-select latest thread when opening normally or switching valets
+  useEffect(() => {
+    if (!chatOpen) {
+      setPickerMode(null);
+      setCachedWardrobeGarments(null);
+      setPendingAttachedGarments([]);
+      setPendingAttachedForBubble([]);
+      suppressAutoSelectRef.current = false;
+      return;
+    }
+    if (!activeValet) return;
+
+    let cancelled = false;
+    const launchedWithIntent = suppressAutoSelectRef.current;
+    suppressAutoSelectRef.current = false;
+
+    const preserveUnsentDraft = Boolean(
+      !activeSessionRef.current &&
+        messagesLenRef.current === 0 &&
+        pendingAttachedRef.current.length > 0
+    );
+
+    if (!launchedWithIntent && !preserveUnsentDraft) {
+      setPendingAttachedGarments([]);
+      setPendingAttachedForBubble([]);
+    }
+
+    setView('conversation');
+    setPickerMode(null);
     setEditingSessionId(null);
     setConfirmDeleteId(null);
     setSearchQuery('');
@@ -165,6 +292,10 @@ export function ChatDrawer() {
         const res = await api.listChatSessions();
         if (cancelled) return;
         setSessions(res.sessions);
+
+        if (launchedWithIntent || preserveUnsentDraft) {
+          return;
+        }
 
         const forValet = res.sessions.filter(
           (s) => s.valet_id === activeValet.id
@@ -197,6 +328,30 @@ export function ChatDrawer() {
     };
   }, [chatOpen, activeValet?.id]);
 
+  // Escape key closes piece picker first, then delete confirm, then drawer
+  useEffect(() => {
+    if (!chatOpen || callInModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pickerMode !== null) {
+        e.preventDefault();
+        setPickerMode(null);
+        return;
+      }
+      if (editingSessionId !== null) return;
+      if (confirmDeleteId !== null) {
+        e.preventDefault();
+        setConfirmDeleteId(null);
+        return;
+      }
+      e.preventDefault();
+      setChatOpen(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   useEffect(() => {
     if (!chatOpen || tab !== 'chat' || view !== 'conversation') return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -228,9 +383,17 @@ export function ChatDrawer() {
     );
   }, [historyScope, sessions, valetSessions, searchQuery]);
 
+  const starterPrompts = useMemo(
+    () => buildContextualChatPrompts(pendingAttachedGarments),
+    [pendingAttachedGarments]
+  );
+
   if (!chatOpen || !activeValet) return null;
 
-  const isBlankDraft = !activeSession && messages.length === 0;
+  const isBlankDraft =
+    !activeSession &&
+    messages.length === 0 &&
+    pendingAttachedGarments.length === 0;
   const sessionValet = activeSession
     ? valetById.get(activeSession.valet_id)
     : undefined;
@@ -238,10 +401,39 @@ export function ChatDrawer() {
     activeSession && activeSession.valet_id !== activeValet.id
   );
 
+  const handleUpdateSessionFocus = async (nextGarments: Garment[]) => {
+    if (!activeSession || updatingFocus) return;
+    const currentFocus = activeSession.focus_garments ?? [];
+    if (sameGarmentIdList(currentFocus, nextGarments)) return;
+
+    setUpdatingFocus(true);
+    try {
+      const res = await api.updateChatSession(activeSession.id, {
+        focus_garment_ids: nextGarments.map((g) => g.id),
+      });
+      setActiveSession(res.session);
+      setSessions((prev) =>
+        prev.map((s) => (s.id === res.session.id ? res.session : s))
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
+    } finally {
+      setUpdatingFocus(false);
+    }
+  };
+
+  async function commitSessionFocusDraft() {
+    setPickerMode(null);
+    await handleUpdateSessionFocus(sessionFocusDraft);
+  }
+
   const handleStartNewChat = () => {
     setActiveSession(null);
     setMessages([]);
     setPendingUserText(null);
+    setPendingAttachedGarments([]);
+    setPendingAttachedForBubble([]);
+    setPickerMode(null);
     setView('conversation');
     setEditingSessionId(null);
     setConfirmDeleteId(null);
@@ -250,6 +442,9 @@ export function ChatDrawer() {
 
   const handleSelectSession = async (s: ChatSession) => {
     setActiveSession(s);
+    setPendingAttachedGarments([]);
+    setPendingAttachedForBubble([]);
+    setPickerMode(null);
     setView('conversation');
     setEditingSessionId(null);
     setConfirmDeleteId(null);
@@ -351,13 +546,43 @@ export function ChatDrawer() {
     }
   };
 
+  const handleWearSuggestedOutfit = async (message: ChatMessage) => {
+    const outfit = message.suggested_outfit;
+    if (!outfit || wearingMessageId || wornOutfitMessageIds.has(message.id)) {
+      return;
+    }
+    setWearingMessageId(message.id);
+    try {
+      await api.wearOutfit({
+        garmentIds: outfit.garment_ids,
+        valetId: activeValet.id,
+        occasion: outfit.occasion || 'Everyday',
+        briefing: outfit.briefing ?? message.content.slice(0, 500),
+      });
+      setWornOutfitMessageIds((prev) => new Set(prev).add(message.id));
+      showToast(activeValet.microcopy.outfit_logged);
+      await refreshCareBadge();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
+    } finally {
+      setWearingMessageId(null);
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
     if (!text || sending) return;
+
+    const attachedForTurn = pendingAttachedGarments;
+    const attachedIds = attachedForTurn.map((g) => g.id);
+
     setSending(true);
     setPendingUserText(text);
+    setPendingAttachedForBubble(attachedForTurn);
+    setPendingAttachedGarments([]);
     setInput('');
+    setPickerMode(null);
     setView('conversation');
     setEditingSessionId(null);
     setConfirmDeleteId(null);
@@ -369,7 +594,12 @@ export function ChatDrawer() {
         const created = await api.createChatSession({
           valet_id: activeValet.id,
           mode: 'chat',
-          title: deriveLocalTitle(text),
+          title: deriveLocalTitle(
+            text,
+            48,
+            attachedForTurn.map((g) => g.name)
+          ),
+          ...(attachedIds.length > 0 ? { focus_garment_ids: attachedIds } : {}),
         });
         sess = created.session;
         createdFresh = true;
@@ -377,7 +607,12 @@ export function ChatDrawer() {
         setSessions((prev) => [sess!, ...prev.filter((p) => p.id !== sess!.id)]);
       }
 
-      const res = await api.sendChatMessage(sess.id, text, activeValet.id);
+      const res = await api.sendChatMessage(
+        sess.id,
+        text,
+        activeValet.id,
+        attachedIds
+      );
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
 
       const updatedSession = res.session ?? {
@@ -406,10 +641,12 @@ export function ChatDrawer() {
         }
       } else if (!sess) {
         setInput(text);
+        setPendingAttachedGarments(attachedForTurn);
       }
       showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
     } finally {
       setPendingUserText(null);
+      setPendingAttachedForBubble([]);
       setSending(false);
     }
   };
@@ -495,7 +732,7 @@ export function ChatDrawer() {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-xs">
-      <div className="w-full max-w-xl bg-[var(--bg)] border-l border-[var(--border)] h-full flex flex-col shadow-2xl">
+      <div className="relative w-full max-w-xl bg-[var(--bg)] border-l border-[var(--border)] h-full flex flex-col shadow-2xl">
         {/* Drawer Header */}
         <div className="px-4 py-3.5 border-b border-[var(--border)] bg-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -718,6 +955,69 @@ export function ChatDrawer() {
               </div>
             )}
 
+            {/* Session Focus Strip */}
+            {activeSession &&
+              activeSession.focus_garments &&
+              activeSession.focus_garments.length > 0 && (
+                <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--bg)]/70 flex items-center gap-1.5 overflow-x-auto">
+                  <span className="text-[11px] font-medium text-muted shrink-0 mr-0.5">
+                    Focused:
+                  </span>
+                  {activeSession.focus_garments.map((g) => {
+                    const swatch = g.colors[0]?.trim()
+                      ? swatchHex(g.colors[0])
+                      : '#EAE8E1';
+                    return (
+                      <span
+                        key={g.id}
+                        className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-full bg-white border border-[var(--border)] text-[11px] text-[var(--ink)] shrink-0 max-w-[170px]"
+                      >
+                        {g.thumb_path || g.image_path ? (
+                          <img
+                            src={g.thumb_path || g.image_path || ''}
+                            alt={g.name}
+                            className="w-4 h-4 rounded-full object-cover shrink-0 border border-black/10"
+                          />
+                        ) : (
+                          <span
+                            className="w-4 h-4 rounded-full shrink-0 border border-black/10"
+                            style={{ backgroundColor: swatch }}
+                          />
+                        )}
+                        <span className="truncate font-medium">{g.name}</span>
+                        <button
+                          type="button"
+                          disabled={updatingFocus}
+                          onClick={() =>
+                            void handleUpdateSessionFocus(
+                              (activeSession.focus_garments ?? []).filter(
+                                (item) => item.id !== g.id
+                              )
+                            )
+                          }
+                          aria-label={`Remove ${g.name} from focus`}
+                          title={`Remove ${g.name}`}
+                          className="p-0.5 rounded-full text-muted hover:text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer bg-transparent border-0 disabled:opacity-50"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={updatingFocus}
+                    onClick={() => {
+                      setSessionFocusDraft(activeSession.focus_garments ?? []);
+                      setPickerMode('session_focus');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-[var(--border-strong)] bg-white/80 hover:bg-white text-[11px] font-medium text-muted hover:text-[var(--ink)] cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    <Plus size={11} /> Add
+                  </button>
+                </div>
+              )}
+
             {/* Messages */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messagesLoading && messages.length === 0 ? (
@@ -727,16 +1027,14 @@ export function ChatDrawer() {
                 !pendingUserText && (
                   <div className="tansu-card p-4 text-sm space-y-3">
                     <p className="m-0 font-medium text-[var(--ink)]">
-                      Ask {activeValet.name} anything — outfit ideas, wardrobe
-                      gaps, or whatever&apos;s on your mind:
+                      {pendingAttachedGarments.length === 1
+                        ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}:`
+                        : pendingAttachedGarments.length > 1
+                        ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces:`
+                        : `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or whatever’s on your mind:`}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'What needs washing right now?',
-                        'Style my unworn pieces for tonight',
-                        'Which shoes work if it rains later?',
-                        'What gaps should I fill in my wardrobe?',
-                      ].map((prompt) => (
+                      {starterPrompts.map((prompt) => (
                         <button
                           key={prompt}
                           type="button"
@@ -754,48 +1052,209 @@ export function ChatDrawer() {
                 )
               )}
 
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`flex flex-col ${
-                    m.role === 'user' ? 'items-end' : 'items-start'
-                  }`}
-                >
+              {messages.map((m) => {
+                const outfit = m.suggested_outfit;
+                const outfitGarments = outfit?.garments ?? [];
+                const outfitIds = new Set(outfitGarments.map((g) => g.id));
+                const extraReferenced = (m.referenced_garments ?? []).filter(
+                  (g) => !outfitIds.has(g.id)
+                );
+                const isWorn = wornOutfitMessageIds.has(m.id);
+                const isWearing = wearingMessageId === m.id;
+
+                return (
                   <div
-                    className={`max-w-[88%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${
-                      m.role === 'user'
-                        ? 'bg-[var(--ink)] text-white'
-                        : 'bg-white border border-[var(--border)] text-[var(--ink)] shadow-xs'
+                    key={m.id}
+                    className={`flex flex-col ${
+                      m.role === 'user' ? 'items-end' : 'items-start'
                     }`}
                   >
-                    <p className="m-0 whitespace-pre-wrap">{m.content}</p>
-                    {m.referenced_garments &&
-                      m.referenced_garments.length > 0 && (
+                    <div
+                      className={`max-w-[88%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${
+                        m.role === 'user'
+                          ? 'bg-[var(--ink)] text-white'
+                          : 'bg-white border border-[var(--border)] text-[var(--ink)] shadow-xs'
+                      }`}
+                    >
+                      {m.role === 'user' &&
+                        m.attached_garments &&
+                        m.attached_garments.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 mb-2">
+                            {m.attached_garments.map((g) => {
+                              const swatch = g.colors[0]?.trim()
+                                ? swatchHex(g.colors[0])
+                                : '#EAE8E1';
+                              return (
+                                <span
+                                  key={g.id}
+                                  className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] text-white max-w-[200px]"
+                                >
+                                  {g.thumb_path || g.image_path ? (
+                                    <img
+                                      src={g.thumb_path || g.image_path || ''}
+                                      alt={g.name}
+                                      className="w-4 h-4 rounded-full object-cover shrink-0"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="w-4 h-4 rounded-full shrink-0 border border-white/30"
+                                      style={{ backgroundColor: swatch }}
+                                    />
+                                  )}
+                                  <span className="truncate">{g.name}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                      <p className="m-0 whitespace-pre-wrap">{m.content}</p>
+
+                      {m.role === 'assistant' &&
+                        outfit &&
+                        outfitGarments.length >= 2 && (
+                          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 text-[11px] text-muted">
+                                  <Sparkles size={11} />
+                                  <span className="truncate">
+                                    {outfit.occasion} · {outfitGarments.length}{' '}
+                                    pieces
+                                  </span>
+                                </div>
+                                <h4 className="text-xs font-semibold text-[var(--ink)] m-0 mt-0.5 truncate">
+                                  {outfit.title}
+                                </h4>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isWearing || isWorn}
+                                onClick={() => void handleWearSuggestedOutfit(m)}
+                                className={`tansu-btn px-3 py-1 text-[11px] shrink-0 ${
+                                  isWorn
+                                    ? 'tansu-btn-secondary'
+                                    : 'tansu-btn-primary'
+                                }`}
+                              >
+                                <Check size={12} />
+                                {isWorn
+                                  ? 'Worn today'
+                                  : isWearing
+                                  ? 'Saving...'
+                                  : 'Wear this'}
+                              </button>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              {outfitGarments.map((g) => {
+                                const swatch = g.colors[0]?.trim()
+                                  ? swatchHex(g.colors[0])
+                                  : '#EAE8E1';
+                                return (
+                                  <div
+                                    key={g.id}
+                                    className="rounded-lg bg-white border border-[var(--border)] px-2.5 py-1.5 flex items-center gap-2.5"
+                                  >
+                                    {g.thumb_path || g.image_path ? (
+                                      <img
+                                        src={g.thumb_path || g.image_path || ''}
+                                        alt={g.name}
+                                        className="w-8 h-8 rounded-md object-cover border border-[var(--border)] shrink-0"
+                                      />
+                                    ) : (
+                                      <span
+                                        className="w-8 h-8 rounded-md border border-black/10 shrink-0"
+                                        style={{ backgroundColor: swatch }}
+                                      />
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-medium text-[var(--ink)] truncate m-0">
+                                        {g.name}
+                                      </p>
+                                      <p className="text-[11px] text-muted truncate m-0">
+                                        {capitalize(g.silhouette)} · {g.fabric}
+                                      </p>
+                                    </div>
+                                    {g.laundry_status === 'needs_wash' && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface)] text-muted shrink-0">
+                                        <Droplets size={9} /> Wash
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                      {extraReferenced.length > 0 && (
                         <div className="mt-2.5 pt-2.5 border-t border-[var(--border)] flex flex-wrap gap-1.5">
-                          {m.referenced_garments.map((g) => (
-                            <span
-                              key={g.id}
-                              className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]"
-                            >
-                              {g.name}
-                              {g.laundry_status
-                                ? ` · ${
-                                    g.laundry_status === 'needs_wash'
-                                      ? 'Needs wash'
-                                      : 'Clean'
-                                  }`
-                                : ''}
-                            </span>
-                          ))}
+                          {extraReferenced.map((g) => {
+                            const swatch = g.colors[0]?.trim()
+                              ? swatchHex(g.colors[0])
+                              : '#EAE8E1';
+                            return (
+                              <span
+                                key={g.id}
+                                className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]"
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full border border-black/15 shrink-0"
+                                  style={{ backgroundColor: swatch }}
+                                />
+                                <span>
+                                  {g.name}
+                                  {g.laundry_status
+                                    ? ` · ${
+                                        g.laundry_status === 'needs_wash'
+                                          ? 'Needs wash'
+                                          : 'Clean'
+                                      }`
+                                    : ''}
+                                </span>
+                              </span>
+                            );
+                          })}
                         </div>
                       )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               {pendingUserText && (
                 <div className="flex flex-col items-end">
                   <div className="max-w-[88%] px-4 py-3 rounded-2xl text-sm leading-relaxed bg-[var(--ink)] text-white opacity-85">
+                    {pendingAttachedForBubble.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {pendingAttachedForBubble.map((g) => {
+                          const swatch = g.colors[0]?.trim()
+                            ? swatchHex(g.colors[0])
+                            : '#EAE8E1';
+                          return (
+                            <span
+                              key={g.id}
+                              className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] text-white max-w-[200px]"
+                            >
+                              {g.thumb_path || g.image_path ? (
+                                <img
+                                  src={g.thumb_path || g.image_path || ''}
+                                  alt={g.name}
+                                  className="w-4 h-4 rounded-full object-cover shrink-0"
+                                />
+                              ) : (
+                                <span
+                                  className="w-4 h-4 rounded-full shrink-0 border border-white/30"
+                                  style={{ backgroundColor: swatch }}
+                                />
+                              )}
+                              <span className="truncate">{g.name}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                     <p className="m-0 whitespace-pre-wrap">{pendingUserText}</p>
                   </div>
                 </div>
@@ -809,28 +1268,99 @@ export function ChatDrawer() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Input */}
-            <form
-              onSubmit={handleSend}
-              className="p-3.5 border-t border-[var(--border)] bg-white flex gap-2"
-            >
-              <input
-                ref={inputRef}
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder={`Ask ${activeValet.name}...`}
-                className="tansu-input flex-1 px-3.5 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={sending || !input.trim()}
-                className="tansu-btn tansu-btn-primary px-4 py-2 text-sm"
-                aria-label="Send"
-              >
-                <Send size={15} />
-              </button>
-            </form>
+            {/* Composer & Attachment Tray */}
+            <div className="border-t border-[var(--border)] bg-white">
+              {pendingAttachedGarments.length > 0 && (
+                <div className="px-3.5 pt-2.5 pb-1 flex flex-wrap items-center gap-1.5">
+                  {pendingAttachedGarments.map((g) => {
+                    const swatch = g.colors[0]?.trim()
+                      ? swatchHex(g.colors[0])
+                      : '#EAE8E1';
+                    return (
+                      <span
+                        key={g.id}
+                        className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-xs text-[var(--ink)] max-w-[190px]"
+                      >
+                        {g.thumb_path || g.image_path ? (
+                          <img
+                            src={g.thumb_path || g.image_path || ''}
+                            alt={g.name}
+                            className="w-4 h-4 rounded-full object-cover shrink-0 border border-black/10"
+                          />
+                        ) : (
+                          <span
+                            className="w-4 h-4 rounded-full shrink-0 border border-black/10"
+                            style={{ backgroundColor: swatch }}
+                          />
+                        )}
+                        <span className="truncate font-medium">{g.name}</span>
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() =>
+                            setPendingAttachedGarments((prev) =>
+                              prev.filter((item) => item.id !== g.id)
+                            )
+                          }
+                          aria-label={`Remove ${g.name}`}
+                          title={`Remove ${g.name}`}
+                          className="p-0.5 rounded-full text-muted hover:text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer bg-transparent border-0 disabled:opacity-50"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <span className="text-[11px] text-muted tabular-nums ml-auto">
+                    {pendingAttachedGarments.length}/{MAX_CHAT_ATTACHED_GARMENTS}
+                  </span>
+                </div>
+              )}
+
+              <form onSubmit={handleSend} className="p-3.5 flex gap-2">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => setPickerMode('composer')}
+                  title="Attach wardrobe pieces"
+                  aria-label="Attach wardrobe pieces"
+                  className={`tansu-btn px-2.5 py-2 text-xs shrink-0 ${
+                    pendingAttachedGarments.length > 0
+                      ? 'bg-[var(--accent-soft)] text-[var(--ink)] border border-[var(--accent)]/40'
+                      : 'tansu-btn-secondary bg-[var(--bg)]'
+                  }`}
+                >
+                  <Shirt size={15} />
+                  {pendingAttachedGarments.length > 0 && (
+                    <span className="tabular-nums font-semibold">
+                      {pendingAttachedGarments.length}
+                    </span>
+                  )}
+                </button>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder={
+                    pendingAttachedGarments.length === 1
+                      ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}...`
+                      : pendingAttachedGarments.length > 1
+                      ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces...`
+                      : `Ask ${activeValet.name}...`
+                  }
+                  className="tansu-input flex-1 px-3.5 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !input.trim()}
+                  className="tansu-btn tansu-btn-primary px-4 py-2 text-sm"
+                  aria-label="Send"
+                >
+                  <Send size={15} />
+                </button>
+              </form>
+            </div>
           </div>
         )}
 
@@ -1057,6 +1587,17 @@ export function ChatDrawer() {
                               {msgCount}{' '}
                               {msgCount === 1 ? 'message' : 'messages'}
                             </span>
+                            {(s.focus_garment_ids?.length ?? 0) > 0 && (
+                              <>
+                                <span>·</span>
+                                <span className="tabular-nums text-[var(--ink)]">
+                                  {s.focus_garment_ids!.length}{' '}
+                                  {s.focus_garment_ids!.length === 1
+                                    ? 'piece'
+                                    : 'pieces'}
+                                </span>
+                              </>
+                            )}
                             {(historyScope === 'all' ||
                               s.valet_id !== activeValet.id) &&
                               rowValet && (
@@ -1461,6 +2002,39 @@ export function ChatDrawer() {
               </div>
             )}
           </div>
+        )}
+
+        {pickerMode !== null && (
+          <ChatGarmentPicker
+            selectedGarments={
+              pickerMode === 'session_focus'
+                ? sessionFocusDraft
+                : pendingAttachedGarments
+            }
+            onChange={
+              pickerMode === 'session_focus'
+                ? setSessionFocusDraft
+                : setPendingAttachedGarments
+            }
+            onClose={
+              pickerMode === 'session_focus'
+                ? () => void commitSessionFocusDraft()
+                : () => setPickerMode(null)
+            }
+            onDismiss={
+              pickerMode === 'session_focus'
+                ? () => setPickerMode(null)
+                : undefined
+            }
+            cachedGarments={cachedWardrobeGarments}
+            onGarmentsLoaded={setCachedWardrobeGarments}
+            customCategories={settings?.custom_categories}
+            onLimitReached={() =>
+              showToast(
+                `You can attach up to ${MAX_CHAT_ATTACHED_GARMENTS} pieces per conversation.`
+              )
+            }
+          />
         )}
       </div>
     </div>

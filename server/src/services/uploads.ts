@@ -163,6 +163,42 @@ export function readGarmentImageForBackup(
   return null;
 }
 
+export async function prepareGarmentVisionImage(garment: {
+  id: string;
+  name: string;
+  image_path: string | null;
+  thumb_path: string | null;
+}): Promise<{ mime: string; data: string; label: string } | null> {
+  const saved = readGarmentImageForBackup(
+    garment.thumb_path,
+    garment.image_path
+  );
+  if (!saved?.data) return null;
+
+  try {
+    const buf = Buffer.from(saved.data, 'base64');
+    if (buf.length === 0) return null;
+    const resized = await sharp(buf, SHARP_UPLOAD_INPUT_OPTIONS)
+      .rotate()
+      .resize({
+        width: 512,
+        height: 640,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 78 })
+      .toBuffer();
+
+    return {
+      mime: 'image/jpeg',
+      data: resized.toString('base64'),
+      label: `Garment photo: "${garment.name}" (id: ${garment.id})`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function resolveUploadPath(filename: string): string | null {
   const safeName = path.basename(filename);
   if (safeName !== filename || safeName.startsWith('.')) {

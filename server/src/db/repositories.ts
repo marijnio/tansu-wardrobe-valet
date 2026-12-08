@@ -11,6 +11,7 @@ import {
   type ChatMessage,
   type ChatMode,
   type ChatSession,
+  type ChatSuggestedOutfit,
   type CreateGarmentInput,
   type CurrencyCode,
   type CustomCategory,
@@ -987,7 +988,44 @@ const CHAT_SESSION_SELECT = `
   FROM chat_sessions cs
 `;
 
-function mapChatSessionRow(r: Row): ChatSession {
+interface StoredChatSuggestedOutfit {
+  title: string;
+  occasion: string;
+  garment_ids: string[];
+  briefing?: string;
+}
+
+interface StoredChatMessageData {
+  referenced_garment_ids?: string[];
+  attached_garment_ids?: string[];
+  suggested_outfit?: StoredChatSuggestedOutfit | null;
+}
+
+function dedupeStringIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function extractFocusGarmentIds(
+  metadata: Record<string, unknown> | null
+): string[] {
+  if (!metadata) return [];
+  return dedupeStringIds(metadata.focus_garment_ids);
+}
+
+function mapChatSessionRow(
+  r: Row,
+  garmentById: Map<string, Garment>
+): ChatSession {
   let preview: string | null = null;
   if (typeof r.last_message_preview === 'string') {
     const collapsed = r.last_message_preview.replace(/\s+/g, ' ').trim();
@@ -999,17 +1037,47 @@ function mapChatSessionRow(r: Row): ChatSession {
     }
   }
 
+  const metadata = safeJsonParse<Record<string, unknown> | null>(
+    r.metadata,
+    null
+  );
+  const rawFocusIds = extractFocusGarmentIds(metadata);
+  const focusGarments = rawFocusIds
+    .map((id) => garmentById.get(id))
+    .filter((g): g is Garment => Boolean(g));
+  const focusGarmentIds = focusGarments.map((g) => g.id);
+
   return {
     id: String(r.id),
     valet_id: String(r.valet_id),
     mode: r.mode as ChatMode,
     title: String(r.title),
-    metadata: safeJsonParse<Record<string, unknown> | null>(r.metadata, null),
+    metadata,
+    focus_garment_ids: focusGarmentIds,
+    focus_garments: focusGarments,
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
     message_count: Number(r.message_count ?? 0),
     last_message_preview: preview,
   };
+}
+
+function hydrateChatSessions(rows: Row[]): ChatSession[] {
+  if (rows.length === 0) return [];
+  const allFocusIds = new Set<string>();
+  for (const r of rows) {
+    const metadata = safeJsonParse<Record<string, unknown> | null>(
+      r.metadata,
+      null
+    );
+    for (const id of extractFocusGarmentIds(metadata)) {
+      allFocusIds.add(id);
+    }
+  }
+  const garments =
+    allFocusIds.size > 0 ? getGarmentsByIds(Array.from(allFocusIds)) : [];
+  const garmentById = new Map(garments.map((g) => [g.id, g]));
+  return rows.map((r) => mapChatSessionRow(r, garmentById));
 }
 
 export function listChatSessions(limit = 100, valetId?: string): ChatSession[] {
@@ -1023,7 +1091,7 @@ export function listChatSessions(limit = 100, valetId?: string): ChatSession[] {
     : (db
         .prepare(`${CHAT_SESSION_SELECT} ORDER BY cs.updated_at DESC LIMIT ?`)
         .all(limit) as Row[]);
-  return rows.map(mapChatSessionRow);
+  return hydrateChatSessions(rows);
 }
 
 export function getChatSession(id: string): ChatSession | null {
@@ -1031,7 +1099,7 @@ export function getChatSession(id: string): ChatSession | null {
   const r = db
     .prepare(`${CHAT_SESSION_SELECT} WHERE cs.id = ?`)
     .get(id) as Row | undefined;
-  return r ? mapChatSessionRow(r) : null;
+  return r ? hydrateChatSessions([r])[0] ?? null : null;
 }
 
 export function createChatSession(params: {
@@ -1064,12 +1132,29 @@ export function createChatSession(params: {
 
 export function updateChatSession(
   id: string,
-  patch: { title: string }
+  patch: { title?: string; metadata?: Record<string, unknown> | null }
 ): ChatSession | null {
   const db = getDb();
+  const setClauses: string[] = [];
+  const values: Array<string | null> = [];
+
+  if (patch.title !== undefined) {
+    setClauses.push('title = ?');
+    values.push(patch.title);
+  }
+  if (patch.metadata !== undefined) {
+    setClauses.push('metadata = ?');
+    values.push(patch.metadata ? JSON.stringify(patch.metadata) : null);
+  }
+
+  if (setClauses.length === 0) {
+    return getChatSession(id);
+  }
+
+  values.push(id);
   const res = db
-    .prepare('UPDATE chat_sessions SET title = ? WHERE id = ?')
-    .run(patch.title, id);
+    .prepare(`UPDATE chat_sessions SET ${setClauses.join(', ')} WHERE id = ?`)
+    .run(...values);
   if (Number(res.changes) === 0) return null;
   return getChatSession(id);
 }
@@ -1080,6 +1165,60 @@ export function deleteChatSession(id: string): boolean {
   return Number(res.changes) > 0;
 }
 
+function hydrateStructuredChatMessage(
+  structured: StoredChatMessageData | null,
+  garmentById: Map<string, Garment>
+): {
+  attached_garment_ids: string[];
+  attached_garments: Garment[];
+  referenced_garment_ids: string[];
+  referenced_garments: Garment[];
+  suggested_outfit: ChatSuggestedOutfit | null;
+} {
+  const rawAttachedIds = dedupeStringIds(structured?.attached_garment_ids);
+  const attachedGarments = rawAttachedIds
+    .map((id) => garmentById.get(id))
+    .filter((g): g is Garment => Boolean(g));
+  const attachedIds = attachedGarments.map((g) => g.id);
+
+  const rawRefIds = dedupeStringIds(structured?.referenced_garment_ids);
+  const referencedGarments = rawRefIds
+    .map((id) => garmentById.get(id))
+    .filter((g): g is Garment => Boolean(g));
+  const refIds = referencedGarments.map((g) => g.id);
+
+  let suggestedOutfit: ChatSuggestedOutfit | null = null;
+  const rawOutfit = structured?.suggested_outfit;
+  if (rawOutfit && typeof rawOutfit === 'object') {
+    const outfitIds = dedupeStringIds(rawOutfit.garment_ids);
+    const outfitGarments = outfitIds
+      .map((id) => garmentById.get(id))
+      .filter((g): g is Garment => Boolean(g));
+    if (outfitGarments.length >= 2 && typeof rawOutfit.title === 'string' && rawOutfit.title.trim()) {
+      suggestedOutfit = {
+        title: rawOutfit.title.trim(),
+        occasion:
+          typeof rawOutfit.occasion === 'string' && rawOutfit.occasion.trim()
+            ? rawOutfit.occasion.trim()
+            : 'Everyday',
+        garment_ids: outfitGarments.map((g) => g.id),
+        garments: outfitGarments,
+        ...(typeof rawOutfit.briefing === 'string' && rawOutfit.briefing.trim()
+          ? { briefing: rawOutfit.briefing.trim() }
+          : {}),
+      };
+    }
+  }
+
+  return {
+    attached_garment_ids: attachedIds,
+    attached_garments: attachedGarments,
+    referenced_garment_ids: refIds,
+    referenced_garments: referencedGarments,
+    suggested_outfit: suggestedOutfit,
+  };
+}
+
 export function listChatMessages(sessionId: string): ChatMessage[] {
   const db = getDb();
   const rows = db
@@ -1087,19 +1226,38 @@ export function listChatMessages(sessionId: string): ChatMessage[] {
       'SELECT * FROM chat_messages WHERE session_id = ? ORDER BY created_at ASC'
     )
     .all(sessionId) as Row[];
+  if (rows.length === 0) return [];
 
-  return rows.map((r) => {
-    const structured = safeJsonParse<{
-      referenced_garment_ids?: string[];
-    } | null>(r.structured_data, null);
-    const refIds = structured?.referenced_garment_ids ?? [];
+  const parsedByRow = rows.map((r) =>
+    safeJsonParse<StoredChatMessageData | null>(r.structured_data, null)
+  );
+  const allIds = new Set<string>();
+  for (const s of parsedByRow) {
+    if (!s) continue;
+    for (const id of dedupeStringIds(s.attached_garment_ids)) allIds.add(id);
+    for (const id of dedupeStringIds(s.referenced_garment_ids)) allIds.add(id);
+    if (s.suggested_outfit) {
+      for (const id of dedupeStringIds(s.suggested_outfit.garment_ids)) {
+        allIds.add(id);
+      }
+    }
+  }
+
+  const garments =
+    allIds.size > 0 ? getGarmentsByIds(Array.from(allIds)) : [];
+  const garmentById = new Map(garments.map((g) => [g.id, g]));
+
+  return rows.map((r, idx) => {
+    const hydrated = hydrateStructuredChatMessage(
+      parsedByRow[idx] ?? null,
+      garmentById
+    );
     return {
       id: String(r.id),
       session_id: String(r.session_id),
       role: r.role as 'user' | 'assistant',
       content: String(r.content),
-      referenced_garment_ids: refIds,
-      referenced_garments: refIds.length > 0 ? getGarmentsByIds(refIds) : [],
+      ...hydrated,
       avatar_state: (r.avatar_state as AvatarState | null) ?? null,
       created_at: String(r.created_at),
     };
@@ -1110,16 +1268,41 @@ export function addChatMessage(params: {
   sessionId: string;
   role: 'user' | 'assistant';
   content: string;
+  attachedGarmentIds?: string[];
   referencedGarmentIds?: string[];
+  suggestedOutfit?: StoredChatSuggestedOutfit | null;
   avatarState?: AvatarState | null;
 }): ChatMessage {
   const db = getDb();
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
+
+  const attachedIds = dedupeStringIds(params.attachedGarmentIds);
+  const refIds = dedupeStringIds(params.referencedGarmentIds);
+  const outfitIds = params.suggestedOutfit
+    ? dedupeStringIds(params.suggestedOutfit.garment_ids)
+    : [];
+
+  const structuredObj: StoredChatMessageData = {};
+  if (attachedIds.length > 0) {
+    structuredObj.attached_garment_ids = attachedIds;
+  }
+  if (refIds.length > 0) {
+    structuredObj.referenced_garment_ids = refIds;
+  }
+  if (params.suggestedOutfit && outfitIds.length >= 2) {
+    structuredObj.suggested_outfit = {
+      title: params.suggestedOutfit.title,
+      occasion: params.suggestedOutfit.occasion || 'Everyday',
+      garment_ids: outfitIds,
+      ...(params.suggestedOutfit.briefing
+        ? { briefing: params.suggestedOutfit.briefing }
+        : {}),
+    };
+  }
+
   const structured =
-    params.referencedGarmentIds && params.referencedGarmentIds.length > 0
-      ? JSON.stringify({ referenced_garment_ids: params.referencedGarmentIds })
-      : null;
+    Object.keys(structuredObj).length > 0 ? JSON.stringify(structuredObj) : null;
 
   db.prepare(
     `INSERT INTO chat_messages (id, session_id, role, content, structured_data, avatar_state, created_at)
@@ -1139,14 +1322,21 @@ export function addChatMessage(params: {
     params.sessionId
   );
 
-  const refIds = params.referencedGarmentIds ?? [];
+  const allIds = new Set<string>([...attachedIds, ...refIds, ...outfitIds]);
+  const garments =
+    allIds.size > 0 ? getGarmentsByIds(Array.from(allIds)) : [];
+  const garmentById = new Map(garments.map((g) => [g.id, g]));
+  const hydrated = hydrateStructuredChatMessage(
+    Object.keys(structuredObj).length > 0 ? structuredObj : null,
+    garmentById
+  );
+
   return {
     id,
     session_id: params.sessionId,
     role: params.role,
     content: params.content,
-    referenced_garment_ids: refIds,
-    referenced_garments: refIds.length > 0 ? getGarmentsByIds(refIds) : [],
+    ...hydrated,
     avatar_state: params.avatarState ?? null,
     created_at: now,
   };

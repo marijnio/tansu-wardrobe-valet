@@ -7,11 +7,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type {
-  AppSettings,
-  AuthStatus,
-  UpdateSettingsInput,
-  ValetPublicConfig,
+import {
+  MAX_CHAT_ATTACHED_GARMENTS,
+  type AppSettings,
+  type AuthStatus,
+  type Garment,
+  type UpdateSettingsInput,
+  type ValetPublicConfig,
 } from '@tansu/shared';
 import { api } from '../api/client';
 
@@ -40,6 +42,12 @@ export interface ToastState {
   durationMs: number;
 }
 
+export interface ChatLaunchIntent {
+  id: number;
+  garments: Garment[];
+  initialPrompt?: string;
+}
+
 interface ValetContextValue {
   loading: boolean;
   authStatus: AuthStatus | null;
@@ -54,6 +62,12 @@ interface ValetContextValue {
   careBadgeCount: number;
   chatOpen: boolean;
   setChatOpen: (open: boolean) => void;
+  chatLaunchIntent: ChatLaunchIntent | null;
+  openChatWithGarments: (
+    garments: Garment[],
+    options?: { initialPrompt?: string }
+  ) => void;
+  consumeChatLaunchIntent: (intentId: number) => void;
   callInModalOpen: boolean;
   setCallInModalOpen: (open: boolean) => void;
   previewValetTheme: (valetId: string | null) => void;
@@ -85,10 +99,13 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [careBadgeCount, setCareBadgeCount] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatLaunchIntent, setChatLaunchIntent] =
+    useState<ChatLaunchIntent | null>(null);
   const [callInModalOpen, setCallInModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [floatingDockActive, setFloatingDockActive] = useState(false);
   const toastSeqRef = useRef(0);
+  const chatIntentSeqRef = useRef(0);
 
   const showToast = useCallback(
     (
@@ -248,6 +265,43 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     [calledInValetId]
   );
 
+  const openChatWithGarments = useCallback(
+    (garments: Garment[], options?: { initialPrompt?: string }) => {
+      const seen = new Set<string>();
+      const deduped: Garment[] = [];
+      for (const g of garments) {
+        if (!g?.id || seen.has(g.id)) continue;
+        seen.add(g.id);
+        deduped.push(g);
+      }
+
+      if (deduped.length === 0) {
+        setChatOpen(true);
+        return;
+      }
+
+      const capped = deduped.slice(0, MAX_CHAT_ATTACHED_GARMENTS);
+      if (deduped.length > MAX_CHAT_ATTACHED_GARMENTS) {
+        showToast(
+          `Attached the first ${MAX_CHAT_ATTACHED_GARMENTS} pieces (max per conversation).`
+        );
+      }
+
+      chatIntentSeqRef.current += 1;
+      setChatLaunchIntent({
+        id: chatIntentSeqRef.current,
+        garments: capped,
+        initialPrompt: options?.initialPrompt,
+      });
+      setChatOpen(true);
+    },
+    [showToast]
+  );
+
+  const consumeChatLaunchIntent = useCallback((intentId: number) => {
+    setChatLaunchIntent((prev) => (prev && prev.id === intentId ? null : prev));
+  }, []);
+
   const value: ValetContextValue = {
     loading,
     authStatus,
@@ -262,6 +316,9 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     careBadgeCount,
     chatOpen,
     setChatOpen,
+    chatLaunchIntent,
+    openChatWithGarments,
+    consumeChatLaunchIntent,
     callInModalOpen,
     setCallInModalOpen,
     previewValetTheme: setPreviewId,

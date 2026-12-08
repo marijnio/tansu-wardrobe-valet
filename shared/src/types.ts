@@ -656,12 +656,26 @@ export const PurchaseCheckResponseSchema = z.object({
 });
 export type PurchaseCheckResponse = z.infer<typeof PurchaseCheckResponseSchema>;
 
+export const MAX_CHAT_ATTACHED_GARMENTS = 12;
+export const MAX_CHAT_VISION_IMAGES = 6;
+
+export const ChatSuggestedOutfitSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  occasion: z.string().trim().min(1).max(120).default('Everyday'),
+  garment_ids: z.array(z.string().trim().min(1)).min(2),
+  garments: z.array(GarmentSchema).optional(),
+  briefing: z.string().trim().max(600).optional(),
+});
+export type ChatSuggestedOutfit = z.infer<typeof ChatSuggestedOutfitSchema>;
+
 export const ChatSessionSchema = z.object({
   id: z.string(),
   valet_id: z.string(),
   mode: z.enum(CHAT_MODES),
   title: z.string(),
   metadata: z.record(z.unknown()).nullable(),
+  focus_garment_ids: z.array(z.string()).optional(),
+  focus_garments: z.array(GarmentSchema).optional(),
   created_at: z.string(),
   updated_at: z.string(),
   message_count: z.number().int().nonnegative().optional(),
@@ -669,18 +683,58 @@ export const ChatSessionSchema = z.object({
 });
 export type ChatSession = z.infer<typeof ChatSessionSchema>;
 
-export const UpdateChatSessionSchema = z.object({
-  title: z.string().trim().min(1).max(120),
+export const CreateChatSessionRequestSchema = z.object({
+  valet_id: z.string().optional(),
+  mode: z.enum(CHAT_MODES).default('chat'),
+  title: z.string().trim().min(1).max(120).optional(),
+  focus_garment_ids: z
+    .array(z.string().trim().min(1).max(120))
+    .max(MAX_CHAT_ATTACHED_GARMENTS)
+    .optional(),
 });
+export type CreateChatSessionRequest = z.infer<
+  typeof CreateChatSessionRequestSchema
+>;
+
+export const UpdateChatSessionSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120).optional(),
+    focus_garment_ids: z
+      .array(z.string().trim().min(1).max(120))
+      .max(MAX_CHAT_ATTACHED_GARMENTS)
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      data.title !== undefined || data.focus_garment_ids !== undefined,
+    {
+      message: 'Provide a title or focus_garment_ids to update',
+    }
+  );
 export type UpdateChatSessionInput = z.infer<typeof UpdateChatSessionSchema>;
+
+export const SendChatMessageRequestSchema = z.object({
+  content: z.string().trim().min(1).max(2000),
+  valet_id: z.string().optional(),
+  attached_garment_ids: z
+    .array(z.string().trim().min(1).max(120))
+    .max(MAX_CHAT_ATTACHED_GARMENTS)
+    .optional(),
+});
+export type SendChatMessageRequest = z.infer<
+  typeof SendChatMessageRequestSchema
+>;
 
 export const ChatMessageSchema = z.object({
   id: z.string(),
   session_id: z.string(),
   role: z.enum(['user', 'assistant']),
   content: z.string(),
+  attached_garment_ids: z.array(z.string()).optional(),
+  attached_garments: z.array(GarmentSchema).optional(),
   referenced_garment_ids: z.array(z.string()).optional(),
   referenced_garments: z.array(GarmentSchema).optional(),
+  suggested_outfit: ChatSuggestedOutfitSchema.nullable().optional(),
   avatar_state: z.enum(AVATAR_STATES).nullable().optional(),
   created_at: z.string(),
 });
@@ -1039,4 +1093,103 @@ export interface BulkDeleteGarmentsResponse {
   deleted_ids: string[];
 }
 
+export type ContextualChatGarmentInput = Pick<
+  Garment,
+  'id' | 'name' | 'category' | 'warmth' | 'weather_sensitive' | 'laundry_status'
+>;
 
+export function buildContextualChatPrompts(
+  attachedGarments: readonly ContextualChatGarmentInput[]
+): string[] {
+  if (attachedGarments.length === 0) {
+    return [
+      'What needs washing right now?',
+      'Style my unworn pieces for tonight',
+      'Which shoes work if it rains later?',
+      'What gaps should I fill in my wardrobe?',
+    ];
+  }
+
+  if (attachedGarments.length === 1) {
+    const g = attachedGarments[0]!;
+    const cat = normalizeGarmentCategory(g.category);
+
+    const pairingPrompt =
+      cat === 'footwear'
+        ? 'Build 2 outfits around these shoes'
+        : cat === 'jackets' || cat === 'coats'
+        ? 'What should I layer underneath this?'
+        : cat === 'pants-shorts'
+        ? 'What tops and shoes pair best with this?'
+        : cat === 'suits'
+        ? 'How can I dress this up or down?'
+        : cat === 'accessories'
+        ? 'Which outfits in my closet suit this best?'
+        : 'Build 2 outfits around this for today’s weather';
+
+    const weatherOrShoePrompt = g.weather_sensitive
+      ? 'How should I style and protect this in wet weather?'
+      : cat === 'footwear'
+      ? 'How does this hold up for today’s weather?'
+      : 'What shoes work best with this?';
+
+    const careOrOccasionPrompt =
+      g.laundry_status === 'needs_wash'
+        ? 'How should I wash and care for this fabric?'
+        : 'What occasions and seasons does this fit best?';
+
+    return [
+      'What else should I wear with this?',
+      pairingPrompt,
+      weatherOrShoePrompt,
+      careOrOccasionPrompt,
+    ];
+  }
+
+  const normalizedCategories = attachedGarments.map((g) =>
+    normalizeGarmentCategory(g.category)
+  );
+
+  const hasFootwear = normalizedCategories.includes('footwear');
+  const hasOuterwear = normalizedCategories.some(
+    (c) => c === 'jackets' || c === 'coats'
+  );
+  const hasBottom = normalizedCategories.some(
+    (c) => c === 'pants-shorts' || c === 'suits'
+  );
+  const hasTop = normalizedCategories.some(
+    (c) =>
+      c === 't-shirts' ||
+      c === 'casual-shirts' ||
+      c === 'dress-shirts' ||
+      c === 'sweaters' ||
+      c === 'suits'
+  );
+
+  const missingSlotPrompt = !hasFootwear
+    ? 'What shoes should I wear with these?'
+    : !hasOuterwear
+    ? 'What jacket or layer finishes this?'
+    : !hasBottom
+    ? 'What pants or shorts pair best with these?'
+    : !hasTop
+    ? 'What top works best with these?'
+    : 'Any swaps or accessories to elevate this?';
+
+  const sameCategoryPair =
+    attachedGarments.length === 2 &&
+    normalizedCategories[0] === normalizedCategories[1];
+
+  const comboPrompt = sameCategoryPair
+    ? 'Which of these two works better for today?'
+    : !hasFootwear || !hasBottom || !hasTop
+    ? 'Complete this outfit from my closet'
+    : 'Rate the proportions, colors, and fabrics here';
+
+  return [
+    'Do these work well together?',
+    missingSlotPrompt,
+    comboPrompt,
+    'Does this combination suit today’s weather?',
+  ];
+}

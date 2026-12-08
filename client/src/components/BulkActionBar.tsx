@@ -5,6 +5,7 @@ import {
   Droplets,
   MinusCircle,
   Pencil,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -16,10 +17,12 @@ interface BulkActionBarProps {
   allVisibleSelected: boolean;
   hiddenSelectedCount: number;
   busy: boolean;
+  valetName?: string;
   onSelectAllVisible: () => void;
   onClearSelection: () => void;
   onKeepVisibleOnly: () => void;
   onQuickCleanliness: (status: LaundryStatus | null) => void;
+  onAskValet: () => void;
   onOpenBulkEdit: () => void;
   onOpenBulkDelete: () => void;
   onExitSelectionMode: () => void;
@@ -31,10 +34,12 @@ export function BulkActionBar({
   allVisibleSelected,
   hiddenSelectedCount,
   busy,
+  valetName,
   onSelectAllVisible,
   onClearSelection,
   onKeepVisibleOnly,
   onQuickCleanliness,
+  onAskValet,
   onOpenBulkEdit,
   onOpenBulkDelete,
   onExitSelectionMode,
@@ -70,7 +75,7 @@ export function BulkActionBar({
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="text-xs font-medium text-[var(--ink)] truncate">
-                Select pieces to edit
+                Select pieces to edit or ask your valet
               </span>
               {visibleCount > 0 && (
                 <button
@@ -225,8 +230,18 @@ export function BulkActionBar({
               <button
                 type="button"
                 disabled={busy}
-                onClick={onOpenBulkEdit}
+                onClick={onAskValet}
                 className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
+              >
+                <Sparkles size={12} />
+                <span>Ask {valetName ?? 'valet'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onOpenBulkEdit}
+                className="tansu-btn tansu-btn-secondary bg-white px-3.5 py-1.5 text-xs"
               >
                 <Pencil size={12} />
                 <span>Edit fields…</span>
