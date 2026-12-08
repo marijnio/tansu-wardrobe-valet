@@ -1,8 +1,8 @@
 import { config } from '../config.js';
 
 export class LlmError extends Error {
-  status: 400 | 502 | 503;
-  constructor(message: string, status: 400 | 502 | 503 = 502) {
+  status: 400 | 502 | 503 | 504;
+  constructor(message: string, status: 400 | 502 | 503 | 504 = 502) {
     super(message);
     this.name = 'LlmError';
     this.status = status;
@@ -20,6 +20,14 @@ export interface LlmMessage {
   content: string;
 }
 
+export const GEMINI_THINKING_MIN_MAX_TOKENS = 8192;
+export const GEMINI_THINKING_MAX_TOKENS_CAP = 16384;
+
+const DEFAULT_TIMEOUT_MS = 45_000;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_RETRY_BASE_DELAY_MS = 600;
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529]);
+
 const DEFAULT_MODELS: Record<string, string> = {
   openai: 'gpt-4o-mini',
   gemini: 'gemini-2.5-flash',
@@ -27,6 +35,86 @@ const DEFAULT_MODELS: Record<string, string> = {
   ollama: 'llama3.1',
   'openai-compatible': 'gpt-4o-mini',
 };
+
+export function resolveGeminiRequestOptions(
+  model: string,
+  requestedMaxTokens: number
+): { reasoningEffort: 'none' | 'low'; maxTokens: number } {
+  if (/^gemini-2\.5-flash/i.test(model)) {
+    return {
+      reasoningEffort: 'none',
+      maxTokens: requestedMaxTokens,
+    };
+  }
+  return {
+    reasoningEffort: 'low',
+    maxTokens: Math.min(
+      Math.max(requestedMaxTokens * 4, GEMINI_THINKING_MIN_MAX_TOKENS),
+      GEMINI_THINKING_MAX_TOKENS_CAP
+    ),
+  };
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? Math.max(0, Math.round(seconds * 1000)) : null;
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isFinite(timestamp)) {
+    return Math.max(0, timestamp - Date.now());
+  }
+  return null;
+}
+
+function formatFetchError(
+  err: unknown,
+  timeoutMs: number
+): { error: LlmError; retryable: boolean } {
+  const errName =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name)
+      : '';
+  if (errName === 'TimeoutError' || errName === 'AbortError') {
+    return {
+      error: new LlmError(
+        `LLM request timed out after ${Math.round(timeoutMs / 1000)}s`,
+        504
+      ),
+      retryable: false,
+    };
+  }
+
+  const errObj = err as
+    | { message?: unknown; cause?: { code?: unknown; message?: unknown } }
+    | null;
+  const baseMsg =
+    err instanceof Error ? err.message : String(err ?? 'Unknown network error');
+  const causeCode =
+    typeof errObj?.cause?.code === 'string' ? errObj.cause.code : '';
+  const causeMsg =
+    typeof errObj?.cause?.message === 'string' ? errObj.cause.message : '';
+  const detail = [
+    baseMsg,
+    causeCode,
+    causeMsg && causeMsg !== baseMsg ? causeMsg : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return {
+    error: new LlmError(`LLM network error: ${detail}`, 502),
+    retryable: true,
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function getResolvedLlmSettings(): {
   provider: string;
@@ -72,6 +160,9 @@ export async function callLlmChat(params: {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
+  fetchImpl?: typeof fetch;
 }): Promise<string> {
   const { provider, model, baseUrl, configured } = getResolvedLlmSettings();
   if (!configured) {
@@ -83,19 +174,51 @@ export async function callLlmChat(params: {
 
   const maxTokens = params.maxTokens ?? 900;
   const temperature = params.temperature ?? 0.6;
-  const timeoutMs = params.timeoutMs ?? 45000;
+  const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxRetries = Math.max(0, params.maxRetries ?? DEFAULT_MAX_RETRIES);
+  const retryBaseDelayMs = Math.max(
+    0,
+    params.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS
+  );
+  const fetchImpl = params.fetchImpl ?? fetch;
 
-  if (provider === 'anthropic') {
-    const res = await fetch(`${baseUrl}/messages`, {
-      method: 'POST',
-      headers: {
+  const deadline = Date.now() + timeoutMs;
+  const minRemainingForRetryMs = Math.min(5_000, Math.floor(timeoutMs * 0.25));
+
+  const geminiOpts =
+    provider === 'gemini' ? resolveGeminiRequestOptions(model, maxTokens) : null;
+  let currentMaxTokens = geminiOpts ? geminiOpts.maxTokens : maxTokens;
+  let lastError: LlmError | null = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw (
+        lastError ??
+        new LlmError(
+          `LLM request timed out after ${Math.round(timeoutMs / 1000)}s`,
+          504
+        )
+      );
+    }
+
+    const requestUrl =
+      provider === 'anthropic'
+        ? `${baseUrl}/messages`
+        : `${baseUrl}/chat/completions`;
+
+    let headers: Record<string, string>;
+    let requestBody: Record<string, unknown>;
+
+    if (provider === 'anthropic') {
+      headers = {
         'content-type': 'application/json',
         'x-api-key': config.llmApiKey,
         'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
+      };
+      requestBody = {
         model,
-        max_tokens: maxTokens,
+        max_tokens: currentMaxTokens,
         temperature,
         system: params.systemPrompt,
         messages: params.messages.map((m) => {
@@ -120,110 +243,230 @@ export async function callLlmChat(params: {
           }
           return { role: m.role, content: blocks };
         }),
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      };
+    } else {
+      // OpenAI-compatible path (OpenAI, Gemini OpenAI-compat, Ollama, OpenAI-compatible)
+      headers = {
+        'content-type': 'application/json',
+      };
+      if (config.llmApiKey) {
+        headers.authorization = `Bearer ${config.llmApiKey}`;
+      }
+
+      requestBody = {
+        model,
+        temperature,
+        max_tokens: currentMaxTokens,
+        messages: [
+          { role: 'system', content: params.systemPrompt },
+          ...params.messages.map((m) => {
+            if (!m.images || m.images.length === 0) {
+              return { role: m.role, content: m.content };
+            }
+            const parts: Array<Record<string, unknown>> = [
+              { type: 'text', text: m.content },
+            ];
+            for (const img of m.images) {
+              if (img.label) {
+                parts.push({ type: 'text', text: img.label });
+              }
+              parts.push({
+                type: 'image_url',
+                image_url: {
+                  url: `data:${img.mime};base64,${img.data}`,
+                },
+              });
+            }
+            return { role: m.role, content: parts };
+          }),
+        ],
+      };
+
+      if (params.jsonMode && provider !== 'ollama') {
+        requestBody.response_format = { type: 'json_object' };
+      }
+
+      if (geminiOpts) {
+        requestBody.reasoning_effort = geminiOpts.reasoningEffort;
+      }
+    }
+
+    let res: Response;
+    try {
+      res = await fetchImpl(requestUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(remainingMs),
+      });
+    } catch (err) {
+      const { error, retryable } = formatFetchError(err, timeoutMs);
+      lastError = error;
+      const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);
+      if (
+        retryable &&
+        attempt < maxRetries &&
+        deadline - Date.now() > waitMs + minRemainingForRetryMs
+      ) {
+        console.warn(
+          `[tansu-llm] Retryable fetch error (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${error.message}`
+        );
+        await sleep(waitMs);
+        continue;
+      }
+      throw error;
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new LlmError(
-        `Anthropic API error (${res.status}): ${errText.slice(0, 200)}`,
+      const prefix =
+        provider === 'anthropic' ? 'Anthropic API error' : 'LLM API error';
+      const apiErr = new LlmError(
+        `${prefix} (${res.status}): ${errText.slice(0, 200)}`,
         502
       );
+      lastError = apiErr;
+
+      if (RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxRetries) {
+        const backoffMs = retryBaseDelayMs * 2 ** attempt;
+        const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+        const waitMs =
+          retryAfterMs !== null
+            ? Math.min(Math.max(backoffMs, retryAfterMs), 3000)
+            : Math.min(backoffMs, 3000);
+        if (deadline - Date.now() > waitMs + minRemainingForRetryMs) {
+          console.warn(
+            `[tansu-llm] Retryable HTTP ${res.status} (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): retrying in ${waitMs}ms`
+          );
+          await sleep(waitMs);
+          continue;
+        }
+      }
+      throw apiErr;
     }
 
-    const data = (await res.json()) as {
-      content?: Array<{ type: string; text?: string }>;
-    };
-    const text =
-      data.content
-        ?.filter((b) => b.type === 'text' && b.text)
-        .map((b) => b.text)
-        .join('\n') ?? '';
-    if (!text) throw new LlmError('Empty response from Anthropic', 502);
+    let text = '';
+    let finishReason: string | undefined;
+
+    try {
+      if (provider === 'anthropic') {
+        const data = (await res.json()) as {
+          content?: Array<{ type: string; text?: string }>;
+          stop_reason?: string | null;
+        };
+        finishReason = data.stop_reason ?? undefined;
+        text =
+          data.content
+            ?.filter((b) => b.type === 'text' && b.text)
+            .map((b) => b.text)
+            .join('\n')
+            .trim() ?? '';
+      } else {
+        const data = (await res.json()) as {
+          choices?: Array<{
+            message?: { content?: string };
+            finish_reason?: string;
+          }>;
+        };
+        const choice = data.choices?.[0];
+        finishReason = choice?.finish_reason;
+        text = choice?.message?.content?.trim() ?? '';
+      }
+    } catch {
+      const parseJsonErr = new LlmError(
+        'Invalid JSON response from LLM endpoint',
+        502
+      );
+      lastError = parseJsonErr;
+      const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);
+      if (
+        attempt < maxRetries &&
+        deadline - Date.now() > waitMs + minRemainingForRetryMs
+      ) {
+        console.warn(
+          `[tansu-llm] Invalid endpoint JSON (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): retrying`
+        );
+        await sleep(waitMs);
+        continue;
+      }
+      throw parseJsonErr;
+    }
+
+    const truncated =
+      finishReason === 'length' || finishReason === 'max_tokens';
+
+    if (!text) {
+      const emptyErr =
+        provider === 'anthropic'
+          ? new LlmError('Empty response from Anthropic', 502)
+          : new LlmError(
+              `Empty response from LLM${
+                finishReason ? ` (finish_reason=${finishReason})` : ''
+              }`,
+              502
+            );
+      lastError = emptyErr;
+      if (truncated) {
+        currentMaxTokens = Math.min(
+          Math.max(currentMaxTokens * 2, 4096),
+          GEMINI_THINKING_MAX_TOKENS_CAP
+        );
+      }
+      const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);
+      if (
+        attempt < maxRetries &&
+        deadline - Date.now() > waitMs + minRemainingForRetryMs
+      ) {
+        console.warn(
+          `[tansu-llm] Empty LLM response (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${emptyErr.message}`
+        );
+        await sleep(waitMs);
+        continue;
+      }
+      throw emptyErr;
+    }
+
+    if (params.jsonMode) {
+      try {
+        extractJsonObject(text);
+      } catch (err) {
+        const jsonErr = truncated
+          ? new LlmError(
+              `Could not parse JSON from LLM output (finish_reason=${finishReason})`,
+              502
+            )
+          : err instanceof LlmError
+          ? err
+          : new LlmError('Could not parse JSON from LLM output', 502);
+        lastError = jsonErr;
+        if (truncated) {
+          currentMaxTokens = Math.min(
+            Math.max(currentMaxTokens * 2, 4096),
+            GEMINI_THINKING_MAX_TOKENS_CAP
+          );
+        }
+        const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);
+        if (
+          attempt < maxRetries &&
+          deadline - Date.now() > waitMs + minRemainingForRetryMs
+        ) {
+          console.warn(
+            `[tansu-llm] Unparseable JSON output (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${jsonErr.message}`
+          );
+          await sleep(waitMs);
+          continue;
+        }
+        throw jsonErr;
+      }
+    }
+
     return text;
   }
 
-  // OpenAI-compatible path (OpenAI, Gemini OpenAI-compat, Ollama, OpenAI-compatible)
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-  };
-  if (config.llmApiKey) {
-    headers.authorization = `Bearer ${config.llmApiKey}`;
-  }
-
-  const body: Record<string, unknown> = {
-    model,
-    temperature,
-    max_tokens: maxTokens,
-    messages: [
-      { role: 'system', content: params.systemPrompt },
-      ...params.messages.map((m) => {
-        if (!m.images || m.images.length === 0) {
-          return { role: m.role, content: m.content };
-        }
-        const parts: Array<Record<string, unknown>> = [
-          { type: 'text', text: m.content },
-        ];
-        for (const img of m.images) {
-          if (img.label) {
-            parts.push({ type: 'text', text: img.label });
-          }
-          parts.push({
-            type: 'image_url',
-            image_url: {
-              url: `data:${img.mime};base64,${img.data}`,
-            },
-          });
-        }
-        return { role: m.role, content: parts };
-      }),
-    ],
-  };
-
-  if (params.jsonMode && provider !== 'ollama') {
-    body.response_format = { type: 'json_object' };
-  }
-
-  if (provider === 'gemini') {
-    if (/^gemini-2\.5-flash/i.test(model)) {
-      body.reasoning_effort = 'none';
-    } else {
-      body.reasoning_effort = 'low';
-      body.max_tokens = Math.max(maxTokens, 2048);
-    }
-  }
-
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new LlmError(
-      `LLM API error (${res.status}): ${errText.slice(0, 200)}`,
-      502
-    );
-  }
-
-  const data = (await res.json()) as {
-    choices?: Array<{
-      message?: { content?: string };
-      finish_reason?: string;
-    }>;
-  };
-  const choice = data.choices?.[0];
-  const text = choice?.message?.content?.trim();
-  if (!text) {
-    const reason = choice?.finish_reason
-      ? ` (finish_reason=${choice.finish_reason})`
-      : '';
-    throw new LlmError(`Empty response from LLM${reason}`, 502);
-  }
-  return text;
+  throw (
+    lastError ??
+    new LlmError('LLM request failed after retries', 502)
+  );
 }
 
 export function extractJsonObject(raw: string): unknown {

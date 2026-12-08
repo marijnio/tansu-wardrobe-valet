@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -23,9 +24,16 @@ const app = new Hono();
 
 app.onError((err, c) => {
   if (err instanceof LlmError) {
+    console.error(
+      `[tansu-server] LLM error (${err.status}) on ${c.req.method} ${c.req.path}:`,
+      err.message
+    );
     return c.json({ error: err.message }, err.status);
   }
-  console.error('[tansu-server] Unhandled error:', err);
+  console.error(
+    `[tansu-server] Unhandled error on ${c.req.method} ${c.req.path}:`,
+    err
+  );
   return c.json({ error: 'Internal server error' }, 500);
 });
 
@@ -77,7 +85,14 @@ console.log(
   `[tansu] Starting server on port ${config.port} | auth=${config.authMode} | llm=${llmInfo.provider} (${llmInfo.configured ? llmInfo.model : 'not configured'}) | data=${config.dataDir}`
 );
 
-serve({
+const server = serve({
   fetch: app.fetch,
   port: config.port,
 });
+
+if (server instanceof http.Server) {
+  // Keep connections alive slightly longer than typical reverse-proxy timeouts
+  // (e.g., Synology DSM nginx 60s) to avoid intermittent 502 keep-alive races.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+}

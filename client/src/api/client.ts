@@ -65,18 +65,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let msg = `Request failed (${res.status})`;
     let code: string | undefined;
     let canPasteText: boolean | undefined;
-    try {
-      const errBody = (await res.json()) as {
-        error?: string;
-        message?: string;
-        code?: string;
-        can_paste_text?: boolean;
-      };
-      msg = errBody.error || errBody.message || msg;
-      code = errBody.code;
-      canPasteText = errBody.can_paste_text;
-    } catch {
-      // Ignore parse error
+    const rawBody = await res.text().catch(() => '');
+    let parsedJson = false;
+    if (rawBody) {
+      try {
+        const errBody = JSON.parse(rawBody) as {
+          error?: string;
+          message?: string;
+          code?: string;
+          can_paste_text?: boolean;
+        };
+        parsedJson = true;
+        msg = errBody.error || errBody.message || msg;
+        code = errBody.code;
+        canPasteText = errBody.can_paste_text;
+      } catch {
+        // Non-JSON response (e.g. reverse proxy error page)
+      }
+    }
+    if (!parsedJson) {
+      if (res.status === 502) {
+        msg = 'Bad gateway (502) — check reverse proxy or retry';
+      } else if (res.status === 504) {
+        msg = 'Gateway timeout (504) — request took too long, retry';
+      }
     }
     throw new ApiError(msg, res.status, { code, canPasteText });
   }

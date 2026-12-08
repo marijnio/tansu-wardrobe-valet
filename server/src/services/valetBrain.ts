@@ -57,6 +57,26 @@ const DailyPullLlmSchema = z.object({
     .max(3),
 });
 
+function parseLlmPayload<TSchema extends z.ZodTypeAny>(
+  raw: string,
+  schema: TSchema,
+  context: string
+): z.infer<TSchema> {
+  const json = extractJsonObject(raw);
+  const result = schema.safeParse(json);
+  if (!result.success) {
+    const firstIssue = result.error.issues[0];
+    const detail = firstIssue
+      ? `${firstIssue.path.join('.') || 'root'}: ${firstIssue.message}`
+      : 'unexpected structure';
+    throw new LlmError(
+      `LLM returned an invalid ${context} format (${detail})`,
+      502
+    );
+  }
+  return result.data;
+}
+
 export async function generateDailyPull(params: {
   valetId: string;
   occasion: string;
@@ -144,7 +164,7 @@ ${focusNote}`
     maxTokens: 1100,
   });
 
-  const parsed = DailyPullLlmSchema.parse(extractJsonObject(raw));
+  const parsed = parseLlmPayload(raw, DailyPullLlmSchema, 'daily pull');
   const recommendations: OutfitRecommendation[] = [];
 
   for (const o of parsed.outfits) {
@@ -263,7 +283,7 @@ Only use garment_ids from CLEAN_INVENTORY. Keep packing minimal by repeating bot
     maxTokens: 1300,
   });
 
-  const parsed = PackingLlmSchema.parse(extractJsonObject(raw));
+  const parsed = parseLlmPayload(raw, PackingLlmSchema, 'packing plan');
   const packing_items = parsed.packing_items
     .filter((item) => cleanById.has(item.garment_id))
     .map((item) => ({
@@ -347,7 +367,7 @@ Remember: you live on their home NAS—protect their wallet and closet space fro
     maxTokens: 650,
   });
 
-  const parsed = PurchaseLlmSchema.parse(extractJsonObject(raw));
+  const parsed = parseLlmPayload(raw, PurchaseLlmSchema, 'purchase analysis');
   const similar = parsed.similar_garment_ids
     .map((id) => byId.get(id))
     .filter((g): g is Garment => Boolean(g));
@@ -426,7 +446,7 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
     maxTokens: 1200,
   });
 
-  const parsed = ChatLlmSchema.parse(extractJsonObject(raw));
+  const parsed = parseLlmPayload(raw, ChatLlmSchema, 'chat reply');
   const validRefs = Array.from(
     new Set(parsed.referenced_garment_ids.filter((id) => byId.has(id)))
   );
