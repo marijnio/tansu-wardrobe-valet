@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import {
   CreateChatSessionRequestSchema,
   MAX_CHAT_ATTACHED_GARMENTS,
@@ -6,7 +7,14 @@ import {
   PurchaseCheckRequestSchema,
   SendChatMessageRequestSchema,
   UpdateChatSessionSchema,
+  type ChatMessage,
+  type ChatProgressEvent,
+  type ChatProgressStage,
+  type ChatSession,
+  type ChatStreamDonePayload,
+  type ChatStreamErrorPayload,
   type Garment,
+  type SendChatMessageRequest,
 } from '@tansu/shared';
 import {
   addChatMessage,
@@ -24,6 +32,7 @@ import {
   isGenericConsultTitle,
   sanitizeSessionTitle,
 } from '../services/chatTitles.js';
+import { LlmError, getResolvedLlmSettings } from '../services/llm.js';
 import { enrichGarmentsWithRotation } from '../services/rotation.js';
 import {
   analyzePurchase,
@@ -162,38 +171,56 @@ valetChatRoutes.get('/chat/sessions/:id/messages', (c) => {
   return c.json({ session, messages });
 });
 
-valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
-  const session = getChatSession(c.req.param('id'));
-  if (!session) return c.json({ error: 'Session not found' }, 404);
-
-  const body = await c.req.json().catch(() => null);
-  const parsed = SendChatMessageRequestSchema.safeParse(body);
-
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid message payload' }, 400);
-  }
-
+async function runChatTurn(params: {
+  session: ChatSession;
+  payload: SendChatMessageRequest;
+  totalTimeoutMs: number;
+  onProgress?: (event: {
+    stage: ChatProgressStage;
+    message: string;
+    detail?: string;
+  }) => void;
+  onUserMessageSaved?: (msg: ChatMessage) => void;
+}): Promise<ChatStreamDonePayload> {
+  const { session, payload } = params;
   const settings = getSettings();
   const valetId =
-    parsed.data.valet_id && hasValetId(parsed.data.valet_id)
-      ? parsed.data.valet_id
+    payload.valet_id && hasValetId(payload.valet_id)
+      ? payload.valet_id
       : session.valet_id;
 
   const garments = enrichGarmentsWithRotation(listGarments(), settings);
   const activeById = new Map(garments.map((g) => [g.id, g]));
 
   const attachedGarmentIds = filterActiveGarmentIds(
-    parsed.data.attached_garment_ids,
+    payload.attached_garment_ids,
     activeById
   );
   const existingFocusIds = filterActiveGarmentIds(
     session.focus_garment_ids,
     activeById
   );
-  const nextFocusIds =
+
+  const allHistory = listChatMessages(session.id);
+  const lastMsg = allHistory[allHistory.length - 1];
+  const isReusingLastUserMsg = Boolean(
+    payload.reuse_user_message_id &&
+      lastMsg &&
+      lastMsg.id === payload.reuse_user_message_id &&
+      lastMsg.role === 'user'
+  );
+
+  const effectiveAttachedIds =
     attachedGarmentIds.length > 0
+      ? attachedGarmentIds
+      : isReusingLastUserMsg
+      ? filterActiveGarmentIds(lastMsg!.attached_garment_ids, activeById)
+      : [];
+
+  const nextFocusIds =
+    effectiveAttachedIds.length > 0
       ? filterActiveGarmentIds(
-          [...attachedGarmentIds, ...existingFocusIds],
+          [...effectiveAttachedIds, ...existingFocusIds],
           activeById
         )
       : existingFocusIds;
@@ -208,25 +235,45 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
     .map((id) => activeById.get(id)?.name)
     .filter((name): name is string => Boolean(name));
 
-  const history = listChatMessages(session.id);
+  const history = isReusingLastUserMsg ? allHistory.slice(0, -1) : allHistory;
   const shouldAutoTitle =
     history.length === 0 || isGenericConsultTitle(session.title);
+
+  const effectiveContent = isReusingLastUserMsg
+    ? lastMsg!.content
+    : payload.content;
 
   if (shouldAutoTitle && isGenericConsultTitle(session.title)) {
     updateChatSession(session.id, {
       title: deriveChatTitleFromMessage(
-        parsed.data.content,
+        effectiveContent,
         48,
         focusedGarmentNames
       ),
     });
   }
 
-  const userMsg = addChatMessage({
-    sessionId: session.id,
-    role: 'user',
-    content: parsed.data.content,
-    attachedGarmentIds,
+  params.onProgress?.({
+    stage: 'saving',
+    message: isReusingLastUserMsg
+      ? 'Resuming message...'
+      : 'Preparing conversation...',
+  });
+
+  const userMsg = isReusingLastUserMsg
+    ? lastMsg!
+    : addChatMessage({
+        sessionId: session.id,
+        role: 'user',
+        content: effectiveContent,
+        attachedGarmentIds: effectiveAttachedIds,
+      });
+
+  params.onUserMessageSaved?.(userMsg);
+
+  params.onProgress?.({
+    stage: 'weather',
+    message: `Checking weather for ${settings.location_name}...`,
   });
 
   const weather = await getWeather({
@@ -239,18 +286,21 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
   const reply = await generateChatReply({
     valetId,
     history,
-    userMessage: parsed.data.content,
+    userMessage: effectiveContent,
     garments,
     weather,
     needsTitle: shouldAutoTitle,
-    attachedGarmentIds,
+    attachedGarmentIds: effectiveAttachedIds,
     focusGarmentIds: nextFocusIds,
+    includePhotos: payload.include_photos,
+    totalTimeoutMs: params.totalTimeoutMs,
+    onProgress: params.onProgress,
   });
 
   if (shouldAutoTitle) {
     const nextTitle = sanitizeSessionTitle(
       reply.sessionTitle,
-      parsed.data.content,
+      effectiveContent,
       focusedGarmentNames
     );
     updateChatSession(session.id, { title: nextTitle });
@@ -267,10 +317,128 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
 
   const updatedSession = getChatSession(session.id);
 
-  return c.json({
+  return {
     session: updatedSession,
     user_message: userMsg,
     assistant_message: assistantMsg,
+    meta: reply.meta,
+  };
+}
+
+valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
+  const session = getChatSession(c.req.param('id'));
+  if (!session) return c.json({ error: 'Session not found' }, 404);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = SendChatMessageRequestSchema.safeParse(body);
+
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid message payload' }, 400);
+  }
+
+  const result = await runChatTurn({
+    session,
+    payload: parsed.data,
+    totalTimeoutMs: 52_000,
+  });
+
+  return c.json(result);
+});
+
+valetChatRoutes.post('/chat/sessions/:id/messages/stream', async (c) => {
+  const session = getChatSession(c.req.param('id'));
+  if (!session) return c.json({ error: 'Session not found' }, 404);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = SendChatMessageRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid message payload' }, 400);
+  }
+
+  c.header('X-Accel-Buffering', 'no');
+  c.header('Cache-Control', 'no-cache, no-transform');
+
+  return streamSSE(c, async (stream) => {
+    const startedAt = Date.now();
+    let closed = false;
+    let lastStage: ChatProgressStage = 'saving';
+    let savedUserMsg: ChatMessage | undefined;
+    let usedImages = false;
+
+    stream.onAbort(() => {
+      closed = true;
+    });
+
+    let writeChain: Promise<void> = Promise.resolve();
+    const emit = (event: string, data: unknown): Promise<void> => {
+      writeChain = writeChain.then(async () => {
+        if (closed) return;
+        try {
+          await stream.writeSSE({
+            event,
+            data: JSON.stringify(data),
+          });
+        } catch {
+          closed = true;
+        }
+      });
+      return writeChain;
+    };
+
+    const pingTimer = setInterval(() => {
+      void emit('ping', { elapsed_ms: Date.now() - startedAt });
+    }, 4_000);
+
+    try {
+      const result = await runChatTurn({
+        session,
+        payload: parsed.data,
+        totalTimeoutMs: 75_000,
+        onUserMessageSaved: (msg) => {
+          savedUserMsg = msg;
+        },
+        onProgress: (ev) => {
+          lastStage = ev.stage;
+          if (ev.stage === 'images') usedImages = true;
+          if (ev.stage === 'llm') usedImages = ev.message.includes('photo');
+          if (ev.stage === 'fallback') usedImages = false;
+          const payload: ChatProgressEvent = {
+            stage: ev.stage,
+            message: ev.message,
+            ...(ev.detail ? { detail: ev.detail } : {}),
+            elapsed_ms: Date.now() - startedAt,
+          };
+          void emit('status', payload);
+        },
+      });
+
+      clearInterval(pingTimer);
+      await emit('done', result);
+    } catch (err) {
+      const elapsedMs = Date.now() - startedAt;
+      const status = err instanceof LlmError ? err.status : 500;
+      const message =
+        err instanceof Error ? err.message : 'Failed to generate reply';
+      const llm = getResolvedLlmSettings();
+
+      console.error(
+        `[tansu-chat] Stream error (${status}) at stage=${lastStage} after ${elapsedMs}ms: ${message}`
+      );
+
+      const errPayload: ChatStreamErrorPayload = {
+        error: message,
+        status,
+        stage: lastStage,
+        elapsed_ms: elapsedMs,
+        provider: llm.provider,
+        model: llm.model,
+        used_images: usedImages,
+        ...(savedUserMsg ? { user_message: savedUserMsg } : {}),
+      };
+      await emit('error', errPayload);
+    } finally {
+      clearInterval(pingTimer);
+    }
   });
 });
 

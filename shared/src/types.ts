@@ -720,6 +720,8 @@ export const SendChatMessageRequestSchema = z.object({
     .array(z.string().trim().min(1).max(120))
     .max(MAX_CHAT_ATTACHED_GARMENTS)
     .optional(),
+  include_photos: z.boolean().optional(),
+  reuse_user_message_id: z.string().trim().min(1).max(120).optional(),
 });
 export type SendChatMessageRequest = z.infer<
   typeof SendChatMessageRequestSchema
@@ -739,6 +741,48 @@ export const ChatMessageSchema = z.object({
   created_at: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export type ChatProgressStage =
+  | 'saving'
+  | 'weather'
+  | 'images'
+  | 'llm'
+  | 'retry'
+  | 'fallback';
+
+export interface ChatProgressEvent {
+  stage: ChatProgressStage;
+  message: string;
+  detail?: string;
+  elapsed_ms: number;
+}
+
+export interface ChatReplyMeta {
+  elapsed_ms: number;
+  provider: string;
+  model: string;
+  image_count: number;
+  fell_back_to_text: boolean;
+  inventory_count: number;
+}
+
+export interface ChatStreamDonePayload {
+  session: ChatSession | null;
+  user_message: ChatMessage;
+  assistant_message: ChatMessage;
+  meta: ChatReplyMeta;
+}
+
+export interface ChatStreamErrorPayload {
+  error: string;
+  status: number;
+  stage: string;
+  elapsed_ms: number;
+  provider?: string;
+  model?: string;
+  used_images?: boolean;
+  user_message?: ChatMessage;
+}
 
 export const AuthStatusSchema = z.object({
   auth_mode: z.enum(['none', 'password']),

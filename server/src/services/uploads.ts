@@ -181,12 +181,12 @@ export async function prepareGarmentVisionImage(garment: {
     const resized = await sharp(buf, SHARP_UPLOAD_INPUT_OPTIONS)
       .rotate()
       .resize({
-        width: 512,
-        height: 640,
+        width: 384,
+        height: 480,
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .jpeg({ quality: 78 })
+      .jpeg({ quality: 72 })
       .toBuffer();
 
     return {

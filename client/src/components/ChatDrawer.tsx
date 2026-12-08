@@ -18,6 +18,9 @@ import {
   Shirt,
   Sparkles,
   Droplets,
+  AlertCircle,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import {
   GARMENT_SILHOUETTES,
@@ -25,6 +28,8 @@ import {
   buildContextualChatPrompts,
   getActiveCategories,
   type ChatMessage,
+  type ChatProgressEvent,
+  type ChatReplyMeta,
   type ChatSession,
   type Garment,
   type GarmentCategory,
@@ -33,7 +38,7 @@ import {
   type PackingResponse,
   type PurchaseCheckResponse,
 } from '@tansu/shared';
-import { api } from '../api/client';
+import { ChatStreamError, api } from '../api/client';
 import { useValet } from '../context/ValetContext';
 import { capitalize, swatchHex } from '../utils/garmentDisplay';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
@@ -43,6 +48,19 @@ type DrawerTab = 'chat' | 'packing' | 'purchase';
 type ChatView = 'conversation' | 'history';
 type HistoryScope = 'valet' | 'all';
 type PickerMode = 'composer' | 'session_focus' | null;
+
+interface FailedTurnState {
+  sessionId: string | null;
+  text: string;
+  attachedGarments: Garment[];
+  userMessageId?: string;
+  error: string;
+  detail?: string;
+  stage?: string;
+  elapsedSec?: number;
+  hadPhotos: boolean;
+  isProxyTimeout?: boolean;
+}
 
 const VERDICT_LABELS: Record<PurchaseCheckResponse['verdict'], string> = {
   PASS_DUPLICATE: 'Skip — duplicate',
@@ -162,6 +180,16 @@ export function ChatDrawer() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [progressStatus, setProgressStatus] =
+    useState<ChatProgressEvent | null>(null);
+  const [progressLog, setProgressLog] = useState<ChatProgressEvent[]>([]);
+  const [sendStartedAt, setSendStartedAt] = useState<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [failedTurn, setFailedTurn] = useState<FailedTurnState | null>(null);
+  const [checkingReply, setCheckingReply] = useState(false);
+  const [replyMetaById, setReplyMetaById] = useState<
+    Record<string, ChatReplyMeta>
+  >({});
 
   // Garment attachment & outfit state
   const [pendingAttachedGarments, setPendingAttachedGarments] = useState<
@@ -192,6 +220,7 @@ export function ChatDrawer() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Refs for coordinating launch intents and valet switching cleanly
   const handledIntentIdRef = useRef<number>(0);
@@ -202,6 +231,27 @@ export function ChatDrawer() {
   activeSessionRef.current = activeSession;
   messagesLenRef.current = messages.length;
   pendingAttachedRef.current = pendingAttachedGarments;
+
+  useEffect(() => {
+    if (!sending || sendStartedAt === null) {
+      setElapsedSec(0);
+      return;
+    }
+    const updateElapsed = () => {
+      setElapsedSec(
+        Math.max(0, Math.floor((Date.now() - sendStartedAt) / 1000))
+      );
+    };
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [sending, sendStartedAt]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Packing state
   const [destination, setDestination] = useState('');
@@ -243,6 +293,7 @@ export function ChatDrawer() {
     setMessages([]);
     setPendingUserText(null);
     setPendingAttachedForBubble([]);
+    setFailedTurn(null);
     setPendingAttachedGarments(chatLaunchIntent.garments);
     setInput(chatLaunchIntent.initialPrompt ?? '');
     setPickerMode(null);
@@ -277,6 +328,7 @@ export function ChatDrawer() {
     if (!launchedWithIntent && !preserveUnsentDraft) {
       setPendingAttachedGarments([]);
       setPendingAttachedForBubble([]);
+      setFailedTurn(null);
     }
 
     setView('conversation');
@@ -355,7 +407,17 @@ export function ChatDrawer() {
   useEffect(() => {
     if (!chatOpen || tab !== 'chat' || view !== 'conversation') return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatOpen, tab, view, messages.length, pendingUserText, sending]);
+  }, [
+    chatOpen,
+    tab,
+    view,
+    messages.length,
+    pendingUserText,
+    sending,
+    progressStatus,
+    progressLog.length,
+    failedTurn,
+  ]);
 
   const valetById = useMemo(
     () => new Map(valets.map((v) => [v.id, v])),
@@ -433,6 +495,7 @@ export function ChatDrawer() {
     setPendingUserText(null);
     setPendingAttachedGarments([]);
     setPendingAttachedForBubble([]);
+    setFailedTurn(null);
     setPickerMode(null);
     setView('conversation');
     setEditingSessionId(null);
@@ -444,6 +507,7 @@ export function ChatDrawer() {
     setActiveSession(s);
     setPendingAttachedGarments([]);
     setPendingAttachedForBubble([]);
+    setFailedTurn(null);
     setPickerMode(null);
     setView('conversation');
     setEditingSessionId(null);
@@ -569,26 +633,92 @@ export function ChatDrawer() {
     }
   };
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = input.trim();
+  const handleCancelSend = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const handleCheckForLateReply = async (sessionId: string) => {
+    if (checkingReply) return;
+    setCheckingReply(true);
+    try {
+      const synced = await api.getChatMessages(sessionId);
+      setMessages(synced.messages);
+      setActiveSession(synced.session);
+      setSessions((prev) => [
+        synced.session,
+        ...prev.filter((p) => p.id !== synced.session.id),
+      ]);
+
+      const msgs = synced.messages;
+      const targetUserId = failedTurn?.userMessageId;
+      let hasReply = msgs[msgs.length - 1]?.role === 'assistant';
+      if (!hasReply && targetUserId) {
+        const idx = msgs.findIndex((m) => m.id === targetUserId);
+        if (idx !== -1) {
+          hasReply = msgs.slice(idx + 1).some((m) => m.role === 'assistant');
+        }
+      }
+
+      if (hasReply) {
+        setFailedTurn(null);
+        showToast('Reply recovered from server');
+      } else {
+        showToast('No reply saved yet — you can retry below.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
+    } finally {
+      setCheckingReply(false);
+    }
+  };
+
+  const executeSend = async (opts: {
+    text: string;
+    attachedGarments: Garment[];
+    includePhotos?: boolean;
+    reuseUserMessageId?: string;
+    targetSessionId?: string | null;
+  }) => {
+    const text = opts.text.trim();
     if (!text || sending) return;
 
-    const attachedForTurn = pendingAttachedGarments;
+    const attachedForTurn = opts.attachedGarments;
     const attachedIds = attachedForTurn.map((g) => g.id);
+    const isReusingUserMessage = Boolean(opts.reuseUserMessageId);
+    const existingSess = opts.targetSessionId
+      ? sessions.find((s) => s.id === opts.targetSessionId) ??
+        (activeSession?.id === opts.targetSessionId ? activeSession : null)
+      : activeSession;
 
     setSending(true);
-    setPendingUserText(text);
-    setPendingAttachedForBubble(attachedForTurn);
-    setPendingAttachedGarments([]);
-    setInput('');
+    setFailedTurn(null);
+    const startedAt = Date.now();
+    setSendStartedAt(startedAt);
+    setProgressLog([]);
+    setProgressStatus({
+      stage: 'saving',
+      message: existingSess
+        ? 'Connecting to valet...'
+        : 'Creating conversation...',
+      elapsed_ms: 0,
+    });
+
+    if (!isReusingUserMessage) {
+      setPendingUserText(text);
+      setPendingAttachedForBubble(attachedForTurn);
+      setPendingAttachedGarments([]);
+      setInput('');
+    }
+
     setPickerMode(null);
     setView('conversation');
     setEditingSessionId(null);
     setConfirmDeleteId(null);
 
-    let sess = activeSession;
-    let createdFresh = false;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let sess = existingSess;
     try {
       if (!sess) {
         const created = await api.createChatSession({
@@ -602,23 +732,54 @@ export function ChatDrawer() {
           ...(attachedIds.length > 0 ? { focus_garment_ids: attachedIds } : {}),
         });
         sess = created.session;
-        createdFresh = true;
         setActiveSession(sess);
         setSessions((prev) => [sess!, ...prev.filter((p) => p.id !== sess!.id)]);
       }
 
-      const res = await api.sendChatMessage(
+      const res = await api.sendChatMessageStream(
         sess.id,
-        text,
-        activeValet.id,
-        attachedIds
+        {
+          content: text,
+          valetId: activeValet.id,
+          attachedGarmentIds: attachedIds,
+          includePhotos: opts.includePhotos,
+          reuseUserMessageId: opts.reuseUserMessageId,
+        },
+        {
+          signal: controller.signal,
+          onStatus: (ev) => {
+            setProgressStatus(ev);
+            setProgressLog((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last.stage === ev.stage && last.message === ev.message) {
+                return prev;
+              }
+              return [...prev, ev];
+            });
+          },
+        }
       );
-      setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
+
+      setMessages((prev) => {
+        if (isReusingUserMessage) {
+          const withoutDupes = prev.filter(
+            (m) =>
+              m.id !== res.user_message.id && m.id !== res.assistant_message.id
+          );
+          return [...withoutDupes, res.user_message, res.assistant_message];
+        }
+        return [...prev, res.user_message, res.assistant_message];
+      });
+
+      setReplyMetaById((prev) => ({
+        ...prev,
+        [res.assistant_message.id]: res.meta,
+      }));
 
       const updatedSession = res.session ?? {
         ...sess,
         updated_at: res.assistant_message.created_at,
-        message_count: (sess.message_count ?? 0) + 2,
+        message_count: (sess.message_count ?? 0) + (isReusingUserMessage ? 1 : 2),
         last_message_preview: res.assistant_message.content.slice(0, 120),
       };
       setActiveSession(updatedSession);
@@ -627,10 +788,15 @@ export function ChatDrawer() {
         ...prev.filter((p) => p.id !== updatedSession.id),
       ]);
     } catch (err) {
-      if (sess && !createdFresh) {
-        // Sync persisted user message if the LLM call failed after saving it
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      let syncedMessages: ChatMessage[] | null = null;
+      let syncedSession: ChatSession | null = sess;
+
+      if (sess) {
         try {
           const synced = await api.getChatMessages(sess.id);
+          syncedMessages = synced.messages;
+          syncedSession = synced.session;
           setMessages(synced.messages);
           setActiveSession(synced.session);
           setSessions((prev) =>
@@ -639,16 +805,135 @@ export function ChatDrawer() {
         } catch {
           // Ignore sync error
         }
-      } else if (!sess) {
+      }
+
+      if (syncedMessages) {
+        let userIdx = -1;
+        const knownUserId =
+          opts.reuseUserMessageId ??
+          (err instanceof ChatStreamError ? err.userMessage?.id : undefined);
+        if (knownUserId) {
+          userIdx = syncedMessages.findIndex((m) => m.id === knownUserId);
+        } else {
+          for (let i = syncedMessages.length - 1; i >= 0; i -= 1) {
+            const candidate = syncedMessages[i];
+            if (
+              candidate &&
+              candidate.role === 'user' &&
+              candidate.content.trim() === text
+            ) {
+              userIdx = i;
+              break;
+            }
+          }
+        }
+
+        if (
+          userIdx !== -1 &&
+          syncedMessages.slice(userIdx + 1).some((m) => m.role === 'assistant')
+        ) {
+          setFailedTurn(null);
+          showToast('Reply finished on the server and was loaded');
+          return;
+        }
+      }
+
+      const lastSynced = syncedMessages?.[syncedMessages.length - 1];
+      const persistedUserMsgId =
+        (err instanceof ChatStreamError ? err.userMessage?.id : undefined) ??
+        opts.reuseUserMessageId ??
+        (lastSynced &&
+        lastSynced.role === 'user' &&
+        lastSynced.content.trim() === text
+          ? lastSynced.id
+          : undefined);
+
+      const streamErr = err instanceof ChatStreamError ? err : null;
+      const computedElapsedSec = streamErr?.elapsedMs
+        ? Math.max(1, Math.round(streamErr.elapsedMs / 1000))
+        : Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+
+      const hadPhotos =
+        streamErr?.usedImages !== undefined
+          ? streamErr.usedImages
+          : opts.includePhotos !== false &&
+            (attachedForTurn.some((g) => Boolean(g.thumb_path || g.image_path)) ||
+              (syncedSession?.focus_garments ?? []).some((g) =>
+                Boolean(g.thumb_path || g.image_path)
+              ));
+
+      if (isAbort) {
+        showToast('Request cancelled');
+        if (!persistedUserMsgId && !isReusingUserMessage) {
+          setInput(text);
+          setPendingAttachedGarments(attachedForTurn);
+        }
+        if (persistedUserMsgId) {
+          setFailedTurn({
+            sessionId: syncedSession?.id ?? null,
+            text,
+            attachedGarments: attachedForTurn,
+            userMessageId: persistedUserMsgId,
+            error: 'Request cancelled before the valet replied.',
+            detail: streamErr?.stage ? `stage=${streamErr.stage}` : undefined,
+            stage: streamErr?.stage,
+            elapsedSec: computedElapsedSec,
+            hadPhotos,
+            isProxyTimeout: false,
+          });
+        }
+        return;
+      }
+
+      if (!sess && !isReusingUserMessage) {
         setInput(text);
         setPendingAttachedGarments(attachedForTurn);
       }
-      showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
+
+      const errMsg =
+        err instanceof Error ? err.message : activeValet.microcopy.error;
+      const detailParts: string[] = [];
+      if (streamErr?.provider && streamErr?.model) {
+        detailParts.push(`${streamErr.provider}/${streamErr.model}`);
+      } else if (streamErr?.model) {
+        detailParts.push(streamErr.model);
+      }
+      if (streamErr?.stage) {
+        detailParts.push(`stage=${streamErr.stage}`);
+      }
+
+      setFailedTurn({
+        sessionId: syncedSession?.id ?? null,
+        text,
+        attachedGarments: attachedForTurn,
+        userMessageId: persistedUserMsgId,
+        error: errMsg,
+        detail: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+        stage: streamErr?.stage,
+        elapsedSec: computedElapsedSec,
+        hadPhotos,
+        isProxyTimeout: Boolean(streamErr?.isProxyTimeout),
+      });
+      showToast(errMsg);
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setPendingUserText(null);
       setPendingAttachedForBubble([]);
+      setProgressStatus(null);
+      setProgressLog([]);
+      setSendStartedAt(null);
       setSending(false);
     }
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeSend({
+      text: input,
+      attachedGarments: pendingAttachedGarments,
+    });
   };
 
   const handleSearchDestination = async (q: string) => {
@@ -1219,6 +1504,25 @@ export function ChatDrawer() {
                         </div>
                       )}
                     </div>
+                    {m.role === 'assistant' &&
+                      (() => {
+                        const meta = replyMetaById[m.id];
+                        if (!meta) return null;
+                        const modeLabel = meta.fell_back_to_text
+                          ? 'text-only fallback'
+                          : meta.image_count > 0
+                          ? `${meta.image_count} ${
+                              meta.image_count === 1 ? 'photo' : 'photos'
+                            }`
+                          : 'text only';
+                        return (
+                          <p className="text-[11px] text-muted mt-1 mb-0 px-1">
+                            {`Answered in ${(meta.elapsed_ms / 1000).toFixed(
+                              1
+                            )}s · ${modeLabel} · ${meta.model}`}
+                          </p>
+                        );
+                      })()}
                   </div>
                 );
               })}
@@ -1261,10 +1565,156 @@ export function ChatDrawer() {
               )}
 
               {sending && (
-                <p className="text-xs text-muted m-0">
-                  {activeValet.microcopy.chat_loading ?? 'Thinking...'}
-                </p>
+                <div className="flex flex-col items-start">
+                  <div className="max-w-[92%] w-full sm:w-auto sm:min-w-[280px] rounded-2xl border border-[var(--border)] bg-white px-3.5 py-2.5 shadow-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Loader2
+                          size={14}
+                          className="animate-spin text-muted shrink-0"
+                        />
+                        <span className="text-xs font-medium text-[var(--ink)] truncate">
+                          {progressStatus?.message ??
+                            activeValet.microcopy.chat_loading ??
+                            'Thinking...'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-mono tabular-nums text-muted px-1.5 py-0.5 rounded bg-[var(--surface)]">
+                          {elapsedSec}s
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCancelSend}
+                          className="text-[11px] font-medium text-muted hover:text-[var(--ink)] underline cursor-pointer bg-transparent border-0 p-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+
+                    {progressStatus?.detail && (
+                      <p className="text-[11px] text-muted m-0 pl-5">
+                        {progressStatus.detail}
+                      </p>
+                    )}
+
+                    {progressLog.length > 1 && (
+                      <div className="pl-5 pt-1 border-t border-[var(--border)] space-y-0.5">
+                        {progressLog.slice(0, -1).map((ev, idx) => (
+                          <p
+                            key={`${ev.stage}-${ev.elapsed_ms}-${idx}`}
+                            className="text-[11px] text-muted m-0 flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate">✓ {ev.message}</span>
+                            <span className="font-mono tabular-nums shrink-0 text-[10px]">
+                              {(ev.elapsed_ms / 1000).toFixed(1)}s
+                            </span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {elapsedSec >= 15 && (
+                      <p className="text-[11px] text-muted m-0 pl-5">
+                        Taking a little longer than usual — keeping the
+                        connection open while the AI responds.
+                      </p>
+                    )}
+                  </div>
+                </div>
               )}
+
+              {!sending && failedTurn && (
+                <div className="flex flex-col items-start">
+                  <div className="max-w-[92%] w-full rounded-2xl border border-red-200 bg-red-50/70 px-3.5 py-3 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle
+                        size={15}
+                        className="text-red-600 shrink-0 mt-0.5"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-medium text-red-900 m-0 break-words">
+                          {failedTurn.error}
+                        </p>
+                        {(failedTurn.detail || failedTurn.elapsedSec) && (
+                          <p className="text-[11px] text-red-700/80 m-0">
+                            {[
+                              failedTurn.detail,
+                              failedTurn.elapsedSec
+                                ? `${failedTurn.elapsedSec}s`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pl-5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void executeSend({
+                            text: failedTurn.text,
+                            attachedGarments: failedTurn.attachedGarments,
+                            reuseUserMessageId: failedTurn.userMessageId,
+                            targetSessionId: failedTurn.sessionId,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--ink)] text-white text-xs font-medium hover:opacity-90 cursor-pointer border-0"
+                      >
+                        <RefreshCw size={11} />
+                        Retry
+                      </button>
+
+                      {failedTurn.hadPhotos && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void executeSend({
+                              text: failedTurn.text,
+                              attachedGarments: failedTurn.attachedGarments,
+                              includePhotos: false,
+                              reuseUserMessageId: failedTurn.userMessageId,
+                              targetSessionId: failedTurn.sessionId,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[var(--border)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer"
+                        >
+                          Retry without photos
+                        </button>
+                      )}
+
+                      {failedTurn.isProxyTimeout && failedTurn.sessionId && (
+                        <button
+                          type="button"
+                          disabled={checkingReply}
+                          onClick={() => {
+                            const targetSessId = failedTurn.sessionId;
+                            if (targetSessId) {
+                              void handleCheckForLateReply(targetSessId);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[var(--border)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)] disabled:opacity-50 cursor-pointer"
+                        >
+                          {checkingReply ? 'Checking...' : 'Check for reply'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setFailedTurn(null)}
+                        className="px-2 py-1 text-xs text-muted hover:text-[var(--ink)] cursor-pointer bg-transparent border-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div ref={messagesEndRef} />
             </div>
 

@@ -13,8 +13,29 @@ import {
   UpdateChatSessionSchema,
   buildContextualChatPrompts,
   type ChatMessage,
+  type ChatProgressEvent,
+  type ChatStreamDonePayload,
+  type ChatStreamErrorPayload,
   type WeatherSnapshot,
 } from '@tansu/shared';
+
+let sharedTmpDir: string | null = null;
+function ensureTestDataDir(): string {
+  if (!sharedTmpDir) {
+    sharedTmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'tansu-chat-garments-')
+    );
+    process.env.DATA_DIR = sharedTmpDir;
+  }
+  return sharedTmpDir;
+}
+
+test.after(() => {
+  if (sharedTmpDir) {
+    fs.rmSync(sharedTmpDir, { recursive: true, force: true });
+    sharedTmpDir = null;
+  }
+});
 
 test('Chat garment schemas enforce structure and 12-item attachment limit', () => {
   const validIds = Array.from(
@@ -246,14 +267,12 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
 });
 
 test('Chat session focus, message attachments, suggested_outfit hydration, routes, and vision fallback work end-to-end', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tansu-chat-garments-'));
-  process.env.DATA_DIR = tmpDir;
+  ensureTestDataDir();
   process.env.LLM_PROVIDER = 'openai';
   process.env.LLM_API_KEY = 'test-key';
   process.env.LLM_MODEL = 'gpt-4o-mini';
 
-  try {
-    const { getDb } = await import('../../db/index.js');
+  const { getDb } = await import('../../db/index.js');
     const {
       addChatMessage,
       createGarment,
@@ -645,7 +664,444 @@ test('Chat session focus, message attachments, suggested_outfit hydration, route
       getChatSession(createdBody.session.id)?.focus_garment_ids,
       [jacket.id]
     );
+});
+
+test('Chat timeout mitigation, compact inventory, includePhotos: false, and SSE stream with retry reuse', async () => {
+  ensureTestDataDir();
+
+  const { getDb } = await import('../../db/index.js');
+  const {
+    createGarment,
+    getChatSession,
+    listChatMessages,
+  } = await import('../../db/repositories.js');
+  const { valetChatRoutes } = await import('../../routes/valetChat.js');
+  const { saveGarmentImageFromBuffer } = await import('../uploads.js');
+  const { generateChatReply } = await import('../valetBrain.js');
+  const { config } = await import('../../config.js');
+
+  getDb();
+
+  const prevLlm = {
+    llmProvider: config.llmProvider,
+    llmApiKey: config.llmApiKey,
+    llmModel: config.llmModel,
+    llmBaseUrl: config.llmBaseUrl,
+  };
+  config.llmProvider = 'openai';
+  config.llmApiKey = 'test-key';
+  config.llmModel = 'gpt-4o-mini';
+  config.llmBaseUrl = 'https://example.invalid/v1';
+
+  const prevFetch = globalThis.fetch;
+
+  try {
+    const tinyPng = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 3,
+        background: { r: 24, g: 56, b: 92 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const savedImg = await saveGarmentImageFromBuffer(tinyPng, 'image/png');
+
+    const longDesc =
+      'Japanese heavy herringbone cotton workwear jacket with corozo nut buttons, gusseted cuffs, twin chest pockets, and relaxed boxy drape designed for year-round layering.';
+    const longNotes =
+      'Avoid high heat tumble drying; spot clean cuffs after wet commutes and brush canvas lightly with a garment brush.';
+
+    const focusedJacket = createGarment(
+      CreateGarmentSchema.parse({
+        name: 'Benzak BWJ-03 French Workwear Jacket',
+        brand: 'Benzak Denim Developers',
+        category: 'jackets',
+        silhouette: 'boxy',
+        fabric: '11oz herringbone cotton',
+        warmth: 'mid',
+        colors: ['indigo'],
+        size: 'M',
+        purchase_date: '2025-10-01',
+        purchase_price: 265,
+        condition: 'very_good',
+        description: longDesc,
+        notes: longNotes,
+        laundry_status: 'clean',
+      }),
+      {
+        image_path: savedImg.image_path,
+        thumb_path: savedImg.thumb_path,
+      }
+    );
+
+    // Create 22 additional garments (>20 total) to exercise large-closet compaction
+    const closetGarments = [focusedJacket];
+    for (let i = 0; i < 22; i += 1) {
+      closetGarments.push(
+        createGarment(
+          CreateGarmentSchema.parse({
+            name: `Wardrobe Piece ${i + 1}`,
+            category: i % 2 === 0 ? 'casual-shirts' : 'pants-shorts',
+            silhouette: 'relaxed',
+            fabric: 'cotton twill',
+            warmth: 'mid',
+            colors: [],
+            size: 'L',
+            purchase_date: '2025-01-15',
+            purchase_price: 90,
+            condition: 'good',
+            description: longDesc,
+            notes: longNotes,
+            laundry_status: 'clean',
+          })
+        )
+      );
+    }
+
+    const weather: WeatherSnapshot = {
+      location_name: 'Rotterdam, Netherlands',
+      latitude: 51.9244,
+      longitude: 4.4777,
+      unit: 'C',
+      temperature: 12,
+      apparent_temperature: 10,
+      temp_min: 8,
+      temp_max: 14,
+      precipitation_mm: 0,
+      precipitation_prob: 15,
+      wind_speed: 14,
+      weather_code: 2,
+      condition: 'Partly cloudy',
+      is_rainy: false,
+      is_cold: false,
+      is_hot: false,
+      is_windy: false,
+      fetched_at: new Date().toISOString(),
+    };
+
+    // 1. includePhotos: false skips vision payload + compacts >20-item CURRENT_INVENTORY
+    const textOnlyPayloads: Array<Record<string, unknown>> = [];
+    const textOnlyStages: string[] = [];
+    const textOnlyRes = await generateChatReply({
+      valetId: 'chino',
+      history: [],
+      userMessage: 'What else should I wear with this jacket?',
+      garments: closetGarments,
+      weather,
+      attachedGarmentIds: [focusedJacket.id],
+      focusGarmentIds: [focusedJacket.id],
+      includePhotos: false,
+      onProgress: (ev) => textOnlyStages.push(ev.stage),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        textOnlyPayloads.push(body);
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  content: JSON.stringify({
+                    reply: 'Pair it with Wardrobe Piece 2 and Wardrobe Piece 1.',
+                    referenced_garment_ids: [focusedJacket.id],
+                    suggested_outfit: null,
+                    avatar_state: 'default',
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+
+    assert.equal(textOnlyRes.meta.image_count, 0);
+    assert.equal(textOnlyRes.meta.fell_back_to_text, false);
+    assert.equal(textOnlyRes.meta.inventory_count, closetGarments.length);
+    assert.ok(!textOnlyStages.includes('images'));
+    assert.ok(textOnlyStages.includes('llm'));
+
+    const payloadMsgs = textOnlyPayloads[0]?.messages as Array<{
+      role: string;
+      content: unknown;
+    }>;
+    assert.equal(typeof payloadMsgs[payloadMsgs.length - 1]?.content, 'string');
+
+    const systemContent = String(payloadMsgs[0]?.content ?? '');
+    const focusedMarker =
+      'FOCUSED_GARMENTS (the exact piece(s) the user selected/attached to discuss):\n';
+    const invMarker = 'CURRENT_INVENTORY:\n';
+    const fStart = systemContent.indexOf(focusedMarker);
+    const iStart = systemContent.indexOf(invMarker);
+    assert.ok(fStart !== -1 && iStart !== -1 && iStart > fStart);
+
+    const focusedJson = JSON.parse(
+      systemContent.slice(fStart + focusedMarker.length, iStart).trim()
+    ) as Array<Record<string, unknown>>;
+    const compactJson = JSON.parse(
+      systemContent.slice(iStart + invMarker.length).trim()
+    ) as Array<Record<string, unknown>>;
+
+    assert.equal(focusedJson.length, 1);
+    assert.equal(focusedJson[0]?.id, focusedJacket.id);
+    assert.equal(focusedJson[0]?.description, longDesc);
+    assert.equal(focusedJson[0]?.notes, longNotes);
+    assert.equal(focusedJson[0]?.size, 'M');
+    assert.equal(focusedJson[0]?.condition, 'very_good');
+
+    assert.equal(compactJson.length, 22);
+    assert.ok(!compactJson.some((g) => g.id === focusedJacket.id));
+    const sampleCompact = compactJson[0]!;
+    assert.ok(typeof sampleCompact.description === 'string');
+    assert.ok((sampleCompact.description as string).length <= 140);
+    assert.ok(typeof sampleCompact.notes === 'string');
+    assert.ok((sampleCompact.notes as string).length <= 100);
+    assert.equal('size' in sampleCompact, false);
+    assert.equal('purchase_date' in sampleCompact, false);
+    assert.equal('purchase_price' in sampleCompact, false);
+    assert.equal('condition' in sampleCompact, false);
+    assert.equal('brand' in sampleCompact, false);
+    assert.equal('colors' in sampleCompact, false);
+    assert.equal('weather_sensitive' in sampleCompact, false);
+    assert.equal('wear_count' in sampleCompact, false);
+
+    const representedIds = new Set([
+      ...focusedJson.map((g) => String(g.id)),
+      ...compactJson.map((g) => String(g.id)),
+    ]);
+    assert.equal(representedIds.size, closetGarments.length);
+    for (const g of closetGarments) {
+      assert.ok(representedIds.has(g.id));
+    }
+
+    // 2. Multimodal 504 timeout triggers automatic text-only fallback and emits images -> llm -> fallback
+    const fallbackStages: string[] = [];
+    const fallbackRes = await generateChatReply({
+      valetId: 'chino',
+      history: [],
+      userMessage: 'Check color and proportion on this jacket.',
+      garments: [focusedJacket, closetGarments[1]!],
+      weather,
+      attachedGarmentIds: [focusedJacket.id],
+      focusGarmentIds: [focusedJacket.id],
+      onProgress: (ev) => fallbackStages.push(ev.stage),
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          messages?: Array<{ content?: unknown }>;
+        };
+        const last = body.messages?.[body.messages.length - 1];
+        const hasImage =
+          Array.isArray(last?.content) &&
+          last.content.some(
+            (part) =>
+              typeof part === 'object' &&
+              part !== null &&
+              (part as { type?: unknown }).type === 'image_url'
+          );
+
+        if (hasImage) {
+          return new Response('Gateway Timeout', { status: 504 });
+        }
+
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  content: JSON.stringify({
+                    reply: 'Works well over Wardrobe Piece 1.',
+                    referenced_garment_ids: [focusedJacket.id],
+                    suggested_outfit: null,
+                    avatar_state: 'approved',
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    });
+
+    assert.equal(fallbackRes.meta.fell_back_to_text, true);
+    assert.equal(fallbackRes.meta.image_count, 0);
+    assert.ok(fallbackStages.includes('images'));
+    assert.ok(fallbackStages.includes('llm'));
+    assert.ok(fallbackStages.includes('fallback'));
+
+    // 3. POST /chat/sessions/:id/messages/stream SSE events + reuse_user_message_id retry
+    const sseSessRes = await valetChatRoutes.request('/chat/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        valet_id: 'chino',
+        focus_garment_ids: [focusedJacket.id],
+      }),
+    });
+    assert.equal(sseSessRes.status, 201);
+    const { session: sseSession } = (await sseSessRes.json()) as {
+      session: { id: string };
+    };
+
+    const parseSseBlocks = (raw: string) => {
+      const events: Array<{ event: string; data: unknown }> = [];
+      for (const block of raw.replace(/\r\n/g, '\n').split('\n\n')) {
+        const trimmed = block.trim();
+        if (!trimmed) continue;
+        let eventName = 'message';
+        const dataLines: string[] = [];
+        for (const line of trimmed.split('\n')) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+        if (dataLines.length > 0) {
+          events.push({ event: eventName, data: JSON.parse(dataLines.join('\n')) });
+        }
+      }
+      return events;
+    };
+
+    let mockShouldFailLlm = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('open-meteo.com')) {
+        return new Response('offline', { status: 500 });
+      }
+      if (mockShouldFailLlm) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Model rejected prompt' } }),
+          { status: 400, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  reply: 'Wear it over an ecru shirt and relaxed trousers.',
+                  referenced_garment_ids: [focusedJacket.id],
+                  suggested_outfit: null,
+                  avatar_state: 'approved',
+                  session_title: 'Styling Benzak Jacket',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const streamRes = await valetChatRoutes.request(
+      `/chat/sessions/${sseSession.id}/messages/stream`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          content: 'What else should I wear with this?',
+          valet_id: 'chino',
+          attached_garment_ids: [focusedJacket.id],
+        }),
+      }
+    );
+
+    assert.equal(streamRes.status, 200);
+    assert.ok(
+      streamRes.headers.get('content-type')?.includes('text/event-stream')
+    );
+    assert.equal(streamRes.headers.get('x-accel-buffering'), 'no');
+
+    const streamEvents = parseSseBlocks(await streamRes.text());
+    const statusEvents = streamEvents
+      .filter((e) => e.event === 'status')
+      .map((e) => e.data as ChatProgressEvent);
+    const doneEvent = streamEvents.find((e) => e.event === 'done')?.data as
+      | ChatStreamDonePayload
+      | undefined;
+
+    assert.ok(statusEvents.some((s) => s.stage === 'saving'));
+    assert.ok(statusEvents.some((s) => s.stage === 'weather'));
+    assert.ok(statusEvents.some((s) => s.stage === 'llm'));
+    assert.ok(doneEvent);
+    assert.equal(doneEvent.meta.model, 'gpt-4o-mini');
+    assert.equal(doneEvent.assistant_message.role, 'assistant');
+    assert.equal(getChatSession(sseSession.id)?.title, 'Styling Benzak Jacket');
+
+    // Simulate failed SSE turn then retry using reuse_user_message_id without duplicating the user message
+    const retrySessRes = await valetChatRoutes.request('/chat/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        valet_id: 'chino',
+        focus_garment_ids: [focusedJacket.id],
+      }),
+    });
+    const { session: retrySess } = (await retrySessRes.json()) as {
+      session: { id: string };
+    };
+
+    mockShouldFailLlm = true;
+    const failedStreamRes = await valetChatRoutes.request(
+      `/chat/sessions/${retrySess.id}/messages/stream`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          content: 'Does indigo go with ecru?',
+          valet_id: 'chino',
+          attached_garment_ids: [focusedJacket.id],
+        }),
+      }
+    );
+    assert.equal(failedStreamRes.status, 200);
+    const errEvent = parseSseBlocks(await failedStreamRes.text()).find(
+      (e) => e.event === 'error'
+    )?.data as ChatStreamErrorPayload | undefined;
+    assert.ok(errEvent?.user_message?.id);
+    assert.equal(errEvent.status, 502);
+    assert.equal(errEvent.stage, 'fallback');
+    assert.equal(listChatMessages(retrySess.id).length, 1);
+
+    mockShouldFailLlm = false;
+    const retryStreamRes = await valetChatRoutes.request(
+      `/chat/sessions/${retrySess.id}/messages/stream`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          content: 'Does indigo go with ecru?',
+          valet_id: 'chino',
+          include_photos: false,
+          reuse_user_message_id: errEvent.user_message.id,
+        }),
+      }
+    );
+    assert.equal(retryStreamRes.status, 200);
+    const retryEvents = parseSseBlocks(await retryStreamRes.text());
+    const retryDone = retryEvents.find((e) => e.event === 'done')?.data as
+      | ChatStreamDonePayload
+      | undefined;
+    assert.ok(retryDone);
+    assert.equal(retryDone.user_message.id, errEvent.user_message.id);
+    assert.equal(retryDone.meta.image_count, 0);
+
+    const finalMsgs = listChatMessages(retrySess.id);
+    assert.equal(finalMsgs.length, 2);
+    assert.equal(finalMsgs[0]?.id, errEvent.user_message.id);
+    assert.equal(finalMsgs[1]?.role, 'assistant');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    globalThis.fetch = prevFetch;
+    Object.assign(config, prevLlm);
   }
 });

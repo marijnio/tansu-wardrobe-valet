@@ -162,6 +162,7 @@ export async function callLlmChat(params: {
   timeoutMs?: number;
   maxRetries?: number;
   retryBaseDelayMs?: number;
+  onProgress?: (info: { stage: 'retry'; message: string; detail?: string }) => void;
   fetchImpl?: typeof fetch;
 }): Promise<string> {
   const { provider, model, baseUrl, configured } = getResolvedLlmSettings();
@@ -172,6 +173,11 @@ export async function callLlmChat(params: {
     );
   }
 
+  const startedAt = Date.now();
+  const imageCount = params.messages.reduce(
+    (sum, m) => sum + (m.images?.length ?? 0),
+    0
+  );
   const maxTokens = params.maxTokens ?? 900;
   const temperature = params.temperature ?? 0.6;
   const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -182,7 +188,7 @@ export async function callLlmChat(params: {
   );
   const fetchImpl = params.fetchImpl ?? fetch;
 
-  const deadline = Date.now() + timeoutMs;
+  const deadline = startedAt + timeoutMs;
   const minRemainingForRetryMs = Math.min(5_000, Math.floor(timeoutMs * 0.25));
 
   const geminiOpts =
@@ -311,6 +317,11 @@ export async function callLlmChat(params: {
         console.warn(
           `[tansu-llm] Retryable fetch error (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${error.message}`
         );
+        params.onProgress?.({
+          stage: 'retry',
+          message: `Network hiccup — retrying (attempt ${attempt + 2}/${maxRetries + 1})...`,
+          detail: error.message,
+        });
         await sleep(waitMs);
         continue;
       }
@@ -338,6 +349,11 @@ export async function callLlmChat(params: {
           console.warn(
             `[tansu-llm] Retryable HTTP ${res.status} (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): retrying in ${waitMs}ms`
           );
+          params.onProgress?.({
+            stage: 'retry',
+            message: `Provider returned HTTP ${res.status} — retrying (attempt ${attempt + 2}/${maxRetries + 1})...`,
+            detail: `${provider}/${model}`,
+          });
           await sleep(waitMs);
           continue;
         }
@@ -386,6 +402,11 @@ export async function callLlmChat(params: {
         console.warn(
           `[tansu-llm] Invalid endpoint JSON (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): retrying`
         );
+        params.onProgress?.({
+          stage: 'retry',
+          message: `Invalid endpoint response — retrying (attempt ${attempt + 2}/${maxRetries + 1})...`,
+          detail: `${provider}/${model}`,
+        });
         await sleep(waitMs);
         continue;
       }
@@ -420,6 +441,13 @@ export async function callLlmChat(params: {
         console.warn(
           `[tansu-llm] Empty LLM response (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${emptyErr.message}`
         );
+        params.onProgress?.({
+          stage: 'retry',
+          message: `Model returned an empty response — retrying${
+            truncated ? ' with more output budget' : ''
+          } (attempt ${attempt + 2}/${maxRetries + 1})...`,
+          detail: finishReason ? `finish_reason=${finishReason}` : undefined,
+        });
         await sleep(waitMs);
         continue;
       }
@@ -453,6 +481,13 @@ export async function callLlmChat(params: {
           console.warn(
             `[tansu-llm] Unparseable JSON output (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${jsonErr.message}`
           );
+          params.onProgress?.({
+            stage: 'retry',
+            message: `Incomplete JSON output — retrying${
+              truncated ? ' with more output budget' : ''
+            } (attempt ${attempt + 2}/${maxRetries + 1})...`,
+            detail: finishReason ? `finish_reason=${finishReason}` : undefined,
+          });
           await sleep(waitMs);
           continue;
         }
@@ -460,6 +495,9 @@ export async function callLlmChat(params: {
       }
     }
 
+    console.log(
+      `[tansu-llm] Completed ${provider}/${model} in ${Date.now() - startedAt}ms (attempt=${attempt + 1}/${maxRetries + 1}, images=${imageCount}, finish=${finishReason ?? 'ok'})`
+    );
     return text;
   }
 

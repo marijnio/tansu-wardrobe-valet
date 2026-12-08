@@ -7,6 +7,8 @@ import {
   type AppSettings,
   type AvatarState,
   type ChatMessage,
+  type ChatProgressStage,
+  type ChatReplyMeta,
   type DailyPullResponse,
   type Garment,
   type OutfitRecommendation,
@@ -19,10 +21,17 @@ import {
   LlmError,
   callLlmChat,
   extractJsonObject,
+  getResolvedLlmSettings,
   type LlmImageInput,
 } from './llm.js';
 import { prepareGarmentVisionImage } from './uploads.js';
 import { buildSystemPrompt, getValetById } from './valets.js';
+
+function truncateText(val: string, maxLen: number): string {
+  const cleaned = val.replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
 
 function summarizeInventoryForLlm(garments: Garment[]) {
   return garments.map((g) => ({
@@ -47,6 +56,51 @@ function summarizeInventoryForLlm(garments: Garment[]) {
     is_dust_collector: Boolean(g.is_dust_collector),
     notes: g.notes,
   }));
+}
+
+function summarizeInventoryCompactForLlm(
+  garments: Garment[],
+  excludeIds?: Set<string>
+) {
+  const isLargeCloset = garments.length > 20;
+  return garments
+    .filter((g) => !excludeIds?.has(g.id))
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      ...(g.brand ? { brand: g.brand } : {}),
+      category: g.category,
+      silhouette: g.silhouette,
+      fabric: g.fabric,
+      warmth: g.warmth,
+      ...(g.weather_sensitive ? { weather_sensitive: true } : {}),
+      ...(g.colors.length > 0 ? { colors: g.colors } : {}),
+      ...(!isLargeCloset && g.size ? { size: g.size } : {}),
+      ...(!isLargeCloset && g.purchase_date
+        ? { purchase_date: g.purchase_date }
+        : {}),
+      ...(!isLargeCloset && g.purchase_price !== null
+        ? { purchase_price: g.purchase_price }
+        : {}),
+      ...(!isLargeCloset && g.condition ? { condition: g.condition } : {}),
+      ...(g.description
+        ? {
+            description: isLargeCloset
+              ? truncateText(g.description, 140)
+              : g.description,
+          }
+        : {}),
+      ...(g.laundry_status ? { laundry_status: g.laundry_status } : {}),
+      ...(g.wear_count > 0 ? { wear_count: g.wear_count } : {}),
+      ...(g.days_since_worn !== null && g.days_since_worn !== undefined
+        ? { days_since_worn: g.days_since_worn }
+        : {}),
+      ...(g.is_overworn ? { is_overworn: true } : {}),
+      ...(g.is_dust_collector ? { is_dust_collector: true } : {}),
+      ...(g.notes
+        ? { notes: isLargeCloset ? truncateText(g.notes, 100) : g.notes }
+        : {}),
+    }));
 }
 
 const DailyPullLlmSchema = z.object({
@@ -415,6 +469,13 @@ export async function generateChatReply(params: {
   needsTitle?: boolean;
   attachedGarmentIds?: string[];
   focusGarmentIds?: string[];
+  includePhotos?: boolean;
+  totalTimeoutMs?: number;
+  onProgress?: (event: {
+    stage: ChatProgressStage;
+    message: string;
+    detail?: string;
+  }) => void;
   fetchImpl?: typeof fetch;
 }): Promise<{
   content: string;
@@ -427,7 +488,10 @@ export async function generateChatReply(params: {
   } | null;
   avatarState: AvatarState;
   sessionTitle?: string;
+  meta: ChatReplyMeta;
 }> {
+  const replyStartedAt = Date.now();
+  const totalDeadline = replyStartedAt + (params.totalTimeoutMs ?? 52_000);
   const valet = getValetById(params.valetId);
   const byId = new Map(params.garments.map((g) => [g.id, g]));
 
@@ -445,13 +509,32 @@ export async function generateChatReply(params: {
     if (activeFocusIds.length >= MAX_CHAT_ATTACHED_GARMENTS) break;
   }
   const activeFocusGarments = activeFocusIds.map((id) => byId.get(id)!);
+  const focusIdSet = new Set(activeFocusIds);
 
-  const visionCandidates = activeFocusGarments
-    .filter((g) => Boolean(g.thumb_path || g.image_path))
-    .slice(0, MAX_CHAT_VISION_IMAGES);
-  const visionImages: LlmImageInput[] = (
-    await Promise.all(visionCandidates.map((g) => prepareGarmentVisionImage(g)))
-  ).filter((img): img is NonNullable<typeof img> => Boolean(img));
+  const shouldIncludePhotos = params.includePhotos !== false;
+  const visionCandidates = shouldIncludePhotos
+    ? activeFocusGarments
+        .filter((g) => Boolean(g.thumb_path || g.image_path))
+        .slice(0, MAX_CHAT_VISION_IMAGES)
+    : [];
+
+  let visionImages: LlmImageInput[] = [];
+  let imagesMs = 0;
+  if (visionCandidates.length > 0) {
+    params.onProgress?.({
+      stage: 'images',
+      message: `Preparing ${visionCandidates.length} garment ${
+        visionCandidates.length === 1 ? 'photo' : 'photos'
+      }...`,
+    });
+    const imgStart = Date.now();
+    visionImages = (
+      await Promise.all(
+        visionCandidates.map((g) => prepareGarmentVisionImage(g))
+      )
+    ).filter((img): img is NonNullable<typeof img> => Boolean(img));
+    imagesMs = Date.now() - imgStart;
+  }
 
   const titleFieldInstruction = params.needsTitle
     ? `,\n  "session_title": "Concise 2-5 word topic title in sentence case summarizing the user's question and incorporating focused piece name(s) concisely when relevant (plain text, no quotes, do not include your own name, e.g. 'Styling Olive Chore Coat' or 'Shoes for Navy Overshirt')"`
@@ -472,28 +555,34 @@ export async function generateChatReply(params: {
 - If garment photos are attached on the user message, examine visual details (color tone, pattern, cut, collar/hem, drape, shoe profile) alongside the logged metadata.`
       : '';
 
+  const compactInventory = summarizeInventoryCompactForLlm(
+    params.garments,
+    focusIdSet
+  );
+
   const systemPrompt = buildSystemPrompt(
     valet.id,
     `TASK: Have a natural, open, in-character conversation with the user.
 Answer whatever they actually asked — whether it's about specific selected garments, their wardrobe, style in general, or a completely unrelated topic:
-- If they ask a casual, off-topic, or general question (not about their closet): answer it directly in character without forcing a tie-in to clothing or mentioning items from CURRENT_INVENTORY, leave referenced_garment_ids as [], and set suggested_outfit to null.${focusedRules}
-- If they ask what to add, how to expand their wardrobe, or what gaps they have: analyze CURRENT_INVENTORY (categories, silhouettes, fabrics, warmth/season coverage, color palette, formality range) and suggest 2–4 concrete, versatile additions (silhouette, fabric, color) explaining what existing pieces each one pairs with. Mention real overlap honestly, but actually answer the expansion question rather than refusing it.
+- FOCUSED_GARMENTS and CURRENT_INVENTORY together represent the user's owned wardrobe (any garment ID from either block is valid in referenced_garment_ids and suggested_outfit).
+- If they ask a casual, off-topic, or general question (not about their closet): answer it directly in character without forcing a tie-in to clothing or mentioning owned items, leave referenced_garment_ids as [], and set suggested_outfit to null.${focusedRules}
+- If they ask what to add, how to expand their wardrobe, or what gaps they have: analyze their owned inventory (categories, silhouettes, fabrics, warmth/season coverage, color palette, formality range) and suggest 2–4 concrete, versatile additions (silhouette, fabric, color) explaining what existing pieces each one pairs with. Mention real overlap honestly, but actually answer the expansion question rather than refusing it.
 - If they ask general styling, layering, fabric care, color-pairing, or capsule-planning questions: answer directly and thoughtfully, referencing their actual pieces only when genuinely helpful.
-- If they ask what to wear today / for an occasion / in current weather: build outfits exclusively from clean items in CURRENT_INVENTORY and factor in CURRENT_WEATHER.
-- Only include IDs in referenced_garment_ids for owned items from CURRENT_INVENTORY that you actually mention by name (leave [] if none are specifically referenced).
-- Populate suggested_outfit ONLY when recommending a concrete, wearable outfit of 2 or more owned items from CURRENT_INVENTORY (preferring clean items). Set suggested_outfit to null for care questions, abstract advice, or off-topic chat.
+- If they ask what to wear today / for an occasion / in current weather: build outfits exclusively from clean owned items and factor in CURRENT_WEATHER.
+- Only include IDs in referenced_garment_ids for owned items from FOCUSED_GARMENTS or CURRENT_INVENTORY that you actually mention by name (leave [] if none are specifically referenced).
+- Populate suggested_outfit ONLY when recommending a concrete, wearable outfit of 2 or more owned items from FOCUSED_GARMENTS / CURRENT_INVENTORY (preferring clean items). Set suggested_outfit to null for care questions, abstract advice, or off-topic chat.
 
 Output strictly valid JSON:
 {
   "reply": "In-character response tailored to the question. Keep quick answers brief (2-4 sentences); use concise short paragraphs or simple '-' bullet points when recommending multiple wardrobe additions, styling combinations, gap analyses, or multi-step advice.",
-  "referenced_garment_ids": ["exact-uuids-from-CURRENT_INVENTORY-you-mentioned"],
+  "referenced_garment_ids": ["exact-uuids-from-FOCUSED_GARMENTS-or-CURRENT_INVENTORY-you-mentioned"],
   "suggested_outfit": null,
   "avatar_state": "default | weather_rain | laundry_alert | approved | judging"${titleFieldInstruction}
 }
 When suggested_outfit is non-null, use: { "title": "Short 2-4 word look title", "occasion": "Everyday or asked occasion", "garment_ids": ["exact-uuid-1", "exact-uuid-2", ...], "briefing": "Optional 1-sentence summary" }.
 CURRENT_WEATHER (reference only when relevant): ${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit}, ${params.weather.condition}, rainy=${params.weather.is_rainy}.${focusedSection}
 CURRENT_INVENTORY:
-${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
+${JSON.stringify(compactInventory)}`
   );
 
   const recentHistory = params.history.slice(-10).map((m) => {
@@ -516,8 +605,24 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
     };
   });
 
+  const llm = getResolvedLlmSettings();
+  let fellBackToText = false;
   let raw: string;
+
   if (visionImages.length > 0) {
+    params.onProgress?.({
+      stage: 'llm',
+      message: `Asking ${valet.name} via ${llm.model} (with ${
+        visionImages.length
+      } ${visionImages.length === 1 ? 'photo' : 'photos'})...`,
+      detail: `${params.garments.length} closet pieces · ${llm.provider}`,
+    });
+
+    const visionTimeoutMs = Math.max(
+      10_000,
+      Math.min(32_000, Math.floor((totalDeadline - Date.now()) * 0.6))
+    );
+
     try {
       raw = await callLlmChat({
         systemPrompt,
@@ -531,16 +636,39 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
         ],
         jsonMode: true,
         maxTokens: 1200,
+        timeoutMs: visionTimeoutMs,
+        maxRetries: 1,
+        onProgress: params.onProgress,
         fetchImpl: params.fetchImpl,
       });
     } catch (err) {
       if (err instanceof LlmError && err.status === 503) {
         throw err;
       }
+      const remainingMs = totalDeadline - Date.now();
+      if (remainingMs < 8_000) {
+        throw err;
+      }
+
+      fellBackToText = true;
+      const isTimeout = err instanceof LlmError && err.status === 504;
+      const fallbackMessage = isTimeout
+        ? `Photo request took too long (${Math.round(
+            visionTimeoutMs / 1000
+          )}s) — retrying with garment details only...`
+        : 'Model rejected photos — retrying with garment details only...';
+
       console.warn(
-        '[valetBrain] Multimodal chat request failed; retrying text-only:',
-        err instanceof Error ? err.message : err
+        `[valetBrain] Multimodal chat request failed (${
+          err instanceof Error ? err.message : err
+        }); retrying text-only with ${remainingMs}ms remaining`
       );
+      params.onProgress?.({
+        stage: 'fallback',
+        message: fallbackMessage,
+        detail: err instanceof Error ? err.message : undefined,
+      });
+
       raw = await callLlmChat({
         systemPrompt,
         messages: [
@@ -549,10 +677,19 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
         ],
         jsonMode: true,
         maxTokens: 1200,
+        timeoutMs: Math.min(35_000, remainingMs),
+        maxRetries: 1,
+        onProgress: params.onProgress,
         fetchImpl: params.fetchImpl,
       });
     }
   } else {
+    params.onProgress?.({
+      stage: 'llm',
+      message: `Asking ${valet.name} via ${llm.model}...`,
+      detail: `${params.garments.length} closet pieces · ${llm.provider}`,
+    });
+
     raw = await callLlmChat({
       systemPrompt,
       messages: [
@@ -561,6 +698,8 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
       ],
       jsonMode: true,
       maxTokens: 1200,
+      timeoutMs: Math.max(10_000, Math.min(45_000, totalDeadline - Date.now())),
+      onProgress: params.onProgress,
       fetchImpl: params.fetchImpl,
     });
   }
@@ -603,11 +742,25 @@ ${JSON.stringify(summarizeInventoryForLlm(params.garments))}`
     }
   }
 
+  const meta: ChatReplyMeta = {
+    elapsed_ms: Date.now() - replyStartedAt,
+    provider: llm.provider,
+    model: llm.model,
+    image_count: fellBackToText ? 0 : visionImages.length,
+    fell_back_to_text: fellBackToText,
+    inventory_count: params.garments.length,
+  };
+
+  console.log(
+    `[tansu-chat] valet=${valet.id} model=${llm.provider}/${llm.model} total=${meta.elapsed_ms}ms images=${imagesMs}ms(${visionImages.length}) fallback=${fellBackToText} closet=${params.garments.length} focused=${activeFocusGarments.length} promptChars=${systemPrompt.length}`
+  );
+
   return {
     content: parsed.reply,
     referencedGarmentIds: validRefs,
     suggestedOutfit,
     avatarState: parsed.avatar_state,
     sessionTitle: parsed.session_title,
+    meta,
   };
 }

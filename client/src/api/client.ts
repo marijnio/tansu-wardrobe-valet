@@ -6,7 +6,11 @@ import type {
   BulkUpdateGarmentsResponse,
   CareSummary,
   ChatMessage,
+  ChatProgressEvent,
+  ChatReplyMeta,
   ChatSession,
+  ChatStreamDonePayload,
+  ChatStreamErrorPayload,
   CreateGarmentInput,
   DailyPullResponse,
   DraftGarmentDescriptionRequest,
@@ -49,7 +53,41 @@ export class ApiError extends Error {
   }
 }
 
+export class ChatStreamError extends ApiError {
+  stage?: string;
+  elapsedMs?: number;
+  provider?: string;
+  model?: string;
+  usedImages?: boolean;
+  userMessage?: ChatMessage;
+  isProxyTimeout?: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    extra?: {
+      stage?: string;
+      elapsedMs?: number;
+      provider?: string;
+      model?: string;
+      usedImages?: boolean;
+      userMessage?: ChatMessage;
+      isProxyTimeout?: boolean;
+    }
+  ) {
+    super(message, status);
+    this.stage = extra?.stage;
+    this.elapsedMs = extra?.elapsedMs;
+    this.provider = extra?.provider;
+    this.model = extra?.model;
+    this.usedImages = extra?.usedImages;
+    this.userMessage = extra?.userMessage;
+    this.isProxyTimeout = extra?.isProxyTimeout;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const startedAt = Date.now();
   const res = await fetch(path, {
     credentials: 'same-origin',
     ...init,
@@ -62,6 +100,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
+    const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     let msg = `Request failed (${res.status})`;
     let code: string | undefined;
     let canPasteText: boolean | undefined;
@@ -85,9 +124,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (!parsedJson) {
       if (res.status === 502) {
-        msg = 'Bad gateway (502) — check reverse proxy or retry';
+        msg = `Bad gateway (502) after ${elapsedSec}s — check reverse proxy or retry`;
       } else if (res.status === 504) {
-        msg = 'Gateway timeout (504) — request took too long, retry';
+        msg = `Gateway timeout (504) after ${elapsedSec}s — reverse proxy closed the connection before the server finished. Retry or check server logs.`;
       }
     }
     throw new ApiError(msg, res.status, { code, canPasteText });
@@ -375,6 +414,7 @@ export const api = {
       session?: ChatSession;
       user_message: ChatMessage;
       assistant_message: ChatMessage;
+      meta?: ChatReplyMeta;
     }>(`/api/chat/sessions/${sessionId}/messages`, {
       method: 'POST',
       body: JSON.stringify({
@@ -385,6 +425,179 @@ export const api = {
           : {}),
       }),
     }),
+
+  sendChatMessageStream: async (
+    sessionId: string,
+    body: {
+      content: string;
+      valetId?: string;
+      attachedGarmentIds?: string[];
+      includePhotos?: boolean;
+      reuseUserMessageId?: string;
+    },
+    options?: {
+      signal?: AbortSignal;
+      onStatus?: (event: ChatProgressEvent) => void;
+      onPing?: (event: { elapsed_ms: number }) => void;
+    }
+  ): Promise<ChatStreamDonePayload> => {
+    const startedAt = Date.now();
+    const res = await fetch(`/api/chat/sessions/${sessionId}/messages/stream`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({
+        content: body.content,
+        valet_id: body.valetId,
+        ...(body.attachedGarmentIds && body.attachedGarmentIds.length > 0
+          ? { attached_garment_ids: body.attachedGarmentIds }
+          : {}),
+        ...(body.includePhotos !== undefined
+          ? { include_photos: body.includePhotos }
+          : {}),
+        ...(body.reuseUserMessageId
+          ? { reuse_user_message_id: body.reuseUserMessageId }
+          : {}),
+      }),
+      signal: options?.signal,
+    });
+
+    if (!res.ok) {
+      const elapsedMs = Date.now() - startedAt;
+      const elapsedSec = Math.max(1, Math.round(elapsedMs / 1000));
+      let msg = `Request failed (${res.status})`;
+      const rawBody = await res.text().catch(() => '');
+      let parsedJson = false;
+      if (rawBody) {
+        try {
+          const errBody = JSON.parse(rawBody) as {
+            error?: string;
+            message?: string;
+          };
+          parsedJson = true;
+          msg = errBody.error || errBody.message || msg;
+        } catch {
+          // Non-JSON proxy error page
+        }
+      }
+      if (!parsedJson) {
+        if (res.status === 502) {
+          msg = `Bad gateway (502) after ${elapsedSec}s — check reverse proxy or retry`;
+        } else if (res.status === 504) {
+          msg = `Gateway timeout (504) after ${elapsedSec}s — reverse proxy closed the connection before the server finished.`;
+        }
+      }
+      throw new ChatStreamError(msg, res.status, {
+        elapsedMs,
+        isProxyTimeout: res.status === 504,
+      });
+    }
+
+    if (!res.body) {
+      throw new ChatStreamError('Streaming response body unavailable', 502, {
+        elapsedMs: Date.now() - startedAt,
+      });
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let donePayload: ChatStreamDonePayload | null = null;
+
+    const processEventBlock = (block: string) => {
+      const lines = block.split('\n');
+      let eventName = 'message';
+      const dataLines: string[] = [];
+
+      for (const line of lines) {
+        if (!line || line.startsWith(':')) continue;
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+
+      if (dataLines.length === 0) return;
+      const rawData = dataLines.join('\n');
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawData);
+      } catch {
+        return;
+      }
+
+      if (eventName === 'status') {
+        options?.onStatus?.(parsed as ChatProgressEvent);
+      } else if (eventName === 'ping') {
+        options?.onPing?.(parsed as { elapsed_ms: number });
+      } else if (eventName === 'done') {
+        donePayload = parsed as ChatStreamDonePayload;
+      } else if (eventName === 'error') {
+        const errData = parsed as ChatStreamErrorPayload;
+        throw new ChatStreamError(
+          errData.error || 'Failed to generate reply',
+          errData.status || 500,
+          {
+            stage: errData.stage,
+            elapsedMs: errData.elapsed_ms,
+            provider: errData.provider,
+            model: errData.model,
+            usedImages: errData.used_images,
+            userMessage: errData.user_message,
+            isProxyTimeout: errData.status === 504,
+          }
+        );
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+        let sepIndex = buffer.indexOf('\n\n');
+        while (sepIndex !== -1) {
+          const block = buffer.slice(0, sepIndex);
+          buffer = buffer.slice(sepIndex + 2);
+          processEventBlock(block);
+          sepIndex = buffer.indexOf('\n\n');
+        }
+      }
+
+      const trailing = buffer.replace(/\r\n/g, '\n').trim();
+      if (trailing) {
+        processEventBlock(trailing);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!donePayload) {
+      const elapsedMs = Date.now() - startedAt;
+      throw new ChatStreamError(
+        `Connection closed after ${Math.max(
+          1,
+          Math.round(elapsedMs / 1000)
+        )}s before receiving a reply.`,
+        504,
+        {
+          elapsedMs,
+          isProxyTimeout: elapsedMs >= 15_000,
+        }
+      );
+    }
+
+    return donePayload;
+  },
 
   generatePacking: (body: PackingRequest) =>
     request<PackingResponse>('/api/valet/packing', {
