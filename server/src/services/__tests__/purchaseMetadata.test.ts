@@ -10,8 +10,8 @@ import {
   OptionalPurchaseDateSchema,
   OptionalPurchasePriceSchema,
   UpdateGarmentSchema,
-  computeCostPerWear,
   sortGarments,
+  type WardrobeImportRequest,
 } from '@tansu/shared';
 
 test('OptionalPurchaseDateSchema validates calendar dates and normalizes empty strings', () => {
@@ -91,60 +91,46 @@ test('CreateGarmentSchema, UpdateGarmentSchema, and BackupGarmentSchema preserve
   assert.equal(clearedPatch.condition, null);
 });
 
-test('computeCostPerWear computes rounded cost per wear and handles zero/null gracefully', () => {
-  assert.equal(computeCostPerWear(null, 5), null);
-  assert.equal(computeCostPerWear(undefined, 5), null);
-  assert.equal(computeCostPerWear(120, 0), null);
-  assert.equal(computeCostPerWear(0, 4), 0);
-  assert.equal(computeCostPerWear(100, 3), 33.33);
-  assert.equal(computeCostPerWear(120, 8), 15);
-});
-
-test('sortGarments handles all 7 sort modes including null-last and 0-wear CPW rules', () => {
+test('sortGarments handles all 5 sort modes including null-last purchase date and price rules', () => {
   const items = [
     {
       id: 'undated-unpriced',
       created_at: '2026-01-01T00:00:00Z',
       purchase_date: null,
       purchase_price: null,
-      wear_count: 10,
     },
     {
       id: 'old-cheap',
       created_at: '2026-01-02T00:00:00Z',
       purchase_date: '2024-03-10',
       purchase_price: 40,
-      wear_count: 8, // CPW 5
     },
     {
-      id: 'new-unworn-expensive',
+      id: 'new-expensive',
       created_at: '2026-01-03T00:00:00Z',
       purchase_date: '2026-05-01',
       purchase_price: 200,
-      wear_count: 0, // effective CPW 200 (0 wears)
     },
     {
-      id: 'mid-one-wear-same-eff',
+      id: 'mid-tied-expensive',
       created_at: '2026-01-04T00:00:00Z',
       purchase_date: '2025-07-15',
       purchase_price: 200,
-      wear_count: 1, // CPW 200 (1 wear)
     },
     {
-      id: 'unworn-moderate',
+      id: 'free-gift',
       created_at: '2026-01-05T00:00:00Z',
       purchase_date: null,
-      purchase_price: 80,
-      wear_count: 0, // effective CPW 80 (0 wears)
+      purchase_price: 0,
     },
   ];
 
   assert.deepEqual(
     sortGarments(items, 'created_desc').map((i) => i.id),
     [
-      'unworn-moderate',
-      'mid-one-wear-same-eff',
-      'new-unworn-expensive',
+      'free-gift',
+      'mid-tied-expensive',
+      'new-expensive',
       'old-cheap',
       'undated-unpriced',
     ]
@@ -154,10 +140,10 @@ test('sortGarments handles all 7 sort modes including null-last and 0-wear CPW r
   assert.deepEqual(
     sortGarments(items, 'purchase_date_desc').map((i) => i.id),
     [
-      'new-unworn-expensive',
-      'mid-one-wear-same-eff',
+      'new-expensive',
+      'mid-tied-expensive',
       'old-cheap',
-      'unworn-moderate',
+      'free-gift',
       'undated-unpriced',
     ]
   );
@@ -167,55 +153,33 @@ test('sortGarments handles all 7 sort modes including null-last and 0-wear CPW r
     sortGarments(items, 'purchase_date_asc').map((i) => i.id),
     [
       'old-cheap',
-      'mid-one-wear-same-eff',
-      'new-unworn-expensive',
-      'unworn-moderate',
+      'mid-tied-expensive',
+      'new-expensive',
+      'free-gift',
       'undated-unpriced',
     ]
   );
 
+  // Price high to low: priced items highest first (ties broken by created_desc), unpriced last
   assert.deepEqual(
-    sortGarments(items, 'wears_desc').map((i) => i.id),
+    sortGarments(items, 'price_desc').map((i) => i.id),
     [
-      'undated-unpriced',
+      'mid-tied-expensive',
+      'new-expensive',
       'old-cheap',
-      'mid-one-wear-same-eff',
-      'unworn-moderate',
-      'new-unworn-expensive',
-    ]
-  );
-
-  assert.deepEqual(
-    sortGarments(items, 'wears_asc').map((i) => i.id),
-    [
-      'unworn-moderate',
-      'new-unworn-expensive',
-      'mid-one-wear-same-eff',
-      'old-cheap',
+      'free-gift',
       'undated-unpriced',
     ]
   );
 
-  // CPW highest: 0-wear ties rank before >=1-wear ties; unpriced last
+  // Price low to high: 0 ranks first among priced items, ties broken by created_desc, unpriced last
   assert.deepEqual(
-    sortGarments(items, 'cpw_desc').map((i) => i.id),
+    sortGarments(items, 'price_asc').map((i) => i.id),
     [
-      'new-unworn-expensive',
-      'mid-one-wear-same-eff',
-      'unworn-moderate',
+      'free-gift',
       'old-cheap',
-      'undated-unpriced',
-    ]
-  );
-
-  // CPW lowest: worn items ascending (5 then 200), then unworn priced items ascending (80 then 200), then unpriced
-  assert.deepEqual(
-    sortGarments(items, 'cpw_asc').map((i) => i.id),
-    [
-      'old-cheap',
-      'mid-one-wear-same-eff',
-      'unworn-moderate',
-      'new-unworn-expensive',
+      'mid-tied-expensive',
+      'new-expensive',
       'undated-unpriced',
     ]
   );
@@ -259,8 +223,7 @@ test('SQLite CRUD, clearing fields to null, currency setting, and backup round-t
       purchase_date: '2025-09-18',
       purchase_price: 185,
       condition: 'very_good',
-      max_wears_before_wash: 12,
-      laundry_status: 'clean',
+      care_status: 'ready',
       notes: null,
       description: null,
     });
@@ -269,6 +232,7 @@ test('SQLite CRUD, clearing fields to null, currency setting, and backup round-t
     assert.equal(created.purchase_date, '2025-09-18');
     assert.equal(created.purchase_price, 185);
     assert.equal(created.condition, 'very_good');
+    assert.equal(created.care_status, 'ready');
 
     const freeItem = createGarment({
       name: 'Gift Scarf',
@@ -280,8 +244,7 @@ test('SQLite CRUD, clearing fields to null, currency setting, and backup round-t
       weather_sensitive: false,
       colors: ['navy'],
       purchase_price: 0,
-      max_wears_before_wash: 20,
-      laundry_status: 'clean',
+      care_status: 'ready',
     });
     assert.equal(freeItem.purchase_price, 0);
 
@@ -326,11 +289,11 @@ test('SQLite CRUD, clearing fields to null, currency setting, and backup round-t
             wear_count: 2,
             wears_since_wash: 0,
             max_wears_before_wash: 2,
-            laundry_status: 'clean',
+            laundry_status: 'needs_wash',
             archived: false,
           },
         ],
-      },
+      } as unknown as WardrobeImportRequest['backup'],
     });
     assert.equal(importRes.imported_garments, 3);
 
@@ -340,6 +303,7 @@ test('SQLite CRUD, clearing fields to null, currency setting, and backup round-t
     assert.equal(restoredCoat.purchase_date, '2025-09-18');
     assert.equal(restoredCoat.purchase_price, 185);
     assert.equal(restoredCoat.condition, 'very_good');
+    assert.equal(restoredCoat.care_status, 'ready');
 
     const restoredLegacy = getGarmentById('legacy-backup-item');
     assert.ok(restoredLegacy);
@@ -347,6 +311,7 @@ test('SQLite CRUD, clearing fields to null, currency setting, and backup round-t
     assert.equal(restoredLegacy.purchase_date, null);
     assert.equal(restoredLegacy.purchase_price, null);
     assert.equal(restoredLegacy.condition, null);
+    assert.equal(restoredLegacy.care_status, 'in_laundry');
 
     assert.equal(listGarments().length, 3);
   } finally {

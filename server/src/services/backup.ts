@@ -4,20 +4,16 @@ import {
   WARDROBE_BACKUP_FORMAT,
   WARDROBE_BACKUP_VERSION,
   getCategoryLabel,
+  normalizeCareStatus,
   normalizeGarmentCategory,
   type BackupGarment,
+  type GarmentCareStatus,
   type WardrobeBackup,
   type WardrobeImportRequest,
   type WardrobeImportResult,
 } from '@tansu/shared';
 import { getDb } from '../db/index.js';
-import {
-  getSettings,
-  listAllOutfitLogsForBackup,
-  listGarments,
-  listOutfitLogIds,
-  updateSettings,
-} from '../db/repositories.js';
+import { getSettings, listGarments, updateSettings } from '../db/repositories.js';
 import {
   readGarmentImageForBackup,
   removeGarmentImages,
@@ -29,7 +25,6 @@ export function exportWardrobeBackup(options?: {
 }): WardrobeBackup {
   const includePhotos = options?.includePhotos ?? true;
   const garments = listGarments({ includeArchived: true });
-  const outfitLogs = listAllOutfitLogsForBackup();
 
   const backupGarments: BackupGarment[] = garments.map((g) => ({
     id: g.id,
@@ -46,12 +41,7 @@ export function exportWardrobeBackup(options?: {
     purchase_date: g.purchase_date,
     purchase_price: g.purchase_price,
     condition: g.condition,
-    wear_count: g.wear_count,
-    wears_since_wash: g.wears_since_wash,
-    max_wears_before_wash: g.max_wears_before_wash,
-    laundry_status: g.laundry_status,
-    last_worn_at: g.last_worn_at,
-    last_washed_at: g.last_washed_at,
+    care_status: g.care_status,
     notes: g.notes,
     description: g.description,
     archived: g.archived,
@@ -68,7 +58,6 @@ export function exportWardrobeBackup(options?: {
     exported_at: new Date().toISOString(),
     includes_photos: includePhotos,
     garments: backupGarments,
-    outfit_logs: outfitLogs,
   };
 }
 
@@ -89,12 +78,7 @@ interface PreparedGarment {
   condition: BackupGarment['condition'];
   image_path: string | null;
   thumb_path: string | null;
-  wear_count: number;
-  wears_since_wash: number | null;
-  max_wears_before_wash: number;
-  laundry_status: BackupGarment['laundry_status'];
-  last_worn_at: string | null;
-  last_washed_at: string | null;
+  care_status: GarmentCareStatus;
   notes: string | null;
   description: string | null;
   archived: boolean;
@@ -110,13 +94,9 @@ export async function importWardrobeBackup(
   const incomingGarments = isFullBackup
     ? (request.backup as WardrobeBackup).garments
     : (request.backup as BackupGarment[]);
-  const incomingLogs = isFullBackup
-    ? (request.backup as WardrobeBackup).outfit_logs
-    : [];
 
   const existingGarments = listGarments({ includeArchived: true });
   const existingGarmentIds = new Set(existingGarments.map((g) => g.id));
-  const existingLogIds = listOutfitLogIds();
 
   const seenIncomingGarmentIds = new Set<string>();
   let skippedGarments = 0;
@@ -193,12 +173,7 @@ export async function importWardrobeBackup(
       condition,
       image_path: imagePath,
       thumb_path: thumbPath,
-      wear_count: g.wear_count,
-      wears_since_wash: g.wears_since_wash,
-      max_wears_before_wash: g.max_wears_before_wash,
-      laundry_status: g.laundry_status,
-      last_worn_at: g.last_worn_at ?? null,
-      last_washed_at: g.last_washed_at ?? null,
+      care_status: normalizeCareStatus(g.care_status, g.laundry_status),
       notes,
       description,
       archived: g.archived,
@@ -208,15 +183,23 @@ export async function importWardrobeBackup(
   }
 
   const db = getDb();
-  let importedOutfitLogs = 0;
-  let skippedOutfitLogs = 0;
 
   db.exec('BEGIN');
   try {
     if (mode === 'replace') {
+      const legacyTables = db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('outfit_log_items', 'outfit_logs')"
+        )
+        .all() as Array<{ name: string }>;
+      const legacySet = new Set(legacyTables.map((t) => t.name));
+      if (legacySet.has('outfit_log_items')) {
+        db.exec('DELETE FROM outfit_log_items;');
+      }
+      if (legacySet.has('outfit_logs')) {
+        db.exec('DELETE FROM outfit_logs;');
+      }
       db.exec(`
-        DELETE FROM outfit_log_items;
-        DELETE FROM outfit_logs;
         DELETE FROM garments;
         DELETE FROM daily_pulls;
       `);
@@ -226,10 +209,9 @@ export async function importWardrobeBackup(
       `INSERT INTO garments (
         id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
         colors, size, store_url, purchase_date, purchase_price, condition,
-        image_path, thumb_path, wear_count, wears_since_wash,
-        max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-        notes, description, archived, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        image_path, thumb_path, care_status, notes, description, archived,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const g of preparedGarments) {
@@ -250,70 +232,13 @@ export async function importWardrobeBackup(
         g.condition ?? null,
         g.image_path,
         g.thumb_path,
-        g.wear_count,
-        g.wears_since_wash,
-        g.max_wears_before_wash,
-        g.laundry_status,
-        g.last_worn_at,
-        g.last_washed_at,
+        g.care_status,
         g.notes,
         g.description,
         g.archived ? 1 : 0,
         g.created_at,
         g.updated_at
       );
-    }
-
-    const validGarmentIds = new Set<string>(
-      mode === 'replace' ? [] : existingGarmentIds
-    );
-    for (const g of preparedGarments) {
-      validGarmentIds.add(g.id);
-    }
-
-    const seenIncomingLogIds = new Set<string>();
-    const insertLogStmt = db.prepare(
-      `INSERT INTO outfit_logs (
-        id, worn_at, valet_id, occasion, briefing, weather_snapshot, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-    const insertLogItemStmt = db.prepare(
-      'INSERT INTO outfit_log_items (outfit_log_id, garment_id) VALUES (?, ?)'
-    );
-
-    for (const log of incomingLogs) {
-      if (log.id) {
-        if (seenIncomingLogIds.has(log.id)) {
-          skippedOutfitLogs += 1;
-          continue;
-        }
-        seenIncomingLogIds.add(log.id);
-
-        if (mode === 'merge' && existingLogIds.has(log.id)) {
-          skippedOutfitLogs += 1;
-          continue;
-        }
-      }
-
-      const logId = log.id ?? crypto.randomUUID();
-      const createdAt = log.created_at ?? log.worn_at ?? now;
-      insertLogStmt.run(
-        logId,
-        log.worn_at,
-        log.valet_id,
-        log.occasion,
-        log.briefing ?? null,
-        log.weather_snapshot ? JSON.stringify(log.weather_snapshot) : null,
-        createdAt
-      );
-
-      const uniqueGarmentIds = Array.from(new Set(log.garment_ids)).filter(
-        (gid) => validGarmentIds.has(gid)
-      );
-      for (const gid of uniqueGarmentIds) {
-        insertLogItemStmt.run(logId, gid);
-      }
-      importedOutfitLogs += 1;
     }
 
     db.exec('DELETE FROM daily_pulls');
@@ -361,8 +286,6 @@ export async function importWardrobeBackup(
     skipped_garments: skippedGarments,
     restored_photos: restoredPhotos,
     failed_photos: failedPhotos,
-    imported_outfit_logs: importedOutfitLogs,
-    skipped_outfit_logs: skippedOutfitLogs,
     total_garments: listGarments().length,
   };
 }

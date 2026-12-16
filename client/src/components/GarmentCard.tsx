@@ -1,8 +1,7 @@
 import React from 'react';
 import {
   Droplets,
-  AlertTriangle,
-  Clock,
+  Wind,
   CloudRain,
   Pencil,
   Check,
@@ -10,12 +9,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  computeCostPerWear,
   getCategoryLabel,
   getConditionLabel,
   type CurrencyCode,
   type CustomCategory,
   type Garment,
+  type GarmentCareStatus,
 } from '@tansu/shared';
 import {
   capitalize,
@@ -28,10 +27,10 @@ import {
 
 interface GarmentCardProps {
   garment: Garment;
-  onToggleLaundry: (garment: Garment) => void;
+  onChangeCareStatus: (garment: Garment, nextStatus: GarmentCareStatus) => void;
   onEdit: (garment: Garment) => void;
   onAskValet?: (garment: Garment) => void;
-  togglingLaundry?: boolean;
+  updatingCareStatus?: boolean;
   customCategories?: CustomCategory[];
   hideCategoryBadge?: boolean;
   currency?: CurrencyCode;
@@ -42,10 +41,10 @@ interface GarmentCardProps {
 
 export function GarmentCard({
   garment,
-  onToggleLaundry,
+  onChangeCareStatus,
   onEdit,
   onAskValet,
-  togglingLaundry = false,
+  updatingCareStatus = false,
   customCategories,
   hideCategoryBadge = false,
   currency = 'EUR',
@@ -53,13 +52,13 @@ export function GarmentCard({
   selected = false,
   onToggleSelect,
 }: GarmentCardProps) {
-  const isWash = garment.laundry_status === 'needs_wash';
+  const isInLaundry = garment.care_status === 'in_laundry';
+  const needsRefresh = garment.care_status === 'needs_refresh';
   const storeLink = parseSafeStoreLink(garment.store_url);
   const categoryLabel = getCategoryLabel(garment.category, customCategories);
   const conditionLabel = getConditionLabel(garment.condition);
   const boughtShort = formatPurchaseDateShort(garment.purchase_date);
   const boughtFull = formatPurchaseDateFull(garment.purchase_date);
-  const cpw = computeCostPerWear(garment.purchase_price, garment.wear_count);
   const primarySwatch = garment.colors[0]
     ? swatchHex(garment.colors[0])
     : '#EAE8E1';
@@ -136,24 +135,14 @@ export function GarmentCard({
 
           {/* Status badges */}
           <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-            {isWash && (
+            {isInLaundry && (
               <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] inline-flex items-center gap-1 font-medium">
-                <Droplets size={11} /> Needs wash
+                <Droplets size={11} /> In laundry
               </span>
             )}
-            {garment.laundry_status === 'clean' && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-white/95 border border-[var(--border)] text-[var(--ink)] inline-flex items-center gap-1 font-medium">
-                <Check size={11} /> Clean
-              </span>
-            )}
-            {garment.is_overworn && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--ink)] text-white inline-flex items-center gap-1 font-medium">
-                <AlertTriangle size={11} /> Rest
-              </span>
-            )}
-            {garment.is_dust_collector && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-white/95 border border-[var(--border)] text-[var(--ink)] inline-flex items-center gap-1 font-medium">
-                <Clock size={11} /> Unworn
+            {needsRefresh && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 inline-flex items-center gap-1 font-medium">
+                <Wind size={11} /> Needs refreshing
               </span>
             )}
           </div>
@@ -229,28 +218,12 @@ export function GarmentCard({
                 Size {garment.size}
               </span>
             )}
-            {garment.wear_count > 0 && (
-              <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-[var(--ink)]">
-                {garment.wear_count} {garment.wear_count === 1 ? 'wear' : 'wears'}
-              </span>
-            )}
-            {garment.wears_since_wash !== null && (
-              <span className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted">
-                Cycle {garment.wears_since_wash}/{garment.max_wears_before_wash}
-              </span>
-            )}
             {garment.purchase_price !== null && (
               <span
                 className="tabular-nums px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] text-muted"
-                title={
-                  cpw !== null
-                    ? `Paid ${formatPrice(garment.purchase_price, currency)} · ${garment.wear_count} wears`
-                    : `Purchase price ${formatPrice(garment.purchase_price, currency)} · Not worn yet`
-                }
+                title={`Purchase price ${formatPrice(garment.purchase_price, currency)}`}
               >
-                {cpw !== null
-                  ? `${formatPrice(cpw, currency)}/wear`
-                  : formatPrice(garment.purchase_price, currency)}
+                {formatPrice(garment.purchase_price, currency)}
               </span>
             )}
             {conditionLabel && (
@@ -285,25 +258,16 @@ export function GarmentCard({
         </div>
       </div>
 
-      <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2 min-h-[45px]">
+      <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 min-h-[45px]">
         <span
           className="text-xs text-muted truncate tabular-nums"
           title={boughtFull ? `Bought ${boughtFull}` : undefined}
         >
-          {garment.days_since_worn !== null && garment.days_since_worn !== undefined
-            ? garment.days_since_worn === 0
-              ? 'Worn today'
-              : `Worn ${garment.days_since_worn}d ago`
-            : ''}
-          {boughtShort
-            ? garment.days_since_worn !== null && garment.days_since_worn !== undefined
-              ? ` · Bought ${boughtShort}`
-              : `Bought ${boughtShort}`
-            : ''}
+          {boughtShort ? `Bought ${boughtShort}` : ''}
         </span>
 
         {!selectionMode && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
             {onAskValet && (
               <button
                 type="button"
@@ -316,23 +280,74 @@ export function GarmentCard({
                 Ask
               </button>
             )}
-            <button
-              type="button"
-              disabled={togglingLaundry}
-              onClick={() => onToggleLaundry(garment)}
-              title={isWash ? 'Mark as clean' : 'Mark as dirty'}
-              aria-label={
-                isWash
-                  ? `Mark ${garment.name} as clean`
-                  : `Mark ${garment.name} as dirty`
-              }
-              className={`tansu-btn px-3 py-1 text-xs ${
-                isWash ? 'tansu-btn-primary' : 'tansu-btn-secondary'
-              }`}
-            >
-              {isWash ? <Check size={12} /> : <Droplets size={12} />}
-              {isWash ? 'Mark clean' : 'Mark dirty'}
-            </button>
+
+            {garment.care_status === 'ready' && (
+              <>
+                <button
+                  type="button"
+                  disabled={updatingCareStatus}
+                  onClick={() => onChangeCareStatus(garment, 'needs_refresh')}
+                  title="Mark as needs refreshing (still wearable)"
+                  aria-label={`Mark ${garment.name} as needs refreshing`}
+                  className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-xs"
+                >
+                  <Wind size={12} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  disabled={updatingCareStatus}
+                  onClick={() => onChangeCareStatus(garment, 'in_laundry')}
+                  title="Move to laundry (unavailable)"
+                  aria-label={`Move ${garment.name} to laundry`}
+                  className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-xs"
+                >
+                  <Droplets size={12} />
+                  Laundry
+                </button>
+              </>
+            )}
+
+            {garment.care_status === 'needs_refresh' && (
+              <>
+                <button
+                  type="button"
+                  disabled={updatingCareStatus}
+                  onClick={() => onChangeCareStatus(garment, 'ready')}
+                  title="Mark ready to wear"
+                  aria-label={`Mark ${garment.name} ready`}
+                  className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-xs"
+                >
+                  <Check size={12} />
+                  Ready
+                </button>
+                <button
+                  type="button"
+                  disabled={updatingCareStatus}
+                  onClick={() => onChangeCareStatus(garment, 'in_laundry')}
+                  title="Move to laundry (unavailable)"
+                  aria-label={`Move ${garment.name} to laundry`}
+                  className="tansu-btn tansu-btn-secondary px-2.5 py-1 text-xs"
+                >
+                  <Droplets size={12} />
+                  Laundry
+                </button>
+              </>
+            )}
+
+            {garment.care_status === 'in_laundry' && (
+              <button
+                type="button"
+                disabled={updatingCareStatus}
+                onClick={() => onChangeCareStatus(garment, 'ready')}
+                title="Mark ready to wear"
+                aria-label={`Mark ${garment.name} ready`}
+                className="tansu-btn tansu-btn-primary px-3 py-1 text-xs"
+              >
+                <Check size={12} />
+                Ready
+              </button>
+            )}
           </div>
         )}
       </div>

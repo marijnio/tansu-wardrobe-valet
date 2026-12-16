@@ -8,38 +8,72 @@ import {
   BackupGarmentSchema,
   CreateGarmentSchema,
   UpdateGarmentSchema,
+  isGarmentWearable,
+  normalizeCareStatus,
+  type WardrobeImportRequest,
 } from '@tansu/shared';
 
-test('CreateGarmentSchema and BackupGarmentSchema default laundry_status and wears_since_wash to null/untracked', () => {
+test('CreateGarmentSchema, UpdateGarmentSchema, and BackupGarmentSchema use 3-state care_status with ready default', () => {
   const created = CreateGarmentSchema.parse({
     name: 'Merino Crewneck',
     category: 'sweaters',
     fabric: '100% merino wool',
   });
-  assert.equal(created.laundry_status, null);
-  assert.equal(created.wears_since_wash, undefined);
+  assert.equal(created.care_status, 'ready');
 
   const backup = BackupGarmentSchema.parse({
     name: 'Wool Trousers',
     category: 'pants-shorts',
     fabric: '100% flannel wool',
   });
-  assert.equal(backup.laundry_status, null);
-  assert.equal(backup.wears_since_wash, null);
+  assert.equal(backup.care_status, undefined);
+  assert.equal(
+    normalizeCareStatus(backup.care_status, backup.laundry_status),
+    'ready'
+  );
 
-  const cleared = UpdateGarmentSchema.parse({
-    laundry_status: null,
-    wears_since_wash: null,
+  const legacyBackup = BackupGarmentSchema.parse({
+    name: 'Work Chino',
+    category: 'pants-shorts',
+    fabric: 'cotton twill',
+    laundry_status: 'needs_wash',
   });
-  assert.equal(cleared.laundry_status, null);
-  assert.equal(cleared.wears_since_wash, null);
+  assert.equal(legacyBackup.care_status, undefined);
+  assert.equal(legacyBackup.laundry_status, 'needs_wash');
+  assert.equal(
+    normalizeCareStatus(legacyBackup.care_status, legacyBackup.laundry_status),
+    'in_laundry'
+  );
+
+  const refreshed = UpdateGarmentSchema.parse({
+    care_status: 'needs_refresh',
+  });
+  assert.equal(refreshed.care_status, 'needs_refresh');
+
+  assert.throws(() =>
+    UpdateGarmentSchema.parse({
+      care_status: 'clean',
+    })
+  );
+  assert.throws(() =>
+    UpdateGarmentSchema.parse({
+      care_status: null,
+    })
+  );
 });
 
-test('Nullable cleanliness & wears_since_wash lifecycle, outfit wear, and legacy DB migration', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tansu-cleanliness-'));
+test('isGarmentWearable treats ready and needs_refresh as wearable and in_laundry or archived as unavailable', () => {
+  assert.equal(isGarmentWearable({ care_status: 'ready', archived: false }), true);
+  assert.equal(isGarmentWearable({ care_status: 'needs_refresh', archived: false }), true);
+  assert.equal(isGarmentWearable({ care_status: 'in_laundry', archived: false }), false);
+  assert.equal(isGarmentWearable({ care_status: 'ready', archived: true }), false);
+});
+
+test('Legacy DB migration, care summary, POST /care/status route, and legacy backup import work end-to-end', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tansu-care-'));
   const dbPath = path.join(tmpDir, 'tansu.db');
 
-  // Create a legacy database with NOT NULL constraints on wears_since_wash & laundry_status
+  // Create a legacy database with laundry_status, wear_count, wears_since_wash, and max_wears_before_wash
   const legacyDb = new DatabaseSync(dbPath);
   legacyDb.exec(`
     CREATE TABLE garments (
@@ -60,9 +94,9 @@ test('Nullable cleanliness & wears_since_wash lifecycle, outfit wear, and legacy
       image_path TEXT,
       thumb_path TEXT,
       wear_count INTEGER NOT NULL DEFAULT 0,
-      wears_since_wash INTEGER NOT NULL DEFAULT 0,
+      wears_since_wash INTEGER,
       max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
-      laundry_status TEXT NOT NULL DEFAULT 'clean' CHECK (laundry_status IN ('clean', 'needs_wash')),
+      laundry_status TEXT CHECK (laundry_status IS NULL OR laundry_status IN ('clean', 'needs_wash')),
       last_worn_at TEXT,
       last_washed_at TEXT,
       notes TEXT,
@@ -74,10 +108,10 @@ test('Nullable cleanliness & wears_since_wash lifecycle, outfit wear, and legacy
     INSERT INTO garments (
       id, name, category, silhouette, fabric, wear_count, wears_since_wash,
       max_wears_before_wash, laundry_status, created_at, updated_at
-    ) VALUES (
-      'legacy-1', 'Legacy Oxford', 'casual-shirts', 'relaxed', 'cotton', 2, 1,
-      3, 'clean', '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z'
-    );
+    ) VALUES
+      ('legacy-clean', 'Legacy Oxford', 'casual-shirts', 'relaxed', 'cotton', 2, 1, 3, 'clean', '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z'),
+      ('legacy-dirty', 'Legacy Heavy Tee', 't-shirts', 'boxy', 'cotton', 4, 2, 2, 'needs_wash', '2025-01-02T00:00:00.000Z', '2025-01-02T00:00:00.000Z'),
+      ('legacy-null', 'Legacy Wool Knit', 'sweaters', 'relaxed', 'wool', 1, NULL, 5, NULL, '2025-01-03T00:00:00.000Z', '2025-01-03T00:00:00.000Z');
   `);
   legacyDb.close();
 
@@ -88,60 +122,168 @@ test('Nullable cleanliness & wears_since_wash lifecycle, outfit wear, and legacy
     const {
       createGarment,
       getGarmentById,
-      recordOutfitWear,
       updateGarment,
     } = await import('../../db/repositories.js');
+    const { getCareSummary } = await import('../rotation.js');
+    const { outfitRoutes } = await import('../../routes/outfits.js');
+    const { exportWardrobeBackup, importWardrobeBackup } = await import(
+      '../backup.js'
+    );
 
-    // Legacy row is preserved
-    const legacy = getGarmentById('legacy-1');
-    assert.ok(legacy);
-    assert.equal(legacy.laundry_status, 'clean');
-    assert.equal(legacy.wears_since_wash, 1);
+    const db = getDb();
 
-    // New garment defaults to null for both laundry_status and wears_since_wash
+    // Legacy rows are migrated accurately and legacy care/wear columns dropped
+    const cols = db
+      .prepare('PRAGMA table_info(garments)')
+      .all() as Array<{ name: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+    assert.ok(colNames.has('care_status'));
+    for (const obsolete of [
+      'laundry_status',
+      'wear_count',
+      'wears_since_wash',
+      'max_wears_before_wash',
+      'last_worn_at',
+      'last_washed_at',
+    ]) {
+      assert.equal(colNames.has(obsolete), false);
+    }
+
+    assert.equal(getGarmentById('legacy-clean')!.care_status, 'ready');
+    assert.equal(getGarmentById('legacy-dirty')!.care_status, 'in_laundry');
+    assert.equal(getGarmentById('legacy-null')!.care_status, 'ready');
+
+    // New garment defaults to care_status: 'ready'
     const woolSweater = createGarment(
       CreateGarmentSchema.parse({
         name: 'Shetland Wool Crewneck',
         category: 'sweaters',
         fabric: '100% Shetland wool',
-        max_wears_before_wash: 5,
       })
     );
-    assert.equal(woolSweater.laundry_status, null);
-    assert.equal(woolSweater.wears_since_wash, null);
+    assert.equal(woolSweater.care_status, 'ready');
 
-    // Wearing an untracked garment increments wear_count but keeps cleanliness & wears_since_wash null
-    recordOutfitWear({
-      garmentIds: [woolSweater.id, 'legacy-1'],
-      valetId: 'kenji',
-      occasion: 'Everyday',
-      briefing: null,
-      weatherSnapshot: null,
+    // Mark legacy-null as needs_refresh
+    const refreshed = updateGarment('legacy-null', {
+      care_status: 'needs_refresh',
+    })!;
+    assert.equal(refreshed.care_status, 'needs_refresh');
+
+    const summary1 = getCareSummary();
+    assert.deepEqual(
+      summary1.in_laundry.map((g) => g.id),
+      ['legacy-dirty']
+    );
+    assert.deepEqual(
+      summary1.needs_refresh.map((g) => g.id),
+      ['legacy-null']
+    );
+    assert.equal(summary1.ready_count, 2);
+    assert.equal(summary1.available_count, 3);
+    assert.equal(summary1.total_count, 4);
+
+    // POST /care/status updates specific garmentIds
+    const markRefreshRes = await outfitRoutes.request('/care/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        garmentIds: [woolSweater.id],
+        toStatus: 'needs_refresh',
+      }),
     });
+    assert.equal(markRefreshRes.status, 200);
+    const markRefreshBody = (await markRefreshRes.json()) as {
+      updated_count: number;
+      summary: ReturnType<typeof getCareSummary>;
+    };
+    assert.equal(markRefreshBody.updated_count, 1);
+    assert.equal(markRefreshBody.summary.needs_refresh.length, 2);
+    assert.equal(markRefreshBody.summary.ready_count, 1);
+    assert.equal(markRefreshBody.summary.available_count, 3);
 
-    const woolAfterWear = getGarmentById(woolSweater.id)!;
-    assert.equal(woolAfterWear.wear_count, 1);
-    assert.equal(woolAfterWear.laundry_status, null);
-    assert.equal(woolAfterWear.wears_since_wash, null);
+    // POST /care/status supports bulk fromStatus -> toStatus transition
+    const washAllRes = await outfitRoutes.request('/care/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fromStatus: 'in_laundry',
+        toStatus: 'ready',
+      }),
+    });
+    assert.equal(washAllRes.status, 200);
+    const washAllBody = (await washAllRes.json()) as {
+      updated_count: number;
+      summary: ReturnType<typeof getCareSummary>;
+    };
+    assert.equal(washAllBody.updated_count, 1);
+    assert.equal(washAllBody.summary.in_laundry.length, 0);
+    assert.equal(washAllBody.summary.ready_count, 2);
+    assert.equal(washAllBody.summary.available_count, 4);
+    assert.equal(getGarmentById('legacy-dirty')!.care_status, 'ready');
 
-    const legacyAfterWear = getGarmentById('legacy-1')!;
-    assert.equal(legacyAfterWear.wear_count, 3);
-    assert.equal(legacyAfterWear.wears_since_wash, 2);
-    assert.equal(legacyAfterWear.laundry_status, 'clean');
+    // Legacy v1 JSON backup import maps laundry_status & ignores legacy outfit_logs
+    const baseBackup = exportWardrobeBackup({ includePhotos: false });
+    const legacyBackup = {
+      ...baseBackup,
+      outfit_logs: [{ id: 'old-log-1', worn_at: '2025-12-01T00:00:00.000Z' }],
+      garments: [
+        {
+          id: 'imp-dirty',
+          name: 'Imported Dirty Tee',
+          category: 't-shirts',
+          silhouette: 'boxy',
+          fabric: 'cotton',
+          warmth: 'light',
+          weather_sensitive: false,
+          colors: ['black'],
+          laundry_status: 'needs_wash',
+          wear_count: 11,
+        },
+        {
+          id: 'imp-clean',
+          name: 'Imported Clean Chinos',
+          category: 'pants-shorts',
+          silhouette: 'wide',
+          fabric: 'cotton twill',
+          warmth: 'mid',
+          weather_sensitive: false,
+          colors: ['khaki'],
+          laundry_status: 'clean',
+        },
+        {
+          id: 'imp-null',
+          name: 'Imported Untracked Coat',
+          category: 'coats',
+          silhouette: 'relaxed',
+          fabric: 'wool',
+          warmth: 'heavy',
+          weather_sensitive: false,
+          colors: ['charcoal'],
+          laundry_status: null,
+        },
+        {
+          id: 'imp-refresh',
+          name: 'Imported Refresh Shirt',
+          category: 'casual-shirts',
+          silhouette: 'relaxed',
+          fabric: 'linen',
+          warmth: 'light',
+          weather_sensitive: false,
+          colors: ['ecru'],
+          care_status: 'needs_refresh',
+        },
+      ],
+    } as unknown as WardrobeImportRequest['backup'];
 
-    // Tracking cleanliness on the wool sweater sets wears_since_wash to 0 if not specified
-    const trackedWool = updateGarment(woolSweater.id, {
-      laundry_status: 'clean',
-    })!;
-    assert.equal(trackedWool.laundry_status, 'clean');
-    assert.equal(trackedWool.wears_since_wash, 0);
-
-    // Clearing cleanliness back to null also clears wears_since_wash
-    const untrackedAgain = updateGarment(woolSweater.id, {
-      laundry_status: null,
-    })!;
-    assert.equal(untrackedAgain.laundry_status, null);
-    assert.equal(untrackedAgain.wears_since_wash, null);
+    const importRes = await importWardrobeBackup({
+      mode: 'replace',
+      backup: legacyBackup,
+    });
+    assert.equal(importRes.imported_garments, 4);
+    assert.equal(getGarmentById('imp-dirty')!.care_status, 'in_laundry');
+    assert.equal(getGarmentById('imp-clean')!.care_status, 'ready');
+    assert.equal(getGarmentById('imp-null')!.care_status, 'ready');
+    assert.equal(getGarmentById('imp-refresh')!.care_status, 'needs_refresh');
 
     getDb().close();
   } finally {

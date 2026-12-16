@@ -265,7 +265,7 @@ export function Onboarding() {
                   <Sparkles size={14} /> Load sample capsule wardrobe (13 pieces)
                 </strong>
                 <span className="block text-xs text-muted mt-1">
-                  Includes workwear, tailoring, athleisure, 1 laundry item, and 1 unworn piece so you can try Daily Pull right away.
+                  Includes workwear, tailoring, athleisure, 1 in-laundry item, and 2 needing a quick refresh so you can try Daily Pull right away.
                 </span>
               </span>
             </label>

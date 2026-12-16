@@ -3,13 +3,13 @@ import {
   Check,
   ChevronUp,
   Droplets,
-  MinusCircle,
   Pencil,
   Sparkles,
   Trash2,
+  Wind,
   X,
 } from 'lucide-react';
-import type { LaundryStatus } from '@tansu/shared';
+import type { GarmentCareStatus } from '@tansu/shared';
 
 interface BulkActionBarProps {
   selectedCount: number;
@@ -21,7 +21,7 @@ interface BulkActionBarProps {
   onSelectAllVisible: () => void;
   onClearSelection: () => void;
   onKeepVisibleOnly: () => void;
-  onQuickCleanliness: (status: LaundryStatus | null) => void;
+  onQuickCareStatus: (status: GarmentCareStatus) => void;
   onAskValet: () => void;
   onOpenBulkEdit: () => void;
   onOpenBulkDelete: () => void;
@@ -38,31 +38,31 @@ export function BulkActionBar({
   onSelectAllVisible,
   onClearSelection,
   onKeepVisibleOnly,
-  onQuickCleanliness,
+  onQuickCareStatus,
   onAskValet,
   onOpenBulkEdit,
   onOpenBulkDelete,
   onExitSelectionMode,
 }: BulkActionBarProps) {
-  const [cleanMenuOpen, setCleanMenuOpen] = useState(false);
+  const [careMenuOpen, setCareMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (selectedCount === 0) {
-      setCleanMenuOpen(false);
+      setCareMenuOpen(false);
     }
   }, [selectedCount]);
 
   useEffect(() => {
-    if (!cleanMenuOpen) return;
+    if (!careMenuOpen) return;
     const handleDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setCleanMenuOpen(false);
+        setCareMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleDocClick);
     return () => document.removeEventListener('mousedown', handleDocClick);
-  }, [cleanMenuOpen]);
+  }, [careMenuOpen]);
 
   return (
     <div
@@ -142,86 +142,86 @@ export function BulkActionBar({
 
             {/* Action buttons */}
             <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 flex-wrap">
-              {/* Desktop 1-click Cleanliness pills */}
+              {/* Desktop 1-click Care status pills */}
               <div
                 role="group"
-                aria-label="Quick cleanliness actions"
+                aria-label="Quick care status actions"
                 className="hidden md:inline-flex items-center p-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]"
               >
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onQuickCleanliness('clean')}
+                  onClick={() => onQuickCareStatus('ready')}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-[var(--ink)] hover:bg-white cursor-pointer bg-transparent border-0 transition-colors"
                 >
-                  <Check size={12} /> Clean
+                  <Check size={12} /> Ready
                 </button>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onQuickCleanliness('needs_wash')}
+                  onClick={() => onQuickCareStatus('needs_refresh')}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-[var(--ink)] hover:bg-white cursor-pointer bg-transparent border-0 transition-colors"
                 >
-                  <Droplets size={12} /> Needs wash
+                  <Wind size={12} /> Refresh
                 </button>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onQuickCleanliness(null)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-muted hover:text-[var(--ink)] hover:bg-white cursor-pointer bg-transparent border-0 transition-colors"
+                  onClick={() => onQuickCareStatus('in_laundry')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-[var(--ink)] hover:bg-white cursor-pointer bg-transparent border-0 transition-colors"
                 >
-                  <MinusCircle size={12} /> Untrack
+                  <Droplets size={12} /> Laundry
                 </button>
               </div>
 
-              {/* Mobile / compact Cleanliness popover */}
+              {/* Mobile / compact Care status popover */}
               <div ref={menuRef} className="relative md:hidden">
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setCleanMenuOpen((prev) => !prev)}
-                  aria-expanded={cleanMenuOpen}
+                  onClick={() => setCareMenuOpen((prev) => !prev)}
+                  aria-expanded={careMenuOpen}
                   className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs"
                 >
-                  <Droplets size={12} />
-                  <span>Cleanliness</span>
+                  <Wind size={12} />
+                  <span>Care status</span>
                   <ChevronUp size={12} />
                 </button>
 
-                {cleanMenuOpen && (
+                {careMenuOpen && (
                   <div className="absolute bottom-full mb-2 left-0 w-44 rounded-xl bg-white border border-[var(--border-strong)] shadow-lg p-1.5 space-y-0.5 z-50">
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => {
-                        setCleanMenuOpen(false);
-                        onQuickCleanliness('clean');
+                        setCareMenuOpen(false);
+                        onQuickCareStatus('ready');
                       }}
                       className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer bg-transparent border-0 text-left"
                     >
-                      <Check size={13} /> Mark clean
+                      <Check size={13} /> Ready to wear
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => {
-                        setCleanMenuOpen(false);
-                        onQuickCleanliness('needs_wash');
+                        setCareMenuOpen(false);
+                        onQuickCareStatus('needs_refresh');
                       }}
                       className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer bg-transparent border-0 text-left"
                     >
-                      <Droplets size={13} /> Needs wash
+                      <Wind size={13} /> Needs refreshing
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => {
-                        setCleanMenuOpen(false);
-                        onQuickCleanliness(null);
+                        setCareMenuOpen(false);
+                        onQuickCareStatus('in_laundry');
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-muted hover:text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer bg-transparent border-0 text-left"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer bg-transparent border-0 text-left"
                     >
-                      <MinusCircle size={13} /> Set untracked
+                      <Droplets size={13} /> In laundry
                     </button>
                   </div>
                 )}

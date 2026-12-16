@@ -31,9 +31,6 @@ export function runMigrations(db: DatabaseSync): void {
       longitude REAL NOT NULL DEFAULT 139.6503,
       temp_unit TEXT NOT NULL DEFAULT 'C' CHECK (temp_unit IN ('C', 'F')),
       currency TEXT NOT NULL DEFAULT 'EUR',
-      overworn_days_window INTEGER NOT NULL DEFAULT 7,
-      overworn_threshold INTEGER NOT NULL DEFAULT 3,
-      dust_collector_days INTEGER NOT NULL DEFAULT 30,
       onboarding_completed INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
@@ -55,12 +52,7 @@ export function runMigrations(db: DatabaseSync): void {
       condition TEXT CHECK (condition IS NULL OR condition IN ('new_with_tags', 'new_without_tags', 'very_good', 'good', 'satisfactory')),
       image_path TEXT,
       thumb_path TEXT,
-      wear_count INTEGER NOT NULL DEFAULT 0,
-      wears_since_wash INTEGER DEFAULT NULL,
-      max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
-      laundry_status TEXT DEFAULT NULL CHECK (laundry_status IS NULL OR laundry_status IN ('clean', 'needs_wash')),
-      last_worn_at TEXT,
-      last_washed_at TEXT,
+      care_status TEXT NOT NULL DEFAULT 'ready' CHECK (care_status IN ('ready', 'needs_refresh', 'in_laundry')),
       notes TEXT,
       description TEXT,
       archived INTEGER NOT NULL DEFAULT 0,
@@ -69,28 +61,7 @@ export function runMigrations(db: DatabaseSync): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_garments_category ON garments(category);
-    CREATE INDEX IF NOT EXISTS idx_garments_laundry ON garments(laundry_status);
     CREATE INDEX IF NOT EXISTS idx_garments_archived ON garments(archived);
-
-    CREATE TABLE IF NOT EXISTS outfit_logs (
-      id TEXT PRIMARY KEY,
-      worn_at TEXT NOT NULL,
-      valet_id TEXT NOT NULL,
-      occasion TEXT NOT NULL DEFAULT 'Everyday',
-      briefing TEXT,
-      weather_snapshot TEXT,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_outfit_logs_worn_at ON outfit_logs(worn_at DESC);
-
-    CREATE TABLE IF NOT EXISTS outfit_log_items (
-      outfit_log_id TEXT NOT NULL REFERENCES outfit_logs(id) ON DELETE CASCADE,
-      garment_id TEXT NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
-      PRIMARY KEY (outfit_log_id, garment_id)
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_outfit_log_items_garment ON outfit_log_items(garment_id);
 
     CREATE TABLE IF NOT EXISTS daily_pulls (
       id TEXT PRIMARY KEY,
@@ -166,6 +137,9 @@ export function runMigrations(db: DatabaseSync): void {
 
   migrateGarmentColumns(db);
   migrateGarmentCategories(db);
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_garments_care_status ON garments(care_status);'
+  );
 
   // Remove empty legacy ghost sessions with generic consult titles
   db.exec(`
@@ -210,9 +184,8 @@ export function runMigrations(db: DatabaseSync): void {
   db.prepare(
     `INSERT OR IGNORE INTO settings (
       id, primary_valet_id, location_name, latitude, longitude, temp_unit,
-      overworn_days_window, overworn_threshold, dust_collector_days,
       onboarding_completed, updated_at
-    ) VALUES (1, NULL, 'Tokyo, Japan', 35.6762, 139.6503, 'C', 7, 3, 30, 0, ?)`
+    ) VALUES (1, NULL, 'Tokyo, Japan', 35.6762, 139.6503, 'C', 0, ?)`
   ).run(now);
 }
 
@@ -246,18 +219,56 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
     )
     .get() as { sql?: string } | undefined;
 
-  const needsCategoryCheckMigration =
-    tableRow?.sql &&
-    /category\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*category\s+IN\s*\(/i.test(
-      tableRow.sql
-    );
-  const needsNullableLaundryMigration =
-    tableRow?.sql &&
-    (/wears_since_wash\s+INTEGER\s+NOT\s+NULL/i.test(tableRow.sql) ||
-      /laundry_status\s+TEXT\s+NOT\s+NULL/i.test(tableRow.sql));
+  const existingCols = db
+    .prepare('PRAGMA table_info(garments)')
+    .all() as Array<{ name?: unknown }>;
+  const colSet = new Set(existingCols.map((c) => String(c.name ?? '')));
 
-  if (needsCategoryCheckMigration || needsNullableLaundryMigration) {
+  const needsCategoryCheckMigration = Boolean(
+    tableRow?.sql &&
+      /category\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*category\s+IN\s*\(/i.test(
+        tableRow.sql
+      )
+  );
+  const hasCareStatus = colSet.has('care_status');
+  const hasLegacyWearOrLaundry = [
+    'laundry_status',
+    'wear_count',
+    'wears_since_wash',
+    'max_wears_before_wash',
+    'last_worn_at',
+    'last_washed_at',
+  ].some((col) => colSet.has(col));
+  const needsCareStatusCheckMigration = Boolean(
+    tableRow?.sql &&
+      !/care_status\s+TEXT\s+NOT\s+NULL\s+DEFAULT\s+'ready'\s+CHECK\s*\(\s*care_status\s+IN\s*\(\s*'ready'\s*,\s*'needs_refresh'\s*,\s*'in_laundry'\s*\)\s*\)/i.test(
+        tableRow.sql
+      )
+  );
+
+  if (
+    needsCategoryCheckMigration ||
+    !hasCareStatus ||
+    hasLegacyWearOrLaundry ||
+    needsCareStatusCheckMigration
+  ) {
     migrateGarmentColumns(db);
+    const refreshedCols = db
+      .prepare('PRAGMA table_info(garments)')
+      .all() as Array<{ name?: unknown }>;
+    const refreshedSet = new Set(refreshedCols.map((c) => String(c.name ?? '')));
+    const hasCare = refreshedSet.has('care_status');
+    const hasLegacyLaundry = refreshedSet.has('laundry_status');
+
+    const careStatusExpr =
+      hasCare && hasLegacyLaundry
+        ? "CASE WHEN care_status IN ('ready', 'needs_refresh', 'in_laundry') THEN care_status WHEN laundry_status = 'needs_wash' THEN 'in_laundry' ELSE 'ready' END"
+        : hasCare
+        ? "CASE WHEN care_status IN ('ready', 'needs_refresh', 'in_laundry') THEN care_status ELSE 'ready' END"
+        : hasLegacyLaundry
+        ? "CASE WHEN laundry_status = 'needs_wash' THEN 'in_laundry' ELSE 'ready' END"
+        : "'ready'";
+
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec('BEGIN;');
     try {
@@ -279,12 +290,7 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
           condition TEXT CHECK (condition IS NULL OR condition IN ('new_with_tags', 'new_without_tags', 'very_good', 'good', 'satisfactory')),
           image_path TEXT,
           thumb_path TEXT,
-          wear_count INTEGER NOT NULL DEFAULT 0,
-          wears_since_wash INTEGER DEFAULT NULL,
-          max_wears_before_wash INTEGER NOT NULL DEFAULT 3,
-          laundry_status TEXT DEFAULT NULL CHECK (laundry_status IS NULL OR laundry_status IN ('clean', 'needs_wash')),
-          last_worn_at TEXT,
-          last_washed_at TEXT,
+          care_status TEXT NOT NULL DEFAULT 'ready' CHECK (care_status IN ('ready', 'needs_refresh', 'in_laundry')),
           notes TEXT,
           description TEXT,
           archived INTEGER NOT NULL DEFAULT 0,
@@ -295,23 +301,21 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
         INSERT INTO garments_new (
           id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
           colors, size, store_url, purchase_date, purchase_price, condition,
-          image_path, thumb_path, wear_count, wears_since_wash,
-          max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-          notes, description, archived, created_at, updated_at
+          image_path, thumb_path, care_status, notes, description, archived,
+          created_at, updated_at
         )
         SELECT
           id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
           colors, size, store_url, purchase_date, purchase_price, condition,
-          image_path, thumb_path, wear_count, wears_since_wash,
-          max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-          notes, description, archived, created_at, updated_at
+          image_path, thumb_path, ${careStatusExpr}, notes, description, archived,
+          created_at, updated_at
         FROM garments;
 
         DROP TABLE garments;
         ALTER TABLE garments_new RENAME TO garments;
 
         CREATE INDEX IF NOT EXISTS idx_garments_category ON garments(category);
-        CREATE INDEX IF NOT EXISTS idx_garments_laundry ON garments(laundry_status);
+        CREATE INDEX IF NOT EXISTS idx_garments_care_status ON garments(care_status);
         CREATE INDEX IF NOT EXISTS idx_garments_archived ON garments(archived);
       `);
       db.exec('COMMIT;');

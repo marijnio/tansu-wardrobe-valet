@@ -33,7 +33,7 @@ import {
   sanitizeSessionTitle,
 } from '../services/chatTitles.js';
 import { LlmError, getResolvedLlmSettings } from '../services/llm.js';
-import { enrichGarmentsWithRotation } from '../services/rotation.js';
+import { enrichGarmentsWithCare } from '../services/rotation.js';
 import {
   analyzePurchase,
   generateChatReply,
@@ -189,7 +189,7 @@ async function runChatTurn(params: {
       ? payload.valet_id
       : session.valet_id;
 
-  const garments = enrichGarmentsWithRotation(listGarments(), settings);
+  const garments = enrichGarmentsWithCare(listGarments());
   const activeById = new Map(garments.map((g) => [g.id, g]));
 
   const attachedGarmentIds = filterActiveGarmentIds(
@@ -483,7 +483,7 @@ valetChatRoutes.post('/valet/packing', async (c) => {
     forecastDays: Math.min(Math.max(parsed.data.days, 1), 14),
   });
 
-  const garments = enrichGarmentsWithRotation(listGarments(), settings);
+  const garments = enrichGarmentsWithCare(listGarments());
   const result = await generatePackingPlan({
     valetId,
     destination: locLabel,
@@ -512,7 +512,7 @@ valetChatRoutes.post('/valet/purchase-check', async (c) => {
       ? parsed.data.valet_id
       : settings.primary_valet_id ?? getDefaultValetId();
 
-  const garments = enrichGarmentsWithRotation(listGarments(), settings);
+  const garments = enrichGarmentsWithCare(listGarments());
   const result = await analyzePurchase({
     valetId,
     candidate: parsed.data,

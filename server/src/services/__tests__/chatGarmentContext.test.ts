@@ -100,7 +100,7 @@ test('Chat garment schemas enforce structure and 12-item attachment limit', () =
 test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category slots', () => {
   const emptyPrompts = buildContextualChatPrompts([]);
   assert.equal(emptyPrompts.length, 4);
-  assert.ok(emptyPrompts.includes('What needs washing right now?'));
+  assert.ok(emptyPrompts.includes('What’s in laundry or needs refreshing?'));
 
   const shoePrompts = buildContextualChatPrompts([
     {
@@ -109,7 +109,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'footwear',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
   ]);
   assert.ok(shoePrompts.includes('What else should I wear with this?'));
@@ -123,7 +123,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'jackets',
       warmth: 'mid',
       weather_sensitive: true,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
   ]);
   assert.ok(delicateJacketPrompts.includes('What should I layer underneath this?'));
@@ -140,7 +140,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'pants-shorts',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'needs_wash',
+      care_status: 'in_laundry',
     },
   ]);
   assert.ok(
@@ -151,6 +151,20 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
     dirtyPantsPrompts.includes('How should I wash and care for this fabric?')
   );
 
+  const refreshShirtPrompts = buildContextualChatPrompts([
+    {
+      id: 'shirt-refresh',
+      name: 'Open-Collar Linen Shirt',
+      category: 'casual-shirts',
+      warmth: 'light',
+      weather_sensitive: false,
+      care_status: 'needs_refresh',
+    },
+  ]);
+  assert.ok(
+    refreshShirtPrompts.includes('How should I refresh or steam this fabric?')
+  );
+
   // 2+ items WITHOUT footwear -> asks what shoes to wear
   const shirtAndPants = buildContextualChatPrompts([
     {
@@ -159,7 +173,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'casual-shirts',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'bot-1',
@@ -167,7 +181,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'pants-shorts',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
   ]);
   assert.ok(shirtAndPants.includes('Do these work well together?'));
@@ -182,7 +196,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'casual-shirts',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'bot-1',
@@ -190,7 +204,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'pants-shorts',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'shoe-1',
@@ -198,7 +212,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'footwear',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
   ]);
   assert.ok(!topBottomShoes.includes('What shoes should I wear with these?'));
@@ -215,7 +229,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 't-shirts',
       warmth: 'light',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'jkt-1',
@@ -223,7 +237,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'jackets',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'bot-1',
@@ -231,7 +245,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'pants-shorts',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'shoe-1',
@@ -239,7 +253,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'footwear',
       warmth: 'mid',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
   ]);
   assert.ok(fullOutfit.includes('Any swaps or accessories to elevate this?'));
@@ -252,7 +266,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'casual-shirts',
       warmth: 'light',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
     {
       id: 'top-2',
@@ -260,7 +274,7 @@ test('buildContextualChatPrompts adapts to 0, 1, and 2+ garments and category sl
       category: 'casual-shirts',
       warmth: 'light',
       weather_sensitive: false,
-      laundry_status: 'clean',
+      care_status: 'ready',
     },
   ]);
   assert.ok(twoShirts.includes('Which of these two works better for today?'));
@@ -310,7 +324,7 @@ test('Chat session focus, message attachments, suggested_outfit hydration, route
         fabric: '12oz cotton moleskin',
         warmth: 'mid',
         colors: ['indigo'],
-        laundry_status: 'clean',
+        care_status: 'ready',
       }),
       {
         image_path: savedImg.image_path,
@@ -326,7 +340,7 @@ test('Chat session focus, message attachments, suggested_outfit hydration, route
         fabric: 'cotton twill',
         warmth: 'mid',
         colors: ['ecru'],
-        laundry_status: 'clean',
+        care_status: 'ready',
       })
     );
 
@@ -338,7 +352,7 @@ test('Chat session focus, message attachments, suggested_outfit hydration, route
         fabric: 'canvas',
         warmth: 'light',
         colors: ['off-white'],
-        laundry_status: 'clean',
+        care_status: 'ready',
       })
     );
 
@@ -728,7 +742,7 @@ test('Chat timeout mitigation, compact inventory, includePhotos: false, and SSE 
         condition: 'very_good',
         description: longDesc,
         notes: longNotes,
-        laundry_status: 'clean',
+        care_status: 'ready',
       }),
       {
         image_path: savedImg.image_path,
@@ -754,7 +768,7 @@ test('Chat timeout mitigation, compact inventory, includePhotos: false, and SSE 
             condition: 'good',
             description: longDesc,
             notes: longNotes,
-            laundry_status: 'clean',
+            care_status: 'ready',
           })
         )
       );

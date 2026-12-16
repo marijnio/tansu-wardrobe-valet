@@ -4,7 +4,7 @@ import {
   AVATAR_STATES,
   MAX_CHAT_ATTACHED_GARMENTS,
   MAX_CHAT_VISION_IMAGES,
-  type AppSettings,
+  isGarmentWearable,
   type AvatarState,
   type ChatMessage,
   type ChatProgressStage,
@@ -49,11 +49,7 @@ function summarizeInventoryForLlm(garments: Garment[]) {
     ...(g.purchase_price !== null ? { purchase_price: g.purchase_price } : {}),
     ...(g.condition ? { condition: g.condition } : {}),
     ...(g.description ? { description: g.description } : {}),
-    laundry_status: g.laundry_status,
-    wear_count: g.wear_count,
-    days_since_worn: g.days_since_worn,
-    is_overworn: Boolean(g.is_overworn),
-    is_dust_collector: Boolean(g.is_dust_collector),
+    care_status: g.care_status,
     notes: g.notes,
   }));
 }
@@ -90,13 +86,7 @@ function summarizeInventoryCompactForLlm(
               : g.description,
           }
         : {}),
-      ...(g.laundry_status ? { laundry_status: g.laundry_status } : {}),
-      ...(g.wear_count > 0 ? { wear_count: g.wear_count } : {}),
-      ...(g.days_since_worn !== null && g.days_since_worn !== undefined
-        ? { days_since_worn: g.days_since_worn }
-        : {}),
-      ...(g.is_overworn ? { is_overworn: true } : {}),
-      ...(g.is_dust_collector ? { is_dust_collector: true } : {}),
+      ...(g.care_status !== 'ready' ? { care_status: g.care_status } : {}),
       ...(g.notes
         ? { notes: isLargeCloset ? truncateText(g.notes, 100) : g.notes }
         : {}),
@@ -144,17 +134,14 @@ export async function generateDailyPull(params: {
   occasion: string;
   weather: WeatherSnapshot;
   garments: Garment[];
-  settings: AppSettings;
   focusGarmentId?: string;
 }): Promise<DailyPullResponse> {
   const valet = getValetById(params.valetId);
-  const cleanGarments = params.garments.filter(
-    (g) => g.laundry_status !== 'needs_wash' && !g.archived
-  );
-  const cleanById = new Map(cleanGarments.map((g) => [g.id, g]));
+  const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
+  const availableById = new Map(availableGarments.map((g) => [g.id, g]));
   const dateKey = new Date().toISOString().slice(0, 10);
 
-  if (cleanGarments.length < 2) {
+  if (availableGarments.length < 2) {
     return {
       date_key: dateKey,
       valet_id: valet.id,
@@ -162,10 +149,9 @@ export async function generateDailyPull(params: {
       weather: params.weather,
       recommendations: [],
       source: 'none',
-      avatar_state:
-        params.garments.some((g) => g.laundry_status === 'needs_wash')
-          ? 'laundry_alert'
-          : 'default',
+      avatar_state: params.garments.some((g) => g.care_status === 'in_laundry')
+        ? 'laundry_alert'
+        : 'default',
       summary_line:
         params.garments.length === 0
           ? valet.microcopy.empty_closet
@@ -180,25 +166,25 @@ export async function generateDailyPull(params: {
 
   const systemPrompt = buildSystemPrompt(
     valet.id,
-    `TASK: Curate 1 to 3 complete outfits from CLEAN_INVENTORY ONLY for today's weather and occasion.
+    `TASK: Curate 1 to 3 complete outfits from AVAILABLE_INVENTORY ONLY for today's weather and occasion.
 Output strictly valid JSON matching:
 {
-  "summary_line": "1-2 short in-character sentences summarizing today's weather & rotation status.",
+  "summary_line": "1-2 short in-character sentences summarizing today's weather & wardrobe availability.",
   "avatar_state": "default | weather_rain | laundry_alert | approved | judging",
   "outfits": [
     {
       "title": "Short editorial title (2-4 words)",
-      "garment_ids": ["exact-uuid-from-CLEAN_INVENTORY", ...],
-      "briefing": "2-3 concise in-character sentences explaining why these pieces suit the weather, silhouette balance, and rotation.",
+      "garment_ids": ["exact-uuid-from-AVAILABLE_INVENTORY", ...],
+      "briefing": "2-3 concise in-character sentences explaining why these pieces suit the weather and silhouette balance (if picking a needs_refresh piece, briefly mention giving it a quick steam or airing out).",
       "avatar_state": "default | weather_rain | laundry_alert | approved | judging"
     }
   ]
 }
 Rules:
-- Every id in garment_ids MUST come from CLEAN_INVENTORY. Never include needs_wash items or invent IDs.
+- Every id in garment_ids MUST come from AVAILABLE_INVENTORY. Never include in_laundry items or invent IDs.
 - Each outfit should include a complete pairing: e.g. an upper-body piece (t-shirt, casual/dress shirt, or sweater) and lower-body piece (pants/shorts) — or a suit — plus jackets, coats, footwear, and accessories when appropriate.
 - Respect weather_sensitive items when is_rainy is true.
-- Prefer items that are not overworn, and rescue a dust_collector item if appropriate.
+- Items with care_status "needs_refresh" are viable to wear right now (e.g. a quick steam or airing out), though prefer "ready" pieces when equally suitable.
 ${focusNote}`
   );
 
@@ -213,10 +199,13 @@ ${focusNote}`
       is_cold: params.weather.is_cold,
       is_hot: params.weather.is_hot,
     },
-    needs_wash_count: params.garments.filter(
-      (g) => g.laundry_status === 'needs_wash'
+    in_laundry_count: params.garments.filter(
+      (g) => g.care_status === 'in_laundry'
     ).length,
-    CLEAN_INVENTORY: summarizeInventoryForLlm(cleanGarments),
+    needs_refresh_count: params.garments.filter(
+      (g) => g.care_status === 'needs_refresh'
+    ).length,
+    AVAILABLE_INVENTORY: summarizeInventoryForLlm(availableGarments),
   });
 
   const raw = await callLlmChat({
@@ -231,10 +220,10 @@ ${focusNote}`
 
   for (const o of parsed.outfits) {
     const validIds = Array.from(
-      new Set(o.garment_ids.filter((id) => cleanById.has(id)))
+      new Set(o.garment_ids.filter((id) => availableById.has(id)))
     );
     if (validIds.length < 2) continue;
-    const resolvedGarments = validIds.map((id) => cleanById.get(id)!);
+    const resolvedGarments = validIds.map((id) => availableById.get(id)!);
     recommendations.push({
       id: crypto.randomUUID(),
       title: o.title,
@@ -243,15 +232,12 @@ ${focusNote}`
       garments: resolvedGarments,
       briefing: o.briefing,
       avatar_state: o.avatar_state,
-      includes_dust_collector: resolvedGarments.some(
-        (g) => g.is_dust_collector
-      ),
     });
   }
 
   if (recommendations.length === 0) {
     throw new LlmError(
-      'LLM did not return any valid outfits from your clean inventory.',
+      'LLM did not return any valid outfits from your available inventory.',
       502
     );
   }
@@ -297,16 +283,14 @@ export async function generatePackingPlan(params: {
   garments: Garment[];
 }): Promise<PackingResponse> {
   const valet = getValetById(params.valetId);
-  const cleanGarments = params.garments.filter(
-    (g) => g.laundry_status !== 'needs_wash' && !g.archived
-  );
-  if (cleanGarments.length < 2) {
+  const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
+  if (availableGarments.length < 2) {
     throw new LlmError(
-      'Add at least 2 clean garments to generate a packing plan.',
+      'Add at least 2 available (not in laundry) garments to generate a packing plan.',
       400
     );
   }
-  const cleanById = new Map(cleanGarments.map((g) => [g.id, g]));
+  const availableById = new Map(availableGarments.map((g) => [g.id, g]));
 
   const weatherSummary =
     params.weather.daily && params.weather.daily.length > 0
@@ -323,7 +307,7 @@ Output strictly valid JSON:
   "packing_items": [{ "garment_id": "exact-id", "reason": "short role in capsule" }],
   "day_plans": [{ "day": 1, "label": "Day 1", "garment_ids": ["exact-id"], "notes": "short styling note" }]
 }
-Only use garment_ids from CLEAN_INVENTORY. Keep packing minimal by repeating bottoms and outerwear.`
+Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items marked needs_refresh just need a quick steam or airing out before packing, preferring ready items when equivalent). Keep packing minimal by repeating bottoms and outerwear.`
   );
 
   const raw = await callLlmChat({
@@ -337,7 +321,7 @@ Only use garment_ids from CLEAN_INVENTORY. Keep packing minimal by repeating bot
           occasion: params.occasion,
           weather_summary: weatherSummary,
           daily_forecast: params.weather.daily?.slice(0, params.days),
-          CLEAN_INVENTORY: summarizeInventoryForLlm(cleanGarments),
+          AVAILABLE_INVENTORY: summarizeInventoryForLlm(availableGarments),
         }),
       },
     ],
@@ -347,15 +331,15 @@ Only use garment_ids from CLEAN_INVENTORY. Keep packing minimal by repeating bot
 
   const parsed = parseLlmPayload(raw, PackingLlmSchema, 'packing plan');
   const packing_items = parsed.packing_items
-    .filter((item) => cleanById.has(item.garment_id))
+    .filter((item) => availableById.has(item.garment_id))
     .map((item) => ({
-      garment: cleanById.get(item.garment_id)!,
+      garment: availableById.get(item.garment_id)!,
       reason: item.reason,
     }));
 
   if (packing_items.length === 0) {
     throw new LlmError(
-      'LLM did not return any valid packing items from your clean inventory.',
+      'LLM did not return any valid packing items from your available inventory.',
       502
     );
   }
@@ -363,7 +347,7 @@ Only use garment_ids from CLEAN_INVENTORY. Keep packing minimal by repeating bot
   const day_plans = parsed.day_plans.map((dp) => ({
     day: dp.day,
     label: dp.label,
-    garment_ids: dp.garment_ids.filter((id) => cleanById.has(id)),
+    garment_ids: dp.garment_ids.filter((id) => availableById.has(id)),
     notes: dp.notes,
   }));
 
@@ -550,7 +534,7 @@ export async function generateChatReply(params: {
   const focusedRules =
     activeFocusGarments.length > 0
       ? `
-- When FOCUSED_GARMENTS has 1 piece: directly answer what the user asks about it (what to wear with it from CURRENT_INVENTORY, layering, footwear, care, formality, rotation/laundry status, or gaps).
+- When FOCUSED_GARMENTS has 1 piece: directly answer what the user asks about it (what to wear with it from CURRENT_INVENTORY, layering, footwear, care, formality, care status, or gaps).
 - When FOCUSED_GARMENTS has 2+ pieces: evaluate how the combination works together (color harmony, silhouette balance, fabric texture/weight, formality, weather suitability) and answer specific asks (e.g., which shoes or outer layer from CURRENT_INVENTORY complete it).
 - If garment photos are attached on the user message, examine visual details (color tone, pattern, cut, collar/hem, drape, shoe profile) alongside the logged metadata.`
       : '';
@@ -568,9 +552,9 @@ Answer whatever they actually asked — whether it's about specific selected gar
 - If they ask a casual, off-topic, or general question (not about their closet): answer it directly in character without forcing a tie-in to clothing or mentioning owned items, leave referenced_garment_ids as [], and set suggested_outfit to null.${focusedRules}
 - If they ask what to add, how to expand their wardrobe, or what gaps they have: analyze their owned inventory (categories, silhouettes, fabrics, warmth/season coverage, color palette, formality range) and suggest 2–4 concrete, versatile additions (silhouette, fabric, color) explaining what existing pieces each one pairs with. Mention real overlap honestly, but actually answer the expansion question rather than refusing it.
 - If they ask general styling, layering, fabric care, color-pairing, or capsule-planning questions: answer directly and thoughtfully, referencing their actual pieces only when genuinely helpful.
-- If they ask what to wear today / for an occasion / in current weather: build outfits exclusively from clean owned items and factor in CURRENT_WEATHER.
+- If they ask what to wear today / for an occasion / in current weather: build outfits exclusively from available owned items (care_status "ready" or "needs_refresh", never "in_laundry"; prefer "ready" when equivalent and note a quick refresh if picking "needs_refresh") and factor in CURRENT_WEATHER.
 - Only include IDs in referenced_garment_ids for owned items from FOCUSED_GARMENTS or CURRENT_INVENTORY that you actually mention by name (leave [] if none are specifically referenced).
-- Populate suggested_outfit ONLY when recommending a concrete, wearable outfit of 2 or more owned items from FOCUSED_GARMENTS / CURRENT_INVENTORY (preferring clean items). Set suggested_outfit to null for care questions, abstract advice, or off-topic chat.
+- Populate suggested_outfit ONLY when recommending a concrete, wearable outfit of 2 or more owned items from FOCUSED_GARMENTS / CURRENT_INVENTORY (excluding in_laundry items). Set suggested_outfit to null for care questions, abstract advice, or off-topic chat.
 
 Output strictly valid JSON:
 {

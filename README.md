@@ -60,10 +60,10 @@ Valet portraits shift automatically with context—reacting to rainy forecasts, 
 
 ### The Closet Ledger
 
-Browse and filter your entire wardrobe by category, laundry status, or rotation flags (`Needs rest`, `Unworn pieces`). Photos are locally optimized to WebP via `sharp`, and adding pieces supports file upload, drag-and-drop, and clipboard image paste (`⌘V` / `Ctrl+V`).
+Browse and filter your entire wardrobe by category or care status (`Ready to wear`, `Needs refreshing`, `In laundry`). Photos are locally optimized to WebP via `sharp`, and adding pieces supports file upload, drag-and-drop, and clipboard image paste (`⌘V` / `Ctrl+V`).
 
 <p align="center">
-  <img src="docs/images/closet-ledger.png" alt="Closet Ledger grid showing garment cards, wear counts, and laundry status" width="100%" />
+  <img src="docs/images/closet-ledger.png" alt="Closet Ledger grid showing garment cards and care status" width="100%" />
 </p>
 
 ### Valet Drawer — Chat, Gap Analysis, Packing & Buy Check
@@ -78,17 +78,17 @@ Slide open the drawer from anywhere to consult your active valet—grounded stri
   <img src="docs/images/valet-drawer-chat.png" alt="Valet Drawer showing Chino wardrobe gap analysis with referenced garment chips" width="100%" />
 </p>
 
-### Laundry, Rotation & Care
+### Laundry & Care
 
-Track wears between washes, flag over-rotated garments so fabrics can rest, surface dust-collecting pieces with a one-tap **Style today** jump link, and review recent outfit logs.
+Manage two lightweight care queues without tedious wear counting: move unavailable items **In laundry**, or mark items **Needs refreshing** (e.g. steaming or airing out) while keeping them available to wear right away.
 
 <p align="center">
-  <img src="docs/images/care-rotation.png" alt="Garment care view with laundry basket, rotation alerts, unworn pieces, and outfit history" width="100%" />
+  <img src="docs/images/care-rotation.png" alt="Garment care view with in-laundry and needs-refreshing queues" width="100%" />
 </p>
 
 ### Valet Staff Tuning, Theme Swapping & Settings
 
-Set your primary valet, temporarily **Call In** the other valet for a specific occasion (dynamically swapping palette colors, microcopy, avatar panels, and LLM persona), or **Tune** custom styling direction notes per valet. Includes Open-Meteo city search, rotation thresholds, live LLM connection testing, sample capsule seeding, and full JSON + photo backup/restore.
+Set your primary valet, temporarily **Call In** the other valet for a specific occasion (dynamically swapping palette colors, microcopy, avatar panels, and LLM persona), or **Tune** custom styling direction notes per valet. Includes Open-Meteo city search, live LLM connection testing, sample capsule seeding, and full JSON + photo backup/restore.
 
 <p align="center">
   <img src="docs/images/settings-valets-linen.png" alt="Settings page with Linen active theme, valet tuning controls, weather rules, and backup options" width="100%" />
@@ -98,15 +98,15 @@ Set your primary valet, temporarily **Call In** the other valet for a specific o
 
 ## Features
 
-- **Today's Pull (AI or Local Rules):** Fetches local weather via Open-Meteo (no API key needed), supports 5 occasion presets (`Everyday`, `Dinner / Date`, `Meeting / Office`, `Rainy Commute`, `Gym / Errands`), caches pulls per day/valet/occasion, asks for confirmation before spending AI tokens (`Confirm & generate with AI` vs. `Use local rules (0 tokens)`), and provides one-tap **Wear this** logging.
-- **The Closet Ledger:** Grid wardrobe catalog with local WebP photo optimization (`sharp`), drag-and-drop and clipboard-paste photo upload, silhouette/fabric/warmth/weather-sensitivity metadata, color swatches, wear counts, and `clean` / `needs_wash` toggling.
-- **Rotation, Laundry & Care:** Flags overworn garments so fabrics can rest, tracks wash cycles (`wears_since_wash` / `max_wears_before_wash`), rescues dust-collecting pieces with **Style today**, and logs full outfit history.
+- **Today's Pull (AI or Local Rules):** Fetches local weather via Open-Meteo (no API key needed), supports 5 occasion presets (`Everyday`, `Dinner / Date`, `Meeting / Office`, `Rainy Commute`, `Gym / Errands`), caches pulls per day/valet/occasion, and asks for confirmation before spending AI tokens (`Confirm & generate with AI` vs. `Use local rules (0 tokens)`).
+- **The Closet Ledger:** Grid wardrobe catalog with local WebP photo optimization (`sharp`), drag-and-drop and clipboard-paste photo upload, silhouette/fabric/warmth/weather-sensitivity metadata, color swatches, and quick care status toggling (`ready` / `needs_refresh` / `in_laundry`).
+- **Laundry & Care:** Separates unavailable pieces (**In laundry**) from garments that just need steaming or airing out (**Needs refreshing** — still viable to wear right away) with one-tap updates.
 - **Valet Drawer (Chat, Packing Mode, Buy Check):**
   - Grounded chat & wardrobe gap analysis with referenced owned garment chips.
   - **Packing Mode:** Destination-forecast capsule lists with interactive checklist state.
   - **Purchase Check (`Buy check?`):** Duplicate and gap evaluation before buying new pieces.
 - **Valet Call-Ins & Direction Tuning:** Pick a primary valet in Onboarding or Settings, temporarily **Call In** the other valet for an occasion, bench valets you rarely use, or add persistent custom styling direction notes (with quick inspiration chips) per valet.
-- **Wardrobe Backup & Restore:** Export and import portable JSON wardrobe backups (optionally embedding garment photos and outfit logs) with merge or replace modes, plus a 13-piece sample capsule seeder.
+- **Wardrobe Backup & Restore:** Export and import portable JSON wardrobe backups (optionally embedding garment photos) with merge or replace modes, plus a 13-piece sample capsule seeder.
 
 ---
 
@@ -164,7 +164,7 @@ Tansu publishes a prebuilt multi-arch (`linux/amd64` and `linux/arm64`) image to
 >
 > **Building locally from source (optional):** Run `docker build -t tansu .` or uncomment the `build:` section in [`docker-compose.yml`](docker-compose.yml).
 
-> **No LLM key yet?** Leave `LLM_API_KEY` blank. Tansu automatically runs a deterministic weather + rotation rule engine so Daily Pull, Packing Mode, Purchase Check, and grounded chat work out of the box with zero token spend.
+> **No LLM key yet?** Leave `LLM_API_KEY` blank. Tansu automatically runs a deterministic weather + care rule engine so Daily Pull, Packing Mode, Purchase Check, and grounded chat work out of the box with zero token spend.
 
 ---
 

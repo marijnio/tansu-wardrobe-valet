@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import {
   CURRENCY_CODES,
+  normalizeCareStatus,
   normalizeGarmentCategory,
   type AppSettings,
   type AvatarState,
-  type BackupOutfitLog,
   type BulkGarmentPatch,
   type BulkGarmentPerItemUpdate,
   type BulkUpdateGarmentsRequest,
@@ -17,8 +17,8 @@ import {
   type CustomCategory,
   type DailyPullResponse,
   type Garment,
+  type GarmentCareStatus,
   type GarmentCondition,
-  type OutfitLog,
   type OutfitRecommendation,
   type TempUnit,
   type UpdateGarmentInput,
@@ -54,9 +54,6 @@ function mapSettingsRow(row: Row): AppSettings {
     longitude: Number(row.longitude ?? 139.6503),
     temp_unit: (row.temp_unit === 'F' ? 'F' : 'C') as TempUnit,
     currency,
-    overworn_days_window: Number(row.overworn_days_window ?? 7),
-    overworn_threshold: Number(row.overworn_threshold ?? 3),
-    dust_collector_days: Number(row.dust_collector_days ?? 30),
     onboarding_completed: Number(row.onboarding_completed) === 1,
     custom_occasions: safeJsonParse<string[]>(row.custom_occasions, []),
     custom_categories: safeJsonParse<CustomCategory[]>(row.custom_categories, []),
@@ -89,15 +86,10 @@ export function mapGarmentRow(row: Row): Garment {
     condition: (row.condition as GarmentCondition | null) ?? null,
     image_path: (row.image_path as string | null) ?? null,
     thumb_path: (row.thumb_path as string | null) ?? null,
-    wear_count: Number(row.wear_count ?? 0),
-    wears_since_wash:
-      row.wears_since_wash !== null && row.wears_since_wash !== undefined
-        ? Number(row.wears_since_wash)
-        : null,
-    max_wears_before_wash: Number(row.max_wears_before_wash ?? 3),
-    laundry_status: (row.laundry_status as Garment['laundry_status']) ?? null,
-    last_worn_at: (row.last_worn_at as string | null) ?? null,
-    last_washed_at: (row.last_washed_at as string | null) ?? null,
+    care_status: normalizeCareStatus(
+      row.care_status as string | null | undefined,
+      row.laundry_status as string | null | undefined
+    ),
     notes: (row.notes as string | null) ?? null,
     description: (row.description as string | null) ?? null,
     archived: Number(row.archived) === 1,
@@ -131,9 +123,6 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       longitude = ?,
       temp_unit = ?,
       currency = ?,
-      overworn_days_window = ?,
-      overworn_threshold = ?,
-      dust_collector_days = ?,
       onboarding_completed = ?,
       custom_occasions = ?,
       custom_categories = ?,
@@ -147,9 +136,6 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     next.longitude,
     next.temp_unit,
     next.currency,
-    next.overworn_days_window,
-    next.overworn_threshold,
-    next.dust_collector_days,
     next.onboarding_completed ? 1 : 0,
     JSON.stringify(next.custom_occasions ?? []),
     JSON.stringify(next.custom_categories ?? []),
@@ -194,34 +180,21 @@ export function createGarment(
     id?: string;
     image_path?: string | null;
     thumb_path?: string | null;
-    wear_count?: number;
-    wears_since_wash?: number | null;
-    last_worn_at?: string | null;
-    last_washed_at?: string | null;
     created_at?: string;
   }
 ): Garment {
   const db = getDb();
   const id = extra?.id ?? crypto.randomUUID();
   const now = extra?.created_at ?? new Date().toISOString();
-  const laundryStatus = input.laundry_status ?? null;
-  const wearsSinceWash =
-    extra?.wears_since_wash !== undefined
-      ? extra.wears_since_wash
-      : input.wears_since_wash !== undefined
-      ? input.wears_since_wash
-      : laundryStatus === 'clean'
-      ? 0
-      : null;
+  const careStatus = input.care_status ?? 'ready';
 
   db.prepare(
     `INSERT INTO garments (
       id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
       colors, size, store_url, purchase_date, purchase_price, condition,
-      image_path, thumb_path, wear_count, wears_since_wash,
-      max_wears_before_wash, laundry_status, last_worn_at, last_washed_at,
-      notes, description, archived, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+      image_path, thumb_path, care_status, notes, description, archived,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
   ).run(
     id,
     input.name,
@@ -239,12 +212,7 @@ export function createGarment(
     input.condition ?? null,
     extra?.image_path ?? null,
     extra?.thumb_path ?? null,
-    extra?.wear_count ?? input.wear_count ?? 0,
-    wearsSinceWash,
-    input.max_wears_before_wash,
-    laundryStatus,
-    extra?.last_worn_at ?? null,
-    extra?.last_washed_at ?? null,
+    careStatus,
     input.notes ?? null,
     input.description ?? null,
     now,
@@ -259,8 +227,6 @@ export function updateGarment(
   patch: UpdateGarmentInput & {
     image_path?: string | null;
     thumb_path?: string | null;
-    last_worn_at?: string | null;
-    last_washed_at?: string | null;
   }
 ): Garment | null {
   const db = getDb();
@@ -300,65 +266,19 @@ export function updateGarment(
       patch.image_path !== undefined ? patch.image_path : existing.image_path,
     thumb_path:
       patch.thumb_path !== undefined ? patch.thumb_path : existing.thumb_path,
-    wear_count: patch.wear_count ?? existing.wear_count,
-    wears_since_wash:
-      patch.wears_since_wash !== undefined
-        ? patch.wears_since_wash
-        : existing.wears_since_wash,
-    max_wears_before_wash:
-      patch.max_wears_before_wash ?? existing.max_wears_before_wash,
-    laundry_status:
-      patch.laundry_status !== undefined
-        ? patch.laundry_status
-        : existing.laundry_status,
-    last_worn_at:
-      patch.last_worn_at !== undefined
-        ? patch.last_worn_at
-        : existing.last_worn_at,
-    last_washed_at:
-      patch.last_washed_at !== undefined
-        ? patch.last_washed_at
-        : existing.last_washed_at,
+    care_status: patch.care_status ?? existing.care_status,
     notes: patch.notes !== undefined ? patch.notes : existing.notes,
     description:
       patch.description !== undefined ? patch.description : existing.description,
     archived: patch.archived !== undefined ? patch.archived : existing.archived,
   };
 
-  if (
-    patch.wear_count === 0 &&
-    existing.wear_count !== 0 &&
-    patch.last_worn_at === undefined
-  ) {
-    next.last_worn_at = null;
-  }
-
-  // If user marks clean manually, reset wears_since_wash (unless explicitly provided) and set last_washed_at (unless explicitly provided)
-  if (
-    patch.laundry_status === 'clean' &&
-    existing.laundry_status !== 'clean'
-  ) {
-    if (patch.wears_since_wash === undefined) {
-      next.wears_since_wash = 0;
-    }
-    if (patch.last_washed_at === undefined) {
-      next.last_washed_at = now;
-    }
-  } else if (
-    patch.laundry_status === null &&
-    patch.wears_since_wash === undefined
-  ) {
-    next.wears_since_wash = null;
-  }
-
   db.prepare(
     `UPDATE garments SET
       name = ?, brand = ?, category = ?, silhouette = ?, fabric = ?, warmth = ?,
       weather_sensitive = ?, colors = ?, size = ?, store_url = ?,
       purchase_date = ?, purchase_price = ?, condition = ?,
-      image_path = ?, thumb_path = ?,
-      wear_count = ?, wears_since_wash = ?, max_wears_before_wash = ?,
-      laundry_status = ?, last_worn_at = ?, last_washed_at = ?, notes = ?,
+      image_path = ?, thumb_path = ?, care_status = ?, notes = ?,
       description = ?, archived = ?, updated_at = ?
     WHERE id = ?`
   ).run(
@@ -377,12 +297,7 @@ export function updateGarment(
     next.condition,
     next.image_path,
     next.thumb_path,
-    next.wear_count,
-    next.wears_since_wash,
-    next.max_wears_before_wash,
-    next.laundry_status,
-    next.last_worn_at,
-    next.last_washed_at,
+    next.care_status,
     next.notes,
     next.description,
     next.archived ? 1 : 0,
@@ -415,9 +330,7 @@ export function bulkUpdateGarments(
     const updateStmt = db.prepare(
       `UPDATE garments SET
         brand = ?, category = ?, silhouette = ?, warmth = ?, weather_sensitive = ?,
-        size = ?, condition = ?, wear_count = ?, wears_since_wash = ?,
-        max_wears_before_wash = ?, laundry_status = ?, last_worn_at = ?,
-        last_washed_at = ?, updated_at = ?
+        size = ?, condition = ?, care_status = ?, updated_at = ?
       WHERE id = ?`
     );
 
@@ -429,20 +342,8 @@ export function bulkUpdateGarments(
       if (patch.condition !== undefined) {
         undoPatch.condition = existing.condition;
       }
-      if (patch.laundry_status !== undefined) {
-        undoPatch.laundry_status = existing.laundry_status;
-        undoPatch.wears_since_wash = existing.wears_since_wash;
-        undoPatch.last_washed_at = existing.last_washed_at;
-      }
-      if (patch.wears_since_wash !== undefined) {
-        undoPatch.wears_since_wash = existing.wears_since_wash;
-      }
-      if (patch.max_wears_before_wash !== undefined) {
-        undoPatch.max_wears_before_wash = existing.max_wears_before_wash;
-      }
-      if (patch.wear_count !== undefined || patch.wear_count_delta !== undefined) {
-        undoPatch.wear_count = existing.wear_count;
-        undoPatch.last_worn_at = existing.last_worn_at;
+      if (patch.care_status !== undefined) {
+        undoPatch.care_status = existing.care_status;
       }
       if (patch.category !== undefined) {
         undoPatch.category = existing.category;
@@ -462,12 +363,6 @@ export function bulkUpdateGarments(
       if (patch.size !== undefined) {
         undoPatch.size = existing.size;
       }
-      if (patch.last_worn_at !== undefined) {
-        undoPatch.last_worn_at = existing.last_worn_at;
-      }
-      if (patch.last_washed_at !== undefined) {
-        undoPatch.last_washed_at = existing.last_washed_at;
-      }
 
       const nextBrand = patch.brand !== undefined ? patch.brand : existing.brand;
       const nextCategory =
@@ -483,53 +378,7 @@ export function bulkUpdateGarments(
       const nextSize = patch.size !== undefined ? patch.size : existing.size;
       const nextCondition =
         patch.condition !== undefined ? patch.condition : existing.condition;
-
-      const nextWearCount =
-        patch.wear_count !== undefined
-          ? patch.wear_count
-          : patch.wear_count_delta !== undefined
-          ? Math.max(0, existing.wear_count + patch.wear_count_delta)
-          : existing.wear_count;
-
-      const nextLastWornAt =
-        patch.last_worn_at !== undefined
-          ? patch.last_worn_at
-          : (patch.wear_count !== undefined ||
-              patch.wear_count_delta !== undefined) &&
-            nextWearCount === 0
-          ? null
-          : existing.last_worn_at;
-
-      const nextMaxWears =
-        patch.max_wears_before_wash ?? existing.max_wears_before_wash;
-
-      const nextLaundryStatus =
-        patch.laundry_status !== undefined
-          ? patch.laundry_status
-          : existing.laundry_status;
-
-      let nextWearsSinceWash =
-        patch.wears_since_wash !== undefined
-          ? patch.wears_since_wash
-          : existing.wears_since_wash;
-      let nextLastWashedAt =
-        patch.last_washed_at !== undefined
-          ? patch.last_washed_at
-          : existing.last_washed_at;
-
-      if (patch.laundry_status === 'clean') {
-        if (patch.wears_since_wash === undefined) {
-          nextWearsSinceWash = 0;
-        }
-        if (patch.last_washed_at === undefined) {
-          nextLastWashedAt = now;
-        }
-      } else if (
-        patch.laundry_status === null &&
-        patch.wears_since_wash === undefined
-      ) {
-        nextWearsSinceWash = null;
-      }
+      const nextCareStatus = patch.care_status ?? existing.care_status;
 
       updateStmt.run(
         nextBrand,
@@ -539,12 +388,7 @@ export function bulkUpdateGarments(
         nextWeatherSensitive ? 1 : 0,
         nextSize,
         nextCondition,
-        nextWearCount,
-        nextWearsSinceWash,
-        nextMaxWears,
-        nextLaundryStatus,
-        nextLastWornAt,
-        nextLastWashedAt,
+        nextCareStatus,
         now,
         id
       );
@@ -611,219 +455,41 @@ export function bulkDeleteGarments(ids: string[]): Garment[] {
   }
 }
 
-export function washGarments(garmentIds?: string[]): number {
+export function updateGarmentsCareStatus(params: {
+  garmentIds?: string[];
+  fromStatus?: GarmentCareStatus;
+  toStatus: GarmentCareStatus;
+}): number {
   const db = getDb();
   const now = new Date().toISOString();
 
-  if (!garmentIds || garmentIds.length === 0) {
+  if (params.garmentIds && params.garmentIds.length > 0) {
+    const uniqueIds = Array.from(new Set(params.garmentIds));
+    const placeholders = uniqueIds.map(() => '?').join(', ');
     const res = db
       .prepare(
         `UPDATE garments SET
-          laundry_status = 'clean',
-          wears_since_wash = 0,
-          last_washed_at = ?,
+          care_status = ?,
           updated_at = ?
-        WHERE laundry_status = 'needs_wash' AND archived = 0`
+        WHERE id IN (${placeholders}) AND archived = 0`
       )
-      .run(now, now);
+      .run(params.toStatus, now, ...uniqueIds);
     return Number(res.changes);
   }
 
-  const placeholders = garmentIds.map(() => '?').join(', ');
-  const res = db
-    .prepare(
-      `UPDATE garments SET
-        laundry_status = 'clean',
-        wears_since_wash = 0,
-        last_washed_at = ?,
-        updated_at = ?
-      WHERE id IN (${placeholders})`
-    )
-    .run(now, now, ...garmentIds);
-  return Number(res.changes);
-}
-
-export function recordOutfitWear(params: {
-  garmentIds: string[];
-  valetId: string;
-  occasion: string;
-  briefing: string | null;
-  weatherSnapshot: WeatherSnapshot | null;
-  wornAt?: string;
-}): OutfitLog {
-  const db = getDb();
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const wornAt = params.wornAt ?? now;
-  const uniqueIds = Array.from(new Set(params.garmentIds));
-
-  db.exec('BEGIN');
-  try {
-    db.prepare(
-      `INSERT INTO outfit_logs (id, worn_at, valet_id, occasion, briefing, weather_snapshot, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      wornAt,
-      params.valetId,
-      params.occasion,
-      params.briefing,
-      params.weatherSnapshot ? JSON.stringify(params.weatherSnapshot) : null,
-      now
-    );
-
-    const insertItem = db.prepare(
-      'INSERT INTO outfit_log_items (outfit_log_id, garment_id) VALUES (?, ?)'
-    );
-    const selectGarment = db.prepare(
-      'SELECT wears_since_wash, max_wears_before_wash, laundry_status, wear_count, last_worn_at FROM garments WHERE id = ?'
-    );
-    const updateGarmentStats = db.prepare(
-      `UPDATE garments SET
-        wear_count = ?,
-        wears_since_wash = ?,
-        laundry_status = ?,
-        last_worn_at = ?,
-        updated_at = ?
-      WHERE id = ?`
-    );
-
-    for (const gid of uniqueIds) {
-      const gRow = selectGarment.get(gid) as Row | undefined;
-      if (!gRow) continue;
-      insertItem.run(id, gid);
-      const nextWearCount = Number(gRow.wear_count ?? 0) + 1;
-      const currentLaundryStatus =
-        (gRow.laundry_status as Garment['laundry_status']) ?? null;
-      const hasTrackedSinceWash =
-        gRow.wears_since_wash !== null && gRow.wears_since_wash !== undefined;
-      const maxWears = Number(gRow.max_wears_before_wash ?? 3);
-
-      let nextSinceWash: number | null = null;
-      let nextStatus: Garment['laundry_status'] = currentLaundryStatus;
-      if (hasTrackedSinceWash) {
-        nextSinceWash = Number(gRow.wears_since_wash) + 1;
-        nextStatus = nextSinceWash >= maxWears ? 'needs_wash' : 'clean';
-      } else if (currentLaundryStatus === 'clean') {
-        nextSinceWash = 1;
-        nextStatus = nextSinceWash >= maxWears ? 'needs_wash' : 'clean';
-      }
-      const prevWorn = gRow.last_worn_at as string | null;
-      const effectiveLastWorn =
-        !prevWorn || wornAt > prevWorn ? wornAt : prevWorn;
-
-      updateGarmentStats.run(
-        nextWearCount,
-        nextSinceWash,
-        nextStatus,
-        effectiveLastWorn,
-        now,
-        gid
-      );
-    }
-
-    // Invalidate today's cached daily pulls so subsequent views don't recommend items that are now needs_wash
-    const todayKey = now.slice(0, 10);
-    db.prepare('DELETE FROM daily_pulls WHERE date_key = ?').run(todayKey);
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+  if (params.fromStatus) {
+    const res = db
+      .prepare(
+        `UPDATE garments SET
+          care_status = ?,
+          updated_at = ?
+        WHERE care_status = ? AND archived = 0`
+      )
+      .run(params.toStatus, now, params.fromStatus);
+    return Number(res.changes);
   }
 
-  return getOutfitLogById(id)!;
-}
-
-export function getOutfitLogById(id: string): OutfitLog | null {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM outfit_logs WHERE id = ?').get(id) as
-    | Row
-    | undefined;
-  if (!row) return null;
-
-  const itemRows = db
-    .prepare('SELECT garment_id FROM outfit_log_items WHERE outfit_log_id = ?')
-    .all(id) as Row[];
-  const garments = getGarmentsByIds(itemRows.map((r) => String(r.garment_id)));
-
-  return {
-    id: String(row.id),
-    worn_at: String(row.worn_at),
-    valet_id: String(row.valet_id),
-    occasion: String(row.occasion),
-    briefing: (row.briefing as string | null) ?? null,
-    weather_snapshot: safeJsonParse<WeatherSnapshot | null>(
-      row.weather_snapshot,
-      null
-    ),
-    garments,
-    created_at: String(row.created_at),
-  };
-}
-
-export function listOutfitLogs(limit = 20): OutfitLog[] {
-  const db = getDb();
-  const rows = db
-    .prepare('SELECT * FROM outfit_logs ORDER BY worn_at DESC LIMIT ?')
-    .all(limit) as Row[];
-  if (rows.length === 0) return [];
-
-  const logIds = rows.map((r) => String(r.id));
-  const placeholders = logIds.map(() => '?').join(', ');
-  const joinRows = db
-    .prepare(
-      `SELECT oli.outfit_log_id, g.*
-       FROM outfit_log_items oli
-       JOIN garments g ON g.id = oli.garment_id
-       WHERE oli.outfit_log_id IN (${placeholders})`
-    )
-    .all(...logIds) as Row[];
-
-  const garmentsByLog = new Map<string, Garment[]>();
-  for (const jr of joinRows) {
-    const logId = String(jr.outfit_log_id);
-    const list = garmentsByLog.get(logId) ?? [];
-    list.push(mapGarmentRow(jr));
-    garmentsByLog.set(logId, list);
-  }
-
-  return rows.map((row) => {
-    const logId = String(row.id);
-    return {
-      id: logId,
-      worn_at: String(row.worn_at),
-      valet_id: String(row.valet_id),
-      occasion: String(row.occasion),
-      briefing: (row.briefing as string | null) ?? null,
-      weather_snapshot: safeJsonParse<WeatherSnapshot | null>(
-        row.weather_snapshot,
-        null
-      ),
-      garments: garmentsByLog.get(logId) ?? [],
-      created_at: String(row.created_at),
-    };
-  });
-}
-
-export function getRecentWearEvents(sinceIso: string): Array<{
-  garment_id: string;
-  worn_at: string;
-}> {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT oli.garment_id, ol.worn_at
-       FROM outfit_log_items oli
-       JOIN outfit_logs ol ON ol.id = oli.outfit_log_id
-       WHERE ol.worn_at >= ?
-       ORDER BY ol.worn_at DESC`
-    )
-    .all(sinceIso) as Row[];
-  return rows.map((r) => ({
-    garment_id: String(r.garment_id),
-    worn_at: String(r.worn_at),
-  }));
+  return 0;
 }
 
 export function getCachedDailyPull(
@@ -1340,47 +1006,4 @@ export function addChatMessage(params: {
     avatar_state: params.avatarState ?? null,
     created_at: now,
   };
-}
-
-export function listAllOutfitLogsForBackup(): BackupOutfitLog[] {
-  const db = getDb();
-  const rows = db
-    .prepare('SELECT * FROM outfit_logs ORDER BY worn_at DESC')
-    .all() as Row[];
-  if (rows.length === 0) return [];
-
-  const joinRows = db
-    .prepare('SELECT outfit_log_id, garment_id FROM outfit_log_items')
-    .all() as Row[];
-
-  const garmentIdsByLog = new Map<string, string[]>();
-  for (const jr of joinRows) {
-    const logId = String(jr.outfit_log_id);
-    const list = garmentIdsByLog.get(logId) ?? [];
-    list.push(String(jr.garment_id));
-    garmentIdsByLog.set(logId, list);
-  }
-
-  return rows.map((row) => {
-    const id = String(row.id);
-    return {
-      id,
-      worn_at: String(row.worn_at),
-      valet_id: String(row.valet_id),
-      occasion: String(row.occasion),
-      briefing: (row.briefing as string | null) ?? null,
-      weather_snapshot: safeJsonParse<WeatherSnapshot | null>(
-        row.weather_snapshot,
-        null
-      ),
-      garment_ids: garmentIdsByLog.get(id) ?? [],
-      created_at: String(row.created_at),
-    };
-  });
-}
-
-export function listOutfitLogIds(): Set<string> {
-  const db = getDb();
-  const rows = db.prepare('SELECT id FROM outfit_logs').all() as Row[];
-  return new Set(rows.map((r) => String(r.id)));
 }

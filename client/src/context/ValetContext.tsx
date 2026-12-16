@@ -138,9 +138,7 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   const refreshCareBadge = useCallback(async () => {
     try {
       const summary = await api.getCareSummary();
-      setCareBadgeCount(
-        summary.needs_wash.length + summary.overworn.length
-      );
+      setCareBadgeCount(summary.in_laundry.length);
     } catch {
       // Ignore if unauthenticated
     }

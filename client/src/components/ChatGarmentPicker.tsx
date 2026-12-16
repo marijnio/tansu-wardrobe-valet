@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Droplets, Search, X } from 'lucide-react';
+import { Check, Droplets, Search, Wind, X } from 'lucide-react';
 import {
   MAX_CHAT_ATTACHED_GARMENTS,
   getCategoryLabel,
@@ -263,9 +263,14 @@ export function ChatGarmentPicker({
                       <span className="text-xs font-semibold text-[var(--ink)] truncate">
                         {g.name}
                       </span>
-                      {g.laundry_status === 'needs_wash' && (
+                      {g.care_status === 'in_laundry' && (
                         <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface)] text-muted shrink-0">
-                          <Droplets size={9} /> Needs wash
+                          <Droplets size={9} /> In laundry
+                        </span>
+                      )}
+                      {g.care_status === 'needs_refresh' && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 shrink-0">
+                          <Wind size={9} /> Refresh
                         </span>
                       )}
                     </div>

@@ -21,6 +21,7 @@ import {
   AlertCircle,
   Loader2,
   RefreshCw,
+  Wind,
 } from 'lucide-react';
 import {
   GARMENT_SILHOUETTES,
@@ -166,7 +167,6 @@ export function ChatDrawer() {
     callInValet,
     callInModalOpen,
     setCallInModalOpen,
-    refreshCareBadge,
     showToast,
   } = useValet();
   const activeCategories = useMemo(
@@ -209,10 +209,6 @@ export function ChatDrawer() {
     Garment[] | null
   >(null);
   const [updatingFocus, setUpdatingFocus] = useState(false);
-  const [wearingMessageId, setWearingMessageId] = useState<string | null>(null);
-  const [wornOutfitMessageIds, setWornOutfitMessageIds] = useState<Set<string>>(
-    () => new Set()
-  );
 
   // Conversation management state
   const [searchQuery, setSearchQuery] = useState('');
@@ -696,29 +692,6 @@ export function ChatDrawer() {
       showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
     } finally {
       setDeletingId(null);
-    }
-  };
-
-  const handleWearSuggestedOutfit = async (message: ChatMessage) => {
-    const outfit = message.suggested_outfit;
-    if (!outfit || wearingMessageId || wornOutfitMessageIds.has(message.id)) {
-      return;
-    }
-    setWearingMessageId(message.id);
-    try {
-      await api.wearOutfit({
-        garmentIds: outfit.garment_ids,
-        valetId: activeValet.id,
-        occasion: outfit.occasion || 'Everyday',
-        briefing: outfit.briefing ?? message.content.slice(0, 500),
-      });
-      setWornOutfitMessageIds((prev) => new Set(prev).add(message.id));
-      showToast(activeValet.microcopy.outfit_logged);
-      await refreshCareBadge();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : activeValet.microcopy.error);
-    } finally {
-      setWearingMessageId(null);
     }
   };
 
@@ -1479,8 +1452,6 @@ export function ChatDrawer() {
                 const extraReferenced = (m.referenced_garments ?? []).filter(
                   (g) => !outfitIds.has(g.id)
                 );
-                const isWorn = wornOutfitMessageIds.has(m.id);
-                const isWearing = wearingMessageId === m.id;
 
                 return (
                   <div
@@ -1547,23 +1518,6 @@ export function ChatDrawer() {
                                   {outfit.title}
                                 </h4>
                               </div>
-                              <button
-                                type="button"
-                                disabled={isWearing || isWorn}
-                                onClick={() => void handleWearSuggestedOutfit(m)}
-                                className={`tansu-btn px-3 py-1 text-[11px] shrink-0 ${
-                                  isWorn
-                                    ? 'tansu-btn-secondary'
-                                    : 'tansu-btn-primary'
-                                }`}
-                              >
-                                <Check size={12} />
-                                {isWorn
-                                  ? 'Worn today'
-                                  : isWearing
-                                  ? 'Saving...'
-                                  : 'Wear this'}
-                              </button>
                             </div>
 
                             <div className="space-y-1.5">
@@ -1596,9 +1550,14 @@ export function ChatDrawer() {
                                         {capitalize(g.silhouette)} · {g.fabric}
                                       </p>
                                     </div>
-                                    {g.laundry_status === 'needs_wash' && (
+                                    {g.care_status === 'in_laundry' && (
                                       <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface)] text-muted shrink-0">
-                                        <Droplets size={9} /> Wash
+                                        <Droplets size={9} /> In laundry
+                                      </span>
+                                    )}
+                                    {g.care_status === 'needs_refresh' && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 shrink-0">
+                                        <Wind size={9} /> Refresh
                                       </span>
                                     )}
                                   </div>
@@ -1625,12 +1584,10 @@ export function ChatDrawer() {
                                 />
                                 <span>
                                   {g.name}
-                                  {g.laundry_status
-                                    ? ` · ${
-                                        g.laundry_status === 'needs_wash'
-                                          ? 'Needs wash'
-                                          : 'Clean'
-                                      }`
+                                  {g.care_status === 'in_laundry'
+                                    ? ' · In laundry'
+                                    : g.care_status === 'needs_refresh'
+                                    ? ' · Needs refreshing'
                                     : ''}
                                 </span>
                               </span>
@@ -2578,9 +2535,6 @@ export function ChatDrawer() {
                               {g.colors.join(', ') || 'neutral'}
                             </p>
                           </div>
-                          <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] tabular-nums">
-                            {g.wear_count} wears
-                          </span>
                         </div>
                       ))}
                     </div>

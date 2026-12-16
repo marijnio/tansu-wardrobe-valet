@@ -17,10 +17,10 @@ import type {
   DraftGarmentDescriptionResponse,
   FetchRemoteImageRequest,
   Garment,
+  GarmentCareStatus,
   GeocodingResult,
   ImportGarmentFromUrlRequest,
   ImportGarmentFromUrlResponse,
-  OutfitLog,
   PackingRequest,
   PackingResponse,
   PurchaseCheckRequest,
@@ -347,27 +347,17 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  wearOutfit: (body: {
-    garmentIds: string[];
-    valetId?: string;
-    occasion: string;
-    briefing?: string | null;
+  getCareSummary: () => request<CareSummary>('/api/care/summary'),
+
+  updateCareStatus: (body: {
+    garmentIds?: string[];
+    fromStatus?: GarmentCareStatus;
+    toStatus: GarmentCareStatus;
   }) =>
-    request<{ log: OutfitLog }>('/api/outfits/wear', {
+    request<{ updated_count: number; summary: CareSummary }>('/api/care/status', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-
-  getCareSummary: () => request<CareSummary>('/api/care/summary'),
-
-  washLaundry: (body: { garmentIds?: string[]; all?: boolean }) =>
-    request<{ updated_count: number; summary: CareSummary }>(
-      '/api/care/laundry/wash',
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }
-    ),
 
   listChatSessions: (valetId?: string) => {
     const qs = valetId ? `?valet_id=${encodeURIComponent(valetId)}` : '';

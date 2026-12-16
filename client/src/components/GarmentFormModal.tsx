@@ -18,18 +18,17 @@ import {
   GARMENT_CONDITION_LABELS,
   GARMENT_SILHOUETTES,
   GARMENT_WARMTHS,
-  computeCostPerWear,
   getActiveCategories,
   getCategoryLabel,
   getCategorySizePlaceholder,
   type BackupImage,
   type CreateGarmentInput,
   type Garment,
+  type GarmentCareStatus,
   type GarmentCategory,
   type GarmentCondition,
   type GarmentSilhouette,
   type GarmentWarmth,
-  type LaundryStatus,
   type ScrapedImageAsset,
 } from '@tansu/shared';
 import { ApiError, api } from '../api/client';
@@ -211,20 +210,8 @@ export function GarmentFormModal({
   const [condition, setCondition] = useState<GarmentCondition | ''>(
     garment?.condition ?? ''
   );
-  const [wearCountInput, setWearCountInput] = useState<string>(
-    String(garment?.wear_count ?? 0)
-  );
-  const [maxWears, setMaxWears] = useState(
-    garment?.max_wears_before_wash ?? 3
-  );
-  const [wearsSinceWashInput, setWearsSinceWashInput] = useState<string>(
-    garment?.wears_since_wash !== null &&
-      garment?.wears_since_wash !== undefined
-      ? String(garment.wears_since_wash)
-      : ''
-  );
-  const [laundryStatus, setLaundryStatus] = useState<LaundryStatus | ''>(
-    garment?.laundry_status ?? ''
+  const [careStatus, setCareStatus] = useState<GarmentCareStatus>(
+    garment?.care_status ?? 'ready'
   );
   const [weatherSensitive, setWeatherSensitive] = useState(
     garment?.weather_sensitive ?? false
@@ -234,29 +221,6 @@ export function GarmentFormModal({
 
   const currency = settings?.currency ?? 'EUR';
   const currencySymbol = getCurrencySymbol(currency);
-  const parsedPricePreview = (() => {
-    const trimmed = purchasePriceInput.trim();
-    if (!trimmed) return null;
-    const n = Number(trimmed);
-    return Number.isFinite(n) && n >= 0 && n <= 1000000 ? n : null;
-  })();
-  const parsedWearCountPreview = (() => {
-    const trimmed = wearCountInput.trim();
-    if (!trimmed) return 0;
-    const n = Number(trimmed);
-    return Number.isInteger(n) && n >= 0 && n <= 100000 ? n : null;
-  })();
-  const cpwPreview = (() => {
-    if (parsedPricePreview === null) return null;
-    if (parsedWearCountPreview !== null && parsedWearCountPreview > 0) {
-      const cpw = computeCostPerWear(parsedPricePreview, parsedWearCountPreview);
-      if (cpw === null) return null;
-      return `Cost per wear: ${formatPrice(cpw, currency)} across ${parsedWearCountPreview} ${
-        parsedWearCountPreview === 1 ? 'wear' : 'wears'
-      }`;
-    }
-    return `Paid ${formatPrice(parsedPricePreview, currency)} · Not worn yet`;
-  })();
 
   // Quick URL import state
   const [importOpen, setImportOpen] = useState(!isEdit);
@@ -498,7 +462,6 @@ export function GarmentFormModal({
       setWarmth(d.warmth);
       setWeatherSensitive(d.weather_sensitive);
       setColorsInput(d.colors.join(', '));
-      setMaxWears(d.max_wears_before_wash);
       if (d.size) setSize(d.size);
       if (
         d.purchase_price !== null &&
@@ -641,28 +604,6 @@ export function GarmentFormModal({
       parsedPurchasePrice = Math.round(n * 100) / 100;
     }
 
-    const trimmedWearCount = wearCountInput.trim();
-    let parsedWearCount = 0;
-    if (trimmedWearCount !== '') {
-      const n = Number(trimmedWearCount);
-      if (!Number.isInteger(n) || n < 0 || n > 100000) {
-        setError('Total wears must be a whole number (0 or more).');
-        return;
-      }
-      parsedWearCount = n;
-    }
-
-    const trimmedWearsSinceWash = wearsSinceWashInput.trim();
-    let parsedWearsSinceWash: number | null = null;
-    if (trimmedWearsSinceWash !== '') {
-      const n = Number(trimmedWearsSinceWash);
-      if (!Number.isInteger(n) || n < 0) {
-        setError('Times worn since wash must be a whole number (0 or more).');
-        return;
-      }
-      parsedWearsSinceWash = n;
-    }
-
     setSaving(true);
 
     const colors = colorsInput
@@ -684,10 +625,7 @@ export function GarmentFormModal({
       purchase_date: purchaseDate.trim() ? purchaseDate.trim() : null,
       purchase_price: parsedPurchasePrice,
       condition: condition || null,
-      wear_count: parsedWearCount,
-      wears_since_wash: parsedWearsSinceWash,
-      max_wears_before_wash: Number(maxWears) || 3,
-      laundry_status: laundryStatus || null,
+      care_status: careStatus,
       description: description.trim() ? description.trim() : null,
       notes: notes.trim() ? notes.trim() : null,
     };
@@ -1268,14 +1206,9 @@ export function GarmentFormModal({
                   </select>
                 </div>
               </div>
-              {cpwPreview && (
-                <p className="text-[11px] text-muted m-0 tabular-nums">
-                  {cpwPreview}
-                </p>
-              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
                   Warmth
@@ -1294,69 +1227,23 @@ export function GarmentFormModal({
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">
-                  Cleanliness
+                  Care status
                 </label>
                 <select
-                  value={laundryStatus}
-                  onChange={(e) => {
-                    const next = e.target.value as LaundryStatus | '';
-                    setLaundryStatus(next);
-                    if (next === '') {
-                      setWearsSinceWashInput('');
-                    } else if (next === 'clean' && wearsSinceWashInput === '') {
-                      setWearsSinceWashInput('0');
-                    }
-                  }}
+                  value={careStatus}
+                  onChange={(e) =>
+                    setCareStatus(e.target.value as GarmentCareStatus)
+                  }
                   className="tansu-input px-2.5 py-2 text-sm"
                 >
-                  <option value="">Not tracked</option>
-                  <option value="clean">Clean</option>
-                  <option value="needs_wash">Needs wash</option>
+                  <option value="ready">Ready to wear</option>
+                  <option value="needs_refresh">
+                    Needs refreshing (steam / air out)
+                  </option>
+                  <option value="in_laundry">
+                    In laundry (unavailable)
+                  </option>
                 </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">
-                  Wears since wash
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  placeholder="Not tracked"
-                  value={wearsSinceWashInput}
-                  onChange={(e) => setWearsSinceWashInput(e.target.value)}
-                  className="tansu-input px-3 py-2 text-sm tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">
-                  Total wears
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100000}
-                  step={1}
-                  value={wearCountInput}
-                  onChange={(e) => setWearCountInput(e.target.value)}
-                  className="tansu-input px-3 py-2 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">
-                  Wears / wash
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={maxWears}
-                  onChange={(e) => setMaxWears(Number(e.target.value))}
-                  className="tansu-input px-3 py-2 text-sm tabular-nums"
-                />
               </div>
             </div>
 

@@ -29,7 +29,6 @@ interface ParsedBackupPreview {
   exportedAt: string | null;
   garmentCount: number;
   photoCount: number;
-  outfitLogCount: number;
 }
 
 function formatBytes(bytes: number): string {
@@ -45,11 +44,6 @@ export function formatImportSummary(result: WardrobeImportResult): string {
       result.restored_photos > 0 ? ` (${result.restored_photos} photos)` : '';
     parts.push(
       `Imported ${result.imported_garments} piece${result.imported_garments === 1 ? '' : 's'}${photoText}`
-    );
-  }
-  if (result.imported_outfit_logs > 0) {
-    parts.push(
-      `${result.imported_outfit_logs} wear log${result.imported_outfit_logs === 1 ? '' : 's'}`
     );
   }
   let summary = parts.length > 0 ? `${parts.join(' and ')}.` : 'No new items imported.';
@@ -76,7 +70,6 @@ function inspectBackupJson(
       exportedAt: null,
       garmentCount: raw.length,
       photoCount: 0,
-      outfitLogCount: 0,
     };
   }
 
@@ -91,14 +84,10 @@ function inspectBackupJson(
     const obj = raw as {
       exported_at?: unknown;
       garments: Array<{ image?: { data?: unknown } | null }>;
-      outfit_logs?: unknown;
     };
     const photoCount = obj.garments.filter(
       (g) => g && typeof g === 'object' && g.image && typeof g.image.data === 'string'
     ).length;
-    const outfitLogCount = Array.isArray(obj.outfit_logs)
-      ? obj.outfit_logs.length
-      : 0;
 
     return {
       payload: raw as WardrobeImportRequest['backup'],
@@ -109,7 +98,6 @@ function inspectBackupJson(
         typeof obj.exported_at === 'string' ? obj.exported_at : null,
       garmentCount: obj.garments.length,
       photoCount,
-      outfitLogCount,
     };
   }
 
@@ -285,9 +273,8 @@ export function WardrobeBackupModal({
               </p>
               <p className="text-xs text-muted leading-relaxed m-0">
                 Includes every piece in your closet (including archived items),
-                wear counts, laundry state, outfit wear history, and optionally
-                your WebP garment photos so you can restore on another server or
-                after a reset.
+                care status, and optionally your WebP garment photos so you can
+                restore on another server or after a reset.
               </p>
             </div>
 
@@ -366,8 +353,8 @@ export function WardrobeBackupModal({
                   : 'Drop a Tansu backup (.json) here, or click to browse'}
               </p>
               <p className="text-[11px] text-muted m-0">
-                Supports Tansu Backup v1 (with photos & wear history) and legacy
-                JSON exports.
+                Supports Tansu Backup v1 (with photos &amp; care status) and
+                legacy JSON exports.
               </p>
             </div>
 
@@ -381,7 +368,7 @@ export function WardrobeBackupModal({
                     {formatBytes(preview.sizeBytes)}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                <div className="grid grid-cols-2 gap-2 text-center pt-1">
                   <div className="p-2 rounded-xl bg-white border border-[var(--border)]">
                     <p className="text-sm font-semibold m-0 tabular-nums">
                       {preview.garmentCount}
@@ -393,12 +380,6 @@ export function WardrobeBackupModal({
                       {preview.photoCount}
                     </p>
                     <p className="text-[11px] text-muted m-0">Photos</p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-white border border-[var(--border)]">
-                    <p className="text-sm font-semibold m-0 tabular-nums">
-                      {preview.outfitLogCount}
-                    </p>
-                    <p className="text-[11px] text-muted m-0">Wear logs</p>
                   </div>
                 </div>
                 {preview.exportedAt && (
@@ -431,8 +412,8 @@ export function WardrobeBackupModal({
                     Merge with current wardrobe (recommended)
                   </p>
                   <p className="text-muted m-0 mt-0.5">
-                    Adds new pieces and wear logs while keeping any existing
-                    pieces with matching IDs untouched.
+                    Adds new pieces while keeping any existing pieces with
+                    matching IDs untouched.
                   </p>
                 </div>
               </label>
@@ -457,8 +438,8 @@ export function WardrobeBackupModal({
                     Replace entire wardrobe
                   </p>
                   <p className="text-muted m-0 mt-0.5">
-                    Clears current pieces, photos, and wear logs, then restores
-                    everything from this backup.
+                    Clears current pieces and photos, then restores everything
+                    from this backup.
                   </p>
                 </div>
               </label>
@@ -468,8 +449,8 @@ export function WardrobeBackupModal({
               <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
                 <AlertTriangle size={15} className="shrink-0 mt-0.5" />
                 <span>
-                  Replace mode permanently deletes your current wardrobe pieces,
-                  uploaded photos, and outfit logs before restoring the backup.
+                  Replace mode permanently deletes your current wardrobe pieces
+                  and uploaded photos before restoring the backup.
                 </span>
               </div>
             )}

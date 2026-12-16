@@ -44,7 +44,6 @@ const ImportLlmOutputSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS).default('mid'),
   weather_sensitive: z.boolean().default(false),
   colors: z.array(z.string()).default([]),
-  max_wears_before_wash: z.number().int().min(1).max(60).default(3),
   description: z.string().min(1),
   notes: z.string().nullable().optional(),
   selected_image_index: z.number().int().min(0).nullable().optional(),
@@ -235,32 +234,6 @@ function inferWeatherSensitive(text: string): boolean {
   );
 }
 
-function defaultWearsBeforeWash(
-  category: GarmentCategory,
-  fabric: string
-): number {
-  const lower = fabric.toLowerCase();
-  if (lower.includes('denim')) return 15;
-  if (
-    category === 'jackets' ||
-    category === 'coats' ||
-    category === 'suits' ||
-    category === 'footwear' ||
-    category === 'accessories'
-  ) {
-    return 20;
-  }
-  if (category === 'pants-shorts') return 5;
-  if (
-    category === 'sweaters' ||
-    /\b(knit|sweater|wool|cardigan|hoodie|oxford)\b/i.test(lower)
-  ) {
-    return 4;
-  }
-  if (category === 'underwear' || category === 'activewear') return 1;
-  return 2;
-}
-
 /** Deterministic local fallback when no LLM is configured or LLM parsing fails. */
 export function buildLocalFallbackDraft(params: {
   scraped: ScrapedProductPage;
@@ -286,7 +259,6 @@ export function buildLocalFallbackDraft(params: {
   const fabric = inferFabric(scraped);
   const warmth = inferWarmth(combined, category);
   const weatherSensitive = inferWeatherSensitive(`${name} ${fabric} ${combined}`);
-  const maxWears = defaultWearsBeforeWash(category, `${name} ${fabric}`);
 
   const userColors = normalizeColorsInput(colorInput);
   const colors =
@@ -312,7 +284,6 @@ export function buildLocalFallbackDraft(params: {
     warmth,
     weather_sensitive: weatherSensitive,
     colors,
-    max_wears_before_wash: maxWears,
     size: sizeInput?.trim() ? clampString(sizeInput, 40) : null,
     description,
     notes: null,
@@ -451,7 +422,6 @@ Output strictly valid JSON matching:
   "warmth": "light | mid | heavy",
   "weather_sensitive": false,
   "colors": ["primary color", "optional secondary color"],
-  "max_wears_before_wash": 3,
   "description": "2-3 concise, factual sentences (<= 450 chars) describing silhouette/fit/drape, construction details (collar/neckline, pockets, closures, cuffs/hem, hardware), fabric texture/weight/finish, pattern if any, and formality/styling role. Zero marketing hype, prices, or store promos.",
   "notes": "Short care, wash, or fit reminder if mentioned on page (<= 200 chars), or null",
   "selected_image_index": 0
@@ -462,7 +432,6 @@ Rules:
 - COLOR OVERRIDE: If color_bought is provided, the user bought THAT specific colorway (the webpage often shows all variants or defaults to another color). Set "colors" to reflect color_bought, describe the piece in that colorway, and pick "selected_image_index" (0..N-1) matching the attached candidate image that best shows the garment in color_bought (avoid zoomed-in fabric swatches or unrelated lifestyle banners when a clean full-garment shot is available).
 - SIZE CONTEXT: If size_bought is provided, keep it in mind for fit notes if relevant, without inventing fit claims not supported by the page.
 - WEATHER SENSITIVITY: Set weather_sensitive=true for suede, nubuck, untreated leather, raw/selvedge denim, silk, or delicate cashmere/wool that shouldn't get soaked.
-- WASH CADENCE: Tees/base/activewear 1-2, button-downs 2-3, knits/chinos 4-6, denim 15-20, jackets/coats/suits/footwear/accessories 15-30.
 - If no candidate images are attached, set selected_image_index to null.`;
 
     const userPayload = JSON.stringify({
@@ -556,7 +525,6 @@ Rules:
           warmth: parsed.warmth,
           weather_sensitive: parsed.weather_sensitive,
           colors: finalColors,
-          max_wears_before_wash: parsed.max_wears_before_wash,
           size: input.size?.trim() ? clampString(input.size, 40) : null,
           description: clampString(parsed.description, 800),
           notes: parsed.notes?.trim() ? clampString(parsed.notes, 500) : null,

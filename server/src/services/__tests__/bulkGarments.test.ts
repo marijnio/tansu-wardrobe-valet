@@ -10,13 +10,10 @@ import {
   CreateGarmentSchema,
 } from '@tansu/shared';
 
-test('Bulk schemas validate allowed patches, deltas, extra fields, and reject invalid payloads', () => {
+test('Bulk schemas validate allowed patches, extra fields, and reject invalid payloads', () => {
   const validPatch = BulkGarmentPatchSchema.parse({
     condition: 'very_good',
-    laundry_status: 'clean',
-    wears_since_wash: 0,
-    max_wears_before_wash: 5,
-    wear_count_delta: -2,
+    care_status: 'needs_refresh',
     category: 'sweaters',
     silhouette: 'boxy',
     warmth: 'heavy',
@@ -25,32 +22,20 @@ test('Bulk schemas validate allowed patches, deltas, extra fields, and reject in
     size: '4',
   });
   assert.equal(validPatch.condition, 'very_good');
+  assert.equal(validPatch.care_status, 'needs_refresh');
   assert.equal(validPatch.brand, 'Auralee');
-  assert.equal(validPatch.wear_count_delta, -2);
 
   const validClearPatch = BulkGarmentPatchSchema.parse({
     condition: null,
-    laundry_status: null,
-    wears_since_wash: null,
     brand: '',
     size: '',
   });
   assert.equal(validClearPatch.condition, null);
-  assert.equal(validClearPatch.laundry_status, null);
-  assert.equal(validClearPatch.wears_since_wash, null);
   assert.equal(validClearPatch.brand, null);
   assert.equal(validClearPatch.size, null);
 
   // Reject empty patch
   assert.throws(() => BulkGarmentPatchSchema.parse({}));
-
-  // Reject setting both wear_count and wear_count_delta
-  assert.throws(() =>
-    BulkGarmentPatchSchema.parse({
-      wear_count: 5,
-      wear_count_delta: 1,
-    })
-  );
 
   // Reject unknown keys (.strict())
   assert.throws(() =>
@@ -60,14 +45,11 @@ test('Bulk schemas validate allowed patches, deltas, extra fields, and reject in
     })
   );
 
-  // Reject out-of-range values
+  // Reject invalid care_status values
   assert.throws(() =>
-    BulkGarmentPatchSchema.parse({ max_wears_before_wash: 0 })
+    BulkGarmentPatchSchema.parse({ care_status: 'clean' })
   );
-  assert.throws(() =>
-    BulkGarmentPatchSchema.parse({ max_wears_before_wash: 61 })
-  );
-  assert.throws(() => BulkGarmentPatchSchema.parse({ wear_count: -1 }));
+  assert.throws(() => BulkGarmentPatchSchema.parse({ care_status: null }));
 
   // Request schemas
   assert.ok(
@@ -79,8 +61,8 @@ test('Bulk schemas validate allowed patches, deltas, extra fields, and reject in
   assert.ok(
     BulkUpdateGarmentsRequestSchema.parse({
       updates: [
-        { id: 'g-1', patch: { wear_count: 3 } },
-        { id: 'g-2', patch: { laundry_status: null } },
+        { id: 'g-1', patch: { care_status: 'in_laundry' } },
+        { id: 'g-2', patch: { care_status: 'ready' } },
       ],
     })
   );
@@ -127,15 +109,8 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
         warmth: 'mid',
         size: 'L',
         condition: 'good',
-        wear_count: 5,
-        wears_since_wash: 2,
-        max_wears_before_wash: 4,
-        laundry_status: 'clean',
-      }),
-      {
-        last_worn_at: '2026-01-10T12:00:00.000Z',
-        last_washed_at: '2026-01-02T09:00:00.000Z',
-      }
+        care_status: 'ready',
+      })
     );
 
     const g2 = createGarment(
@@ -148,15 +123,8 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
         warmth: 'light',
         size: 'M',
         condition: null,
-        wear_count: 1,
-        wears_since_wash: 3,
-        max_wears_before_wash: 2,
-        laundry_status: 'needs_wash',
-      }),
-      {
-        last_worn_at: '2026-01-12T08:00:00.000Z',
-        last_washed_at: '2026-01-01T08:00:00.000Z',
-      }
+        care_status: 'in_laundry',
+      })
     );
 
     const g3 = createGarment(
@@ -169,13 +137,13 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
         warmth: 'mid',
         size: '2',
         condition: 'very_good',
-        wear_count: 0,
-        laundry_status: null,
+        care_status: 'needs_refresh',
       })
     );
 
-    assert.equal(g1.wear_count, 5);
-    assert.equal(g3.wears_since_wash, null);
+    assert.equal(g1.care_status, 'ready');
+    assert.equal(g2.care_status, 'in_laundry');
+    assert.equal(g3.care_status, 'needs_refresh');
 
     // 1. Uniform condition update + clear
     const condSet = bulkUpdateGarments({
@@ -196,99 +164,34 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
     // Restore g1.condition back to 'good' before comprehensive undo test
     bulkUpdateGarments({ ids: [g1.id], patch: { condition: 'good' } });
 
-    // 2. Cleanliness rules:
-    // - 'clean' resets wears_since_wash even when g1 was already 'clean' with wears_since_wash: 2
-    // - 'needs_wash' preserves wears_since_wash
-    // - null clears wears_since_wash
-    const cleanRes = bulkUpdateGarments({
+    // 2. Care status bulk updates + undo round-trip
+    const refreshRes = bulkUpdateGarments({
       ids: [g1.id, g2.id],
-      patch: { laundry_status: 'clean' },
+      patch: { care_status: 'needs_refresh' },
     });
-    assert.equal(getGarmentById(g1.id)!.laundry_status, 'clean');
-    assert.equal(getGarmentById(g1.id)!.wears_since_wash, 0);
-    assert.notEqual(
-      getGarmentById(g1.id)!.last_washed_at,
-      '2026-01-02T09:00:00.000Z'
-    );
-    assert.equal(getGarmentById(g2.id)!.laundry_status, 'clean');
-    assert.equal(getGarmentById(g2.id)!.wears_since_wash, 0);
+    assert.equal(getGarmentById(g1.id)!.care_status, 'needs_refresh');
+    assert.equal(getGarmentById(g2.id)!.care_status, 'needs_refresh');
 
-    // Undo cleanliness update and verify exact restoration!
-    bulkUpdateGarments({ updates: cleanRes.undoUpdates });
-    assert.equal(getGarmentById(g1.id)!.laundry_status, 'clean');
-    assert.equal(getGarmentById(g1.id)!.wears_since_wash, 2);
-    assert.equal(
-      getGarmentById(g1.id)!.last_washed_at,
-      '2026-01-02T09:00:00.000Z'
-    );
-    assert.equal(getGarmentById(g2.id)!.laundry_status, 'needs_wash');
-    assert.equal(getGarmentById(g2.id)!.wears_since_wash, 3);
-    assert.equal(
-      getGarmentById(g2.id)!.last_washed_at,
-      '2026-01-01T08:00:00.000Z'
-    );
+    bulkUpdateGarments({ updates: refreshRes.undoUpdates });
+    assert.equal(getGarmentById(g1.id)!.care_status, 'ready');
+    assert.equal(getGarmentById(g2.id)!.care_status, 'in_laundry');
 
-    // Setting needs_wash on g1 preserves wears_since_wash: 2
-    const needsWashRes = bulkUpdateGarments({
-      ids: [g1.id],
-      patch: { laundry_status: 'needs_wash' },
-    });
-    assert.equal(getGarmentById(g1.id)!.laundry_status, 'needs_wash');
-    assert.equal(getGarmentById(g1.id)!.wears_since_wash, 2);
-    bulkUpdateGarments({ updates: needsWashRes.undoUpdates });
-    assert.equal(getGarmentById(g1.id)!.laundry_status, 'clean');
-    assert.equal(getGarmentById(g1.id)!.wears_since_wash, 2);
-
-    // Setting null clears wears_since_wash
-    const untrackRes = bulkUpdateGarments({
-      ids: [g2.id],
-      patch: { laundry_status: null },
-    });
-    assert.equal(getGarmentById(g2.id)!.laundry_status, null);
-    assert.equal(getGarmentById(g2.id)!.wears_since_wash, null);
-    bulkUpdateGarments({ updates: untrackRes.undoUpdates });
-    assert.equal(getGarmentById(g2.id)!.laundry_status, 'needs_wash');
-    assert.equal(getGarmentById(g2.id)!.wears_since_wash, 3);
-
-    // 3. Duplicate ID deduplication and wear_count_delta clamping at 0
-    bulkUpdateGarments({
+    // 3. Duplicate ID deduplication
+    const dedupRes = bulkUpdateGarments({
       ids: [g1.id, g1.id],
-      patch: { wear_count_delta: 2 },
+      patch: { care_status: 'in_laundry' },
     });
-    assert.equal(getGarmentById(g1.id)!.wear_count, 7);
-
-    const clampDeltaRes = bulkUpdateGarments({
-      ids: [g1.id, g2.id],
-      patch: { wear_count_delta: -10 },
-    });
-    assert.equal(getGarmentById(g1.id)!.wear_count, 0);
-    assert.equal(getGarmentById(g1.id)!.last_worn_at, null);
-    assert.equal(getGarmentById(g2.id)!.wear_count, 0);
-    assert.equal(getGarmentById(g2.id)!.last_worn_at, null);
-
-    // Undo delta restores wear_count and last_worn_at!
-    bulkUpdateGarments({ updates: clampDeltaRes.undoUpdates });
-    assert.equal(getGarmentById(g1.id)!.wear_count, 7);
-    assert.equal(
-      getGarmentById(g1.id)!.last_worn_at,
-      '2026-01-10T12:00:00.000Z'
-    );
-    assert.equal(getGarmentById(g2.id)!.wear_count, 1);
-    assert.equal(
-      getGarmentById(g2.id)!.last_worn_at,
-      '2026-01-12T08:00:00.000Z'
-    );
-    // Reset g1 wear_count back to 5
-    bulkUpdateGarments({ ids: [g1.id], patch: { wear_count: 5 } });
+    assert.equal(dedupRes.updated.length, 1);
+    assert.equal(getGarmentById(g1.id)!.care_status, 'in_laundry');
+    bulkUpdateGarments({ updates: dedupRes.undoUpdates });
+    assert.equal(getGarmentById(g1.id)!.care_status, 'ready');
 
     // 4. Comprehensive heterogeneous multi-field bulk update + exact Undo round-trip
     const multiRes = bulkUpdateGarments({
       ids: [g1.id, g2.id, g3.id],
       patch: {
         condition: 'satisfactory',
-        laundry_status: 'clean',
-        max_wears_before_wash: 8,
-        wear_count: 0,
+        care_status: 'in_laundry',
         category: 'coats',
         silhouette: 'wide',
         warmth: 'heavy',
@@ -301,11 +204,7 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
     for (const id of [g1.id, g2.id, g3.id]) {
       const updated = getGarmentById(id)!;
       assert.equal(updated.condition, 'satisfactory');
-      assert.equal(updated.laundry_status, 'clean');
-      assert.equal(updated.wears_since_wash, 0);
-      assert.equal(updated.max_wears_before_wash, 8);
-      assert.equal(updated.wear_count, 0);
-      assert.equal(updated.last_worn_at, null);
+      assert.equal(updated.care_status, 'in_laundry');
       assert.equal(updated.category, 'coats');
       assert.equal(updated.silhouette, 'wide');
       assert.equal(updated.warmth, 'heavy');
@@ -321,12 +220,7 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
     const g3After = getGarmentById(g3.id)!;
 
     assert.equal(g1After.condition, 'good');
-    assert.equal(g1After.laundry_status, 'clean');
-    assert.equal(g1After.wears_since_wash, 2);
-    assert.equal(g1After.max_wears_before_wash, 4);
-    assert.equal(g1After.wear_count, 5);
-    assert.equal(g1After.last_worn_at, '2026-01-10T12:00:00.000Z');
-    assert.equal(g1After.last_washed_at, '2026-01-02T09:00:00.000Z');
+    assert.equal(g1After.care_status, 'ready');
     assert.equal(g1After.category, 'sweaters');
     assert.equal(g1After.silhouette, 'boxy');
     assert.equal(g1After.warmth, 'mid');
@@ -335,12 +229,7 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
     assert.equal(g1After.size, 'L');
 
     assert.equal(g2After.condition, null);
-    assert.equal(g2After.laundry_status, 'needs_wash');
-    assert.equal(g2After.wears_since_wash, 3);
-    assert.equal(g2After.max_wears_before_wash, 2);
-    assert.equal(g2After.wear_count, 1);
-    assert.equal(g2After.last_worn_at, '2026-01-12T08:00:00.000Z');
-    assert.equal(g2After.last_washed_at, '2026-01-01T08:00:00.000Z');
+    assert.equal(g2After.care_status, 'in_laundry');
     assert.equal(g2After.category, 'casual-shirts');
     assert.equal(g2After.silhouette, 'tailored');
     assert.equal(g2After.warmth, 'light');
@@ -348,11 +237,7 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
     assert.equal(g2After.size, 'M');
 
     assert.equal(g3After.condition, 'very_good');
-    assert.equal(g3After.laundry_status, null);
-    assert.equal(g3After.wears_since_wash, null);
-    assert.equal(g3After.wear_count, 0);
-    assert.equal(g3After.last_worn_at, null);
-    assert.equal(g3After.last_washed_at, null);
+    assert.equal(g3After.care_status, 'needs_refresh');
     assert.equal(g3After.category, 'jackets');
     assert.equal(g3After.brand, 'OrSlow');
     assert.equal(g3After.size, '2');
@@ -364,19 +249,19 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ids: [g1.id, g3.id],
-        patch: { wears_since_wash: 4 },
+        patch: { care_status: 'in_laundry' },
       }),
     });
     assert.equal(bulkPatchRes.status, 200);
     const bulkPatchJson = (await bulkPatchRes.json()) as {
       updated_count: number;
-      garments: Array<{ id: string; wears_since_wash: number | null }>;
+      garments: Array<{ id: string; care_status: string }>;
       undo_updates: unknown[];
     };
     assert.equal(bulkPatchJson.updated_count, 2);
     assert.equal(bulkPatchJson.undo_updates.length, 2);
-    assert.equal(getGarmentById(g1.id)!.wears_since_wash, 4);
-    assert.equal(getGarmentById(g3.id)!.wears_since_wash, 4);
+    assert.equal(getGarmentById(g1.id)!.care_status, 'in_laundry');
+    assert.equal(getGarmentById(g3.id)!.care_status, 'in_laundry');
 
     // Invalid bulk payload returns 400
     const badBulkRes = await garmentRoutes.request('/garments/bulk', {
@@ -412,7 +297,7 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
       [g3.id]
     );
 
-    // POST /garments accepts optional wear_count (JSON)
+    // POST /garments accepts optional care_status (JSON)
     const createJsonRes = await garmentRoutes.request('/garments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -420,30 +305,30 @@ test('Bulk repository operations, undo round-trip, and HTTP routes work end-to-e
         name: 'Vintage Tee',
         category: 't-shirts',
         fabric: 'cotton jersey',
-        wear_count: 14,
+        care_status: 'needs_refresh',
       }),
     });
     assert.equal(createJsonRes.status, 201);
     const createdJson = (await createJsonRes.json()) as {
-      garment: { id: string; wear_count: number };
+      garment: { id: string; care_status: string };
     };
-    assert.equal(createdJson.garment.wear_count, 14);
+    assert.equal(createdJson.garment.care_status, 'needs_refresh');
 
-    // POST /garments accepts optional wear_count (FormData)
+    // POST /garments accepts optional care_status (FormData)
     const fd = new FormData();
     fd.set('name', 'FormData Jeans');
     fd.set('category', 'pants-shorts');
     fd.set('fabric', 'denim');
-    fd.set('wear_count', '9');
+    fd.set('care_status', 'in_laundry');
     const createFormRes = await garmentRoutes.request('/garments', {
       method: 'POST',
       body: fd,
     });
     assert.equal(createFormRes.status, 201);
     const createdForm = (await createFormRes.json()) as {
-      garment: { id: string; wear_count: number };
+      garment: { id: string; care_status: string };
     };
-    assert.equal(createdForm.garment.wear_count, 9);
+    assert.equal(createdForm.garment.care_status, 'in_laundry');
 
     // POST /garments/bulk-delete deletes atomically and leaves others intact
     const bulkDelRes = await garmentRoutes.request('/garments/bulk-delete', {

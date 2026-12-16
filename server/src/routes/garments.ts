@@ -22,7 +22,6 @@ import {
   createGarment,
   deleteGarment,
   getGarmentById,
-  getSettings,
   listGarments,
   reassignGarmentCategory,
   updateGarment,
@@ -39,20 +38,18 @@ import {
   fetchRemoteImageAsWebp,
   ProductScrapeError,
 } from '../services/productScraper.js';
-import { enrichGarmentsWithRotation } from '../services/rotation.js';
+import { enrichGarmentsWithCare } from '../services/rotation.js';
 import { seedSampleWardrobe } from '../services/sampleSeed.js';
 import {
   removeGarmentImages,
   resolveUploadPath,
   saveGarmentImage,
 } from '../services/uploads.js';
-import { getDefaultValetId } from '../services/valets.js';
 
 export const garmentRoutes = new Hono();
 
 garmentRoutes.get('/garments', (c) => {
-  const settings = getSettings();
-  let garments = enrichGarmentsWithRotation(listGarments(), settings);
+  let garments = enrichGarmentsWithCare(listGarments());
 
   const category = c.req.query('category');
   const status = c.req.query('status');
@@ -67,10 +64,8 @@ garmentRoutes.get('/garments', (c) => {
       (g) => g.category === normalized || g.category === category
     );
   }
-  if (status === 'untracked') {
-    garments = garments.filter((g) => g.laundry_status === null);
-  } else if (status && status !== 'all') {
-    garments = garments.filter((g) => g.laundry_status === status);
+  if (status && status !== 'all') {
+    garments = garments.filter((g) => g.care_status === status);
   }
   if (condition === 'unspecified') {
     garments = garments.filter((g) => g.condition === null);
@@ -80,11 +75,7 @@ garmentRoutes.get('/garments', (c) => {
   if (silhouette && silhouette !== 'all') {
     garments = garments.filter((g) => g.silhouette === silhouette);
   }
-  if (flag === 'overworn') {
-    garments = garments.filter((g) => g.is_overworn);
-  } else if (flag === 'dust_collector') {
-    garments = garments.filter((g) => g.is_dust_collector);
-  } else if (flag === 'weather_sensitive') {
+  if (flag === 'weather_sensitive') {
     garments = garments.filter((g) => g.weather_sensitive);
   }
   if (q) {
@@ -107,11 +98,9 @@ garmentRoutes.get('/garments', (c) => {
 });
 
 garmentRoutes.post('/garments/seed-sample', (c) => {
-  const settings = getSettings();
-  const valetId = settings.primary_valet_id ?? getDefaultValetId();
-  const result = seedSampleWardrobe(valetId);
+  const result = seedSampleWardrobe();
   clearDailyPullsForToday();
-  const garments = enrichGarmentsWithRotation(listGarments(), settings);
+  const garments = enrichGarmentsWithCare(listGarments());
   return c.json({
     skipped: result.skipped,
     count: garments.length,
@@ -154,7 +143,7 @@ garmentRoutes.patch('/garments/bulk', async (c) => {
   if (updated.length > 0) {
     clearDailyPullsForToday();
   }
-  const enriched = enrichGarmentsWithRotation(updated, getSettings());
+  const enriched = enrichGarmentsWithCare(updated);
   return c.json({
     updated_count: enriched.length,
     garments: enriched,
@@ -223,15 +212,9 @@ garmentRoutes.post('/garments', async (c) => {
       const conditionStr =
         typeof rawCondition === 'string' ? rawCondition.trim() : '';
 
-      const rawWearCount = formData.get('wear_count');
-      const wearCountStr =
-        typeof rawWearCount === 'string' ? rawWearCount.trim() : '';
-      const rawWearsSinceWash = formData.get('wears_since_wash');
-      const wearsSinceWashStr =
-        typeof rawWearsSinceWash === 'string' ? rawWearsSinceWash.trim() : '';
-      const rawLaundryStatus = formData.get('laundry_status');
-      const laundryStatusStr =
-        typeof rawLaundryStatus === 'string' ? rawLaundryStatus.trim() : '';
+      const rawCareStatus = formData.get('care_status');
+      const careStatusStr =
+        typeof rawCareStatus === 'string' ? rawCareStatus.trim() : '';
 
       rawPayload = {
         name: formData.get('name'),
@@ -251,13 +234,7 @@ garmentRoutes.post('/garments', async (c) => {
           : null,
         purchase_price: purchasePriceStr ? Number(purchasePriceStr) : null,
         condition: conditionStr ? conditionStr : null,
-        wear_count: wearCountStr !== '' ? Number(wearCountStr) : undefined,
-        wears_since_wash:
-          wearsSinceWashStr !== '' ? Number(wearsSinceWashStr) : null,
-        max_wears_before_wash: Number(
-          formData.get('max_wears_before_wash') || 3
-        ),
-        laundry_status: laundryStatusStr ? laundryStatusStr : null,
+        care_status: careStatusStr || 'ready',
         notes: formData.get('notes') ? String(formData.get('notes')) : null,
         description: formData.get('description')
           ? String(formData.get('description'))
@@ -298,7 +275,7 @@ garmentRoutes.post('/garments', async (c) => {
 
   const garment = createGarment(parsed.data, imagePaths);
   clearDailyPullsForToday();
-  const [enriched] = enrichGarmentsWithRotation([garment], getSettings());
+  const [enriched] = enrichGarmentsWithCare([garment]);
   return c.json({ garment: enriched }, 201);
 });
 
@@ -418,7 +395,7 @@ garmentRoutes.post('/garments/draft-description', async (c) => {
 garmentRoutes.get('/garments/:id', (c) => {
   const garment = getGarmentById(c.req.param('id'));
   if (!garment) return c.json({ error: 'Garment not found' }, 404);
-  const [enriched] = enrichGarmentsWithRotation([garment], getSettings());
+  const [enriched] = enrichGarmentsWithCare([garment]);
   return c.json({ garment: enriched });
 });
 
@@ -436,7 +413,7 @@ garmentRoutes.patch('/garments/:id', async (c) => {
   const updated = updateGarment(id, parsed.data);
   if (!updated) return c.json({ error: 'Garment not found' }, 404);
   clearDailyPullsForToday();
-  const [enriched] = enrichGarmentsWithRotation([updated], getSettings());
+  const [enriched] = enrichGarmentsWithCare([updated]);
   return c.json({ garment: enriched });
 });
 
@@ -455,7 +432,7 @@ garmentRoutes.post('/garments/:id/image', async (c) => {
     const saved = await saveGarmentImage(file);
     removeGarmentImages(existing.image_path, existing.thumb_path);
     const updated = updateGarment(id, saved);
-    const [enriched] = enrichGarmentsWithRotation([updated!], getSettings());
+    const [enriched] = enrichGarmentsWithCare([updated!]);
     return c.json({ garment: enriched });
   } catch (err) {
     return c.json(

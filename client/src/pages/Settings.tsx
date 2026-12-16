@@ -62,13 +62,6 @@ export function Settings() {
   const [currency, setCurrency] = useState<CurrencyCode>(
     settings?.currency ?? 'EUR'
   );
-  const [overwornWindow, setOverwornWindow] = useState(
-    settings?.overworn_days_window ?? 7
-  );
-  const [overwornThreshold, setOverwornThreshold] = useState(
-    settings?.overworn_threshold ?? 3
-  );
-  const [dustDays, setDustDays] = useState(settings?.dust_collector_days ?? 30);
   const [llmTestResult, setLlmTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -112,9 +105,6 @@ export function Settings() {
     setCityQuery(settings.location_name);
     setTempUnit(settings.temp_unit);
     setCurrency(settings.currency ?? 'EUR');
-    setOverwornWindow(settings.overworn_days_window);
-    setOverwornThreshold(settings.overworn_threshold);
-    setDustDays(settings.dust_collector_days);
   }, [settings]);
 
   const handleCitySearch = async (val: string) => {
@@ -147,9 +137,6 @@ export function Settings() {
     await updateAppSettings({
       temp_unit: tempUnit,
       currency,
-      overworn_days_window: overwornWindow,
-      overworn_threshold: overwornThreshold,
-      dust_collector_days: dustDays,
     });
     await refreshCareBadge();
     showToast('Settings saved.');
@@ -538,12 +525,12 @@ export function Settings() {
         )}
       </section>
 
-      {/* Location & Rotation Thresholds */}
+      {/* Location & Display Preferences */}
       <form
         onSubmit={handleSaveThresholds}
         className="tansu-card p-5 space-y-4"
       >
-        <h2 className="text-base font-semibold m-0">Weather & rotation rules</h2>
+        <h2 className="text-base font-semibold m-0">Weather &amp; display</h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
           <div className="sm:col-span-2 relative">
@@ -607,48 +594,6 @@ export function Settings() {
                 </option>
               ))}
             </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1">
-              Overworn window (days)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={30}
-              value={overwornWindow}
-              onChange={(e) => setOverwornWindow(Number(e.target.value))}
-              className="tansu-input px-3.5 py-2 text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1">
-              Overworn threshold (wears)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={14}
-              value={overwornThreshold}
-              onChange={(e) => setOverwornThreshold(Number(e.target.value))}
-              className="tansu-input px-3.5 py-2 text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1">
-              Unworn alert (days)
-            </label>
-            <input
-              type="number"
-              min={7}
-              max={365}
-              value={dustDays}
-              onChange={(e) => setDustDays(Number(e.target.value))}
-              className="tansu-input px-3.5 py-2 text-sm tabular-nums"
-            />
           </div>
         </div>
 

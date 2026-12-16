@@ -1,4 +1,5 @@
 import {
+  getCareStatusLabel,
   getCategoryLabel,
   getConditionLabel,
   type BulkGarmentPatch,
@@ -55,67 +56,6 @@ export function summarizeSelectionField<T>(
   };
 }
 
-export interface NumericSelectionSummary {
-  summary: string;
-  min: number | null;
-  max: number | null;
-  untrackedCount: number;
-}
-
-export function summarizeNumericSelection(
-  garments: readonly Garment[],
-  getter: (g: Garment) => number | null,
-  emptyLabel = 'Not tracked'
-): NumericSelectionSummary {
-  if (garments.length === 0) {
-    return {
-      summary: 'None selected',
-      min: null,
-      max: null,
-      untrackedCount: 0,
-    };
-  }
-
-  let min: number | null = null;
-  let max: number | null = null;
-  let untrackedCount = 0;
-
-  for (const g of garments) {
-    const val = getter(g);
-    if (val === null || val === undefined || !Number.isFinite(val)) {
-      untrackedCount += 1;
-      continue;
-    }
-    if (min === null || val < min) min = val;
-    if (max === null || val > max) max = val;
-  }
-
-  if (min === null || max === null) {
-    return {
-      summary: `All: ${emptyLabel}`,
-      min: null,
-      max: null,
-      untrackedCount,
-    };
-  }
-
-  const untrackedNote =
-    untrackedCount > 0 ? ` (${untrackedCount} ${emptyLabel.toLowerCase()})` : '';
-
-  if (min === max) {
-    const summary =
-      untrackedCount === 0 ? `All: ${min}` : `${min}${untrackedNote}`;
-    return { summary, min, max, untrackedCount };
-  }
-
-  return {
-    summary: `Range: ${min}–${max}${untrackedNote}`,
-    min,
-    max,
-    untrackedCount,
-  };
-}
-
 export function describeBulkPatch(
   patch: BulkGarmentPatch,
   options?: { customCategories?: CustomCategory[] }
@@ -130,33 +70,8 @@ export function describeBulkPatch(
     );
   }
 
-  if (patch.laundry_status !== undefined) {
-    parts.push(
-      patch.laundry_status === 'clean'
-        ? 'Cleanliness → Clean'
-        : patch.laundry_status === 'needs_wash'
-        ? 'Cleanliness → Needs wash'
-        : 'Cleanliness → Not tracked'
-    );
-  }
-
-  if (patch.wears_since_wash !== undefined) {
-    parts.push(
-      patch.wears_since_wash === null
-        ? 'Wears since wash → Not tracked'
-        : `Wears since wash → ${patch.wears_since_wash}`
-    );
-  }
-
-  if (patch.max_wears_before_wash !== undefined) {
-    parts.push(`Wears / wash → ${patch.max_wears_before_wash}`);
-  }
-
-  if (patch.wear_count !== undefined) {
-    parts.push(`Total wears → ${patch.wear_count}`);
-  } else if (patch.wear_count_delta !== undefined) {
-    const sign = patch.wear_count_delta >= 0 ? '+' : '';
-    parts.push(`Total wears → ${sign}${patch.wear_count_delta}`);
+  if (patch.care_status !== undefined) {
+    parts.push(`Care status → ${getCareStatusLabel(patch.care_status)}`);
   }
 
   if (patch.category !== undefined) {

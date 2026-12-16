@@ -15,15 +15,16 @@ import {
   GARMENT_CONDITION_LABELS,
   GARMENT_SORT_OPTIONS,
   getActiveCategories,
+  getCareStatusLabel,
   getCategoryLabel,
   sortGarments,
   type BulkGarmentPerItemUpdate,
   type BulkUpdateGarmentsResponse,
   type CategoryOption,
   type Garment,
+  type GarmentCareStatus,
   type GarmentCondition,
   type GarmentSortOption,
-  type LaundryStatus,
 } from '@tansu/shared';
 import { api } from '../api/client';
 import { BulkActionBar } from '../components/BulkActionBar';
@@ -154,13 +155,9 @@ export function ClosetLedger() {
       }
       try {
         const status =
-          filterMode === 'clean' ||
-          filterMode === 'needs_wash' ||
-          filterMode === 'untracked'
-            ? filterMode
-            : undefined;
-        const flag =
-          filterMode === 'overworn' || filterMode === 'dust_collector'
+          filterMode === 'ready' ||
+          filterMode === 'needs_refresh' ||
+          filterMode === 'in_laundry'
             ? filterMode
             : undefined;
         const condition =
@@ -169,7 +166,6 @@ export function ClosetLedger() {
         const res = await api.listGarments({
           status,
           condition,
-          flag,
           q: query.trim() || undefined,
         });
         setGarments(res.garments);
@@ -518,21 +514,17 @@ export function ClosetLedger() {
     [reloadPreservingScroll, showToast]
   );
 
-  const handleQuickCleanliness = async (status: LaundryStatus | null) => {
+  const handleQuickCareStatus = async (status: GarmentCareStatus) => {
     if (bulkBusy || selectedGarments.length === 0) return;
     setBulkBusy(true);
     try {
       const res = await api.bulkUpdateGarments({
         ids: selectedGarments.map((g) => g.id),
-        patch: { laundry_status: status },
+        patch: { care_status: status },
       });
       await reloadPreservingScroll();
-      const label =
-        status === 'clean'
-          ? 'Cleanliness → Clean'
-          : status === 'needs_wash'
-          ? 'Cleanliness → Needs wash'
-          : 'Cleanliness → Not tracked';
+      await refreshCareBadge();
+      const label = `Care status → ${getCareStatusLabel(status)}`;
       showToast(
         `Updated ${res.updated_count} ${
           res.updated_count === 1 ? 'piece' : 'pieces'
@@ -602,19 +594,23 @@ export function ClosetLedger() {
     }
   };
 
-  const handleToggleLaundry = async (g: Garment) => {
-    if (togglingIds.has(g.id)) return;
-    const nextStatus = g.laundry_status === 'clean' ? 'needs_wash' : 'clean';
+  const handleChangeCareStatus = async (
+    g: Garment,
+    nextStatus: GarmentCareStatus
+  ) => {
+    if (togglingIds.has(g.id) || g.care_status === nextStatus) return;
     setTogglingIds((prev) => new Set(prev).add(g.id));
     try {
-      await api.updateGarment(g.id, { laundry_status: nextStatus });
-      await loadGarments({ silent: true });
+      await api.updateGarment(g.id, { care_status: nextStatus });
+      await reloadPreservingScroll();
       await refreshCareBadge();
-      showToast(
-        nextStatus === 'clean'
-          ? `${g.name} marked clean.`
-          : `${g.name} marked dirty.`
-      );
+      const message =
+        nextStatus === 'in_laundry'
+          ? `${g.name} moved to laundry.`
+          : nextStatus === 'needs_refresh'
+          ? `${g.name} marked as needs refreshing.`
+          : `${g.name} is ready to wear.`;
+      showToast(message);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Update failed');
     } finally {
@@ -637,10 +633,10 @@ export function ClosetLedger() {
             <GarmentListRow
               key={g.id}
               garment={g}
-              onToggleLaundry={handleToggleLaundry}
+              onChangeCareStatus={handleChangeCareStatus}
               onEdit={(item) => setModalGarment(item)}
               onAskValet={(item) => openChatWithGarments([item])}
-              togglingLaundry={togglingIds.has(g.id)}
+              updatingCareStatus={togglingIds.has(g.id)}
               customCategories={settings?.custom_categories}
               hideCategoryBadge={hideCategoryBadge}
               currency={settings?.currency ?? 'EUR'}
@@ -659,10 +655,10 @@ export function ClosetLedger() {
           <GarmentCard
             key={g.id}
             garment={g}
-            onToggleLaundry={handleToggleLaundry}
+            onChangeCareStatus={handleChangeCareStatus}
             onEdit={(item) => setModalGarment(item)}
             onAskValet={(item) => openChatWithGarments([item])}
-            togglingLaundry={togglingIds.has(g.id)}
+            updatingCareStatus={togglingIds.has(g.id)}
             customCategories={settings?.custom_categories}
             hideCategoryBadge={hideCategoryBadge}
             currency={settings?.currency ?? 'EUR'}
@@ -739,14 +735,12 @@ export function ClosetLedger() {
               value={filterMode}
               onChange={(e) => setFilterMode(e.target.value)}
               aria-label="Filter by status"
-              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-36 px-3.5 py-2 text-xs font-medium"
+              className="tansu-input !w-auto flex-1 sm:flex-none sm:!w-40 px-3.5 py-2 text-xs font-medium"
             >
               <option value="all">All statuses</option>
-              <option value="clean">Clean only</option>
-              <option value="needs_wash">Needs wash</option>
-              <option value="untracked">Untracked</option>
-              <option value="overworn">Needs rest</option>
-              <option value="dust_collector">Unworn pieces</option>
+              <option value="ready">Ready to wear</option>
+              <option value="needs_refresh">Needs refreshing</option>
+              <option value="in_laundry">In laundry</option>
             </select>
 
             <select
@@ -777,10 +771,8 @@ export function ClosetLedger() {
               <option value="created_desc">Newest added</option>
               <option value="purchase_date_desc">Purchase date: Newest</option>
               <option value="purchase_date_asc">Purchase date: Oldest</option>
-              <option value="wears_desc">Wears: Most worn</option>
-              <option value="wears_asc">Wears: Least worn</option>
-              <option value="cpw_desc">Cost / wear: Highest</option>
-              <option value="cpw_asc">Cost / wear: Lowest</option>
+              <option value="price_desc">Price: High to low</option>
+              <option value="price_asc">Price: Low to high</option>
             </select>
 
             <button
@@ -975,7 +967,7 @@ export function ClosetLedger() {
           onSelectAllVisible={handleSelectAllVisible}
           onClearSelection={handleClearSelection}
           onKeepVisibleOnly={handleKeepVisibleOnly}
-          onQuickCleanliness={(status) => void handleQuickCleanliness(status)}
+          onQuickCareStatus={(status) => void handleQuickCareStatus(status)}
           onAskValet={() => openChatWithGarments(selectedGarments)}
           onOpenBulkEdit={() => setBulkEditOpen(true)}
           onOpenBulkDelete={() => {

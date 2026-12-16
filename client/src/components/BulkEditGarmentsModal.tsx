@@ -12,17 +12,16 @@ import {
   type CategoryOption,
   type CustomCategory,
   type Garment,
+  type GarmentCareStatus,
   type GarmentCategory,
   type GarmentCondition,
   type GarmentSilhouette,
   type GarmentWarmth,
-  type LaundryStatus,
 } from '@tansu/shared';
 import { api } from '../api/client';
 import {
   describeBulkPatch,
   formatBulkPatchSummary,
-  summarizeNumericSelection,
   summarizeSelectionField,
 } from '../utils/bulkGarments';
 import { capitalize } from '../utils/garmentDisplay';
@@ -104,26 +103,16 @@ export function BulkEditGarmentsModal({
       (g) => g.condition,
       (val) => getConditionLabel(val) ?? 'Not specified'
     );
-    const laundry = summarizeSelectionField(
+    const careStatus = summarizeSelectionField(
       garments,
-      (g) => g.laundry_status,
+      (g) => g.care_status,
       (val) =>
-        val === 'clean'
-          ? 'Clean'
-          : val === 'needs_wash'
-          ? 'Needs wash'
-          : 'Not tracked'
+        val === 'ready'
+          ? 'Ready to wear'
+          : val === 'needs_refresh'
+          ? 'Needs refreshing'
+          : 'In laundry'
     );
-    const wearsSinceWash = summarizeNumericSelection(
-      garments,
-      (g) => g.wears_since_wash,
-      'Not tracked'
-    );
-    const maxWears = summarizeNumericSelection(
-      garments,
-      (g) => g.max_wears_before_wash
-    );
-    const wearCount = summarizeNumericSelection(garments, (g) => g.wear_count);
     const category = summarizeSelectionField(
       garments,
       (g) => g.category,
@@ -157,10 +146,7 @@ export function BulkEditGarmentsModal({
 
     return {
       condition,
-      laundry,
-      wearsSinceWash,
-      maxWears,
-      wearCount,
+      careStatus,
       category,
       warmth,
       silhouette,
@@ -176,40 +162,10 @@ export function BulkEditGarmentsModal({
     summaries.condition.uniformValue ?? ''
   );
 
-  const [laundryEnabled, setLaundryEnabled] = useState(false);
-  const [laundryValue, setLaundryValue] = useState<LaundryStatus | ''>(
-    summaries.laundry.uniformValue ?? 'clean'
+  const [careStatusEnabled, setCareStatusEnabled] = useState(false);
+  const [careStatusValue, setCareStatusValue] = useState<GarmentCareStatus>(
+    summaries.careStatus.uniformValue ?? 'ready'
   );
-
-  const [wearsSinceWashEnabled, setWearsSinceWashEnabled] = useState(false);
-  const [wearsSinceWashMode, setWearsSinceWashMode] = useState<'set' | 'clear'>(
-    'set'
-  );
-  const [wearsSinceWashInput, setWearsSinceWashInput] = useState<string>(
-    summaries.wearsSinceWash.min !== null &&
-      summaries.wearsSinceWash.min === summaries.wearsSinceWash.max &&
-      summaries.wearsSinceWash.untrackedCount === 0
-      ? String(summaries.wearsSinceWash.min)
-      : '0'
-  );
-
-  const [maxWearsEnabled, setMaxWearsEnabled] = useState(false);
-  const [maxWearsInput, setMaxWearsInput] = useState<string>(
-    summaries.maxWears.min !== null &&
-      summaries.maxWears.min === summaries.maxWears.max
-      ? String(summaries.maxWears.min)
-      : '3'
-  );
-
-  const [wearCountEnabled, setWearCountEnabled] = useState(false);
-  const [wearCountMode, setWearCountMode] = useState<'set' | 'delta'>('set');
-  const [wearCountInput, setWearCountInput] = useState<string>(
-    summaries.wearCount.min !== null &&
-      summaries.wearCount.min === summaries.wearCount.max
-      ? String(summaries.wearCount.min)
-      : '0'
-  );
-  const [wearCountDeltaInput, setWearCountDeltaInput] = useState<string>('1');
 
   // More fields (collapsible)
   const [moreOpen, setMoreOpen] = useState(false);
@@ -257,30 +213,6 @@ export function BulkEditGarmentsModal({
     Number(brandEnabled) +
     Number(sizeEnabled);
 
-  const deltaNumber = useMemo(() => {
-    const trimmed = wearCountDeltaInput.trim();
-    if (!trimmed) return null;
-    const n = Number(trimmed);
-    if (!Number.isInteger(n) || n < -10000 || n > 10000) return null;
-    return n;
-  }, [wearCountDeltaInput]);
-
-  const deltaPreview = useMemo(() => {
-    if (
-      deltaNumber === null ||
-      summaries.wearCount.min === null ||
-      summaries.wearCount.max === null
-    ) {
-      return null;
-    }
-    const nextMin = Math.max(0, summaries.wearCount.min + deltaNumber);
-    const nextMax = Math.max(0, summaries.wearCount.max + deltaNumber);
-    if (summaries.wearCount.min === summaries.wearCount.max) {
-      return `${summaries.wearCount.min} → ${nextMin}`;
-    }
-    return `${summaries.wearCount.min}–${summaries.wearCount.max} → ${nextMin}–${nextMax}`;
-  }, [deltaNumber, summaries.wearCount.max, summaries.wearCount.min]);
-
   const { patch, validationError } = useMemo<{
     patch: BulkGarmentPatch;
     validationError: string | null;
@@ -291,63 +223,8 @@ export function BulkEditGarmentsModal({
       nextPatch.condition = conditionValue ? conditionValue : null;
     }
 
-    if (laundryEnabled) {
-      nextPatch.laundry_status = laundryValue ? laundryValue : null;
-    }
-
-    if (wearsSinceWashEnabled) {
-      if (wearsSinceWashMode === 'clear') {
-        nextPatch.wears_since_wash = null;
-      } else {
-        const trimmed = wearsSinceWashInput.trim();
-        const n = Number(trimmed);
-        if (!trimmed || !Number.isInteger(n) || n < 0 || n > 10000) {
-          return {
-            patch: nextPatch,
-            validationError:
-              'Wears since wash must be a whole number from 0 to 10,000.',
-          };
-        }
-        nextPatch.wears_since_wash = n;
-      }
-    }
-
-    if (maxWearsEnabled) {
-      const trimmed = maxWearsInput.trim();
-      const n = Number(trimmed);
-      if (!trimmed || !Number.isInteger(n) || n < 1 || n > 60) {
-        return {
-          patch: nextPatch,
-          validationError: 'Wears / wash must be a whole number from 1 to 60.',
-        };
-      }
-      nextPatch.max_wears_before_wash = n;
-    }
-
-    if (wearCountEnabled) {
-      if (wearCountMode === 'set') {
-        const trimmed = wearCountInput.trim();
-        const n = Number(trimmed);
-        if (!trimmed || !Number.isInteger(n) || n < 0 || n > 100000) {
-          return {
-            patch: nextPatch,
-            validationError:
-              'Total wears must be a whole number from 0 to 100,000.',
-          };
-        }
-        nextPatch.wear_count = n;
-      } else {
-        const trimmed = wearCountDeltaInput.trim();
-        const n = Number(trimmed);
-        if (!trimmed || !Number.isInteger(n) || n < -10000 || n > 10000) {
-          return {
-            patch: nextPatch,
-            validationError:
-              'Wear count adjustment must be a whole number between -10,000 and +10,000.',
-          };
-        }
-        nextPatch.wear_count_delta = n;
-      }
+    if (careStatusEnabled) {
+      nextPatch.care_status = careStatusValue;
     }
 
     if (categoryEnabled) {
@@ -398,14 +275,12 @@ export function BulkEditGarmentsModal({
     brandClear,
     brandEnabled,
     brandValue,
+    careStatusEnabled,
+    careStatusValue,
     categoryEnabled,
     categoryValue,
     conditionEnabled,
     conditionValue,
-    laundryEnabled,
-    laundryValue,
-    maxWearsEnabled,
-    maxWearsInput,
     silhouetteEnabled,
     silhouetteValue,
     sizeClear,
@@ -413,13 +288,6 @@ export function BulkEditGarmentsModal({
     sizeValue,
     warmthEnabled,
     warmthValue,
-    wearCountDeltaInput,
-    wearCountEnabled,
-    wearCountInput,
-    wearCountMode,
-    wearsSinceWashEnabled,
-    wearsSinceWashInput,
-    wearsSinceWashMode,
     weatherSensitiveEnabled,
     weatherSensitiveValue,
   ]);
@@ -429,12 +297,7 @@ export function BulkEditGarmentsModal({
     [customCategories, patch]
   );
   const hasAnyEnabledField =
-    conditionEnabled ||
-    laundryEnabled ||
-    wearsSinceWashEnabled ||
-    maxWearsEnabled ||
-    wearCountEnabled ||
-    extraActiveCount > 0;
+    conditionEnabled || careStatusEnabled || extraActiveCount > 0;
 
   const canSubmit =
     !saving &&
@@ -503,7 +366,7 @@ export function BulkEditGarmentsModal({
           {/* Primary section */}
           <div className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted m-0">
-              Condition, cleanliness &amp; wears
+              Condition &amp; care status
             </h3>
 
             {/* Condition */}
@@ -531,28 +394,28 @@ export function BulkEditGarmentsModal({
               </select>
             </BulkFieldCard>
 
-            {/* Cleanliness */}
+            {/* Care status */}
             <BulkFieldCard
-              label="Cleanliness"
-              summary={summaries.laundry.summary}
-              enabled={laundryEnabled}
-              onToggle={setLaundryEnabled}
+              label="Care status"
+              summary={summaries.careStatus.summary}
+              enabled={careStatusEnabled}
+              onToggle={setCareStatusEnabled}
             >
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { value: 'clean', label: 'Clean' },
-                    { value: 'needs_wash', label: 'Needs wash' },
-                    { value: '', label: 'Not tracked' },
+                    { value: 'ready', label: 'Ready to wear' },
+                    { value: 'needs_refresh', label: 'Needs refreshing' },
+                    { value: 'in_laundry', label: 'In laundry' },
                   ] as const
                 ).map((opt) => {
-                  const active = laundryValue === opt.value;
+                  const active = careStatusValue === opt.value;
                   return (
                     <button
-                      key={opt.label}
+                      key={opt.value}
                       type="button"
-                      disabled={!laundryEnabled || saving}
-                      onClick={() => setLaundryValue(opt.value)}
+                      disabled={!careStatusEnabled || saving}
+                      onClick={() => setCareStatusValue(opt.value)}
                       className={`px-3 py-2 rounded-xl text-xs font-medium border cursor-pointer transition-colors ${
                         active
                           ? 'bg-[var(--accent)] text-[var(--accent-ink)] border-transparent'
@@ -565,179 +428,12 @@ export function BulkEditGarmentsModal({
                 })}
               </div>
               <p className="text-[11px] text-muted m-0 mt-2">
-                {laundryValue === 'clean'
-                  ? 'Marking Clean resets wears since wash to 0 (unless overridden below) and stamps last washed.'
-                  : laundryValue === ''
-                  ? 'Setting Not tracked also clears wears since wash.'
-                  : 'Moves pieces into the laundry basket without changing wears since wash.'}
+                {careStatusValue === 'ready'
+                  ? 'Marks pieces ready to wear in Daily Pull and Packing.'
+                  : careStatusValue === 'needs_refresh'
+                  ? 'Marks pieces as needing refreshing (e.g. steaming or airing out); still viable to wear today.'
+                  : 'Marks pieces as in laundry and unavailable until marked ready.'}
               </p>
-            </BulkFieldCard>
-
-            {/* Wears since wash */}
-            <BulkFieldCard
-              label="Wears since wash"
-              summary={summaries.wearsSinceWash.summary}
-              enabled={wearsSinceWashEnabled}
-              onToggle={setWearsSinceWashEnabled}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] shrink-0">
-                  <button
-                    type="button"
-                    disabled={!wearsSinceWashEnabled || saving}
-                    onClick={() => setWearsSinceWashMode('set')}
-                    className={`px-3 py-1.5 rounded-[10px] text-xs font-medium border-0 cursor-pointer transition-colors ${
-                      wearsSinceWashMode === 'set'
-                        ? 'bg-white text-[var(--ink)] shadow-2xs'
-                        : 'bg-transparent text-muted'
-                    }`}
-                  >
-                    Set number
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!wearsSinceWashEnabled || saving}
-                    onClick={() => setWearsSinceWashMode('clear')}
-                    className={`px-3 py-1.5 rounded-[10px] text-xs font-medium border-0 cursor-pointer transition-colors ${
-                      wearsSinceWashMode === 'clear'
-                        ? 'bg-white text-[var(--ink)] shadow-2xs'
-                        : 'bg-transparent text-muted'
-                    }`}
-                  >
-                    Clear (Not tracked)
-                  </button>
-                </div>
-
-                {wearsSinceWashMode === 'set' && (
-                  <input
-                    type="number"
-                    min={0}
-                    max={10000}
-                    step={1}
-                    disabled={!wearsSinceWashEnabled || saving}
-                    value={wearsSinceWashInput}
-                    onChange={(e) => setWearsSinceWashInput(e.target.value)}
-                    aria-label="Wears since wash number"
-                    className="tansu-input px-3 py-1.5 text-sm tabular-nums bg-white sm:max-w-[160px]"
-                  />
-                )}
-              </div>
-            </BulkFieldCard>
-
-            {/* Wears / wash */}
-            <BulkFieldCard
-              label="Wears / wash"
-              summary={summaries.maxWears.summary}
-              enabled={maxWearsEnabled}
-              onToggle={setMaxWearsEnabled}
-            >
-              <div className="flex items-center gap-2.5">
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  step={1}
-                  disabled={!maxWearsEnabled || saving}
-                  value={maxWearsInput}
-                  onChange={(e) => setMaxWearsInput(e.target.value)}
-                  aria-label="Wears before wash"
-                  className="tansu-input px-3 py-1.5 text-sm tabular-nums bg-white max-w-[140px]"
-                />
-                <span className="text-xs text-muted">
-                  wears before wash (1–60)
-                </span>
-              </div>
-            </BulkFieldCard>
-
-            {/* Total wears */}
-            <BulkFieldCard
-              label="Total wears"
-              summary={summaries.wearCount.summary}
-              enabled={wearCountEnabled}
-              onToggle={setWearCountEnabled}
-            >
-              <div className="space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                  <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] shrink-0">
-                    <button
-                      type="button"
-                      disabled={!wearCountEnabled || saving}
-                      onClick={() => setWearCountMode('set')}
-                      className={`px-3 py-1.5 rounded-[10px] text-xs font-medium border-0 cursor-pointer transition-colors ${
-                        wearCountMode === 'set'
-                          ? 'bg-white text-[var(--ink)] shadow-2xs'
-                          : 'bg-transparent text-muted'
-                      }`}
-                    >
-                      Set exact
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!wearCountEnabled || saving}
-                      onClick={() => setWearCountMode('delta')}
-                      className={`px-3 py-1.5 rounded-[10px] text-xs font-medium border-0 cursor-pointer transition-colors ${
-                        wearCountMode === 'delta'
-                          ? 'bg-white text-[var(--ink)] shadow-2xs'
-                          : 'bg-transparent text-muted'
-                      }`}
-                    >
-                      Adjust (+ / −)
-                    </button>
-                  </div>
-
-                  {wearCountMode === 'set' ? (
-                    <input
-                      type="number"
-                      min={0}
-                      max={100000}
-                      step={1}
-                      disabled={!wearCountEnabled || saving}
-                      value={wearCountInput}
-                      onChange={(e) => setWearCountInput(e.target.value)}
-                      aria-label="Total wears exact value"
-                      className="tansu-input px-3 py-1.5 text-sm tabular-nums bg-white sm:max-w-[160px]"
-                    />
-                  ) : (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <input
-                        type="number"
-                        min={-10000}
-                        max={10000}
-                        step={1}
-                        disabled={!wearCountEnabled || saving}
-                        value={wearCountDeltaInput}
-                        onChange={(e) => setWearCountDeltaInput(e.target.value)}
-                        aria-label="Total wears adjustment"
-                        className="tansu-input px-3 py-1.5 text-sm tabular-nums bg-white !w-28"
-                      />
-                      {[-1, 1, 5].map((step) => (
-                        <button
-                          key={step}
-                          type="button"
-                          disabled={!wearCountEnabled || saving}
-                          onClick={() =>
-                            setWearCountDeltaInput(String((deltaNumber ?? 0) + step))
-                          }
-                          className="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-[var(--bg)] border border-[var(--border)] text-[var(--ink)] hover:bg-[var(--surface)] cursor-pointer tabular-nums"
-                        >
-                          {step > 0 ? `+${step}` : step}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {wearCountMode === 'set' && wearCountInput.trim() === '0' && (
-                  <p className="text-[11px] text-muted m-0">
-                    Setting total wears to 0 will also clear the last worn date.
-                  </p>
-                )}
-                {wearCountMode === 'delta' && deltaPreview && (
-                  <p className="text-[11px] text-muted m-0 tabular-nums">
-                    Clamped at 0 · Preview: {deltaPreview}
-                  </p>
-                )}
-              </div>
             </BulkFieldCard>
           </div>
 

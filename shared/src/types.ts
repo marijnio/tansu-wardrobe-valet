@@ -185,8 +185,45 @@ export type GarmentSilhouette = (typeof GARMENT_SILHOUETTES)[number];
 export const GARMENT_WARMTHS = ['light', 'mid', 'heavy'] as const;
 export type GarmentWarmth = (typeof GARMENT_WARMTHS)[number];
 
-export const LAUNDRY_STATUSES = ['clean', 'needs_wash'] as const;
-export type LaundryStatus = (typeof LAUNDRY_STATUSES)[number];
+export const GARMENT_CARE_STATUSES = [
+  'ready',
+  'needs_refresh',
+  'in_laundry',
+] as const;
+export type GarmentCareStatus = (typeof GARMENT_CARE_STATUSES)[number];
+
+export const GARMENT_CARE_STATUS_LABELS: Record<GarmentCareStatus, string> = {
+  ready: 'Ready to wear',
+  needs_refresh: 'Needs refreshing',
+  in_laundry: 'In laundry',
+};
+
+export function getCareStatusLabel(status: GarmentCareStatus): string {
+  return GARMENT_CARE_STATUS_LABELS[status];
+}
+
+export function isGarmentWearable(
+  garment: Pick<Garment, 'care_status' | 'archived'>
+): boolean {
+  return !garment.archived && garment.care_status !== 'in_laundry';
+}
+
+export function normalizeCareStatus(
+  careStatus?: string | null,
+  legacyLaundryStatus?: string | null
+): GarmentCareStatus {
+  if (
+    careStatus === 'ready' ||
+    careStatus === 'needs_refresh' ||
+    careStatus === 'in_laundry'
+  ) {
+    return careStatus;
+  }
+  if (legacyLaundryStatus === 'needs_wash') {
+    return 'in_laundry';
+  }
+  return 'ready';
+}
 
 export const AVATAR_STATES = [
   'default',
@@ -275,11 +312,9 @@ export const ValetMicrocopySchema = z.object({
   loading: z.string(),
   chat_loading: z.string().optional(),
   empty_closet: z.string(),
-  outfit_logged: z.string(),
   error: z.string(),
   laundry_alert: z.string(),
-  overworn_alert: z.string(),
-  dust_collector: z.string(),
+  refresh_alert: z.string().optional(),
   call_in_greeting: z.string(),
   packing_intro: z.string(),
   purchase_intro: z.string(),
@@ -414,22 +449,12 @@ export const GarmentSchema = z.object({
   condition: z.enum(GARMENT_CONDITIONS).nullable(),
   image_path: z.string().nullable(),
   thumb_path: z.string().nullable(),
-  wear_count: z.number().int().nonnegative(),
-  wears_since_wash: z.number().int().nonnegative().nullable(),
-  max_wears_before_wash: z.number().int().positive(),
-  laundry_status: z.enum(LAUNDRY_STATUSES).nullable(),
-  last_worn_at: z.string().nullable(),
-  last_washed_at: z.string().nullable(),
+  care_status: z.enum(GARMENT_CARE_STATUSES).default('ready'),
   notes: z.string().nullable(),
   description: z.string().nullable(),
   archived: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
-  // Rotation computed flags (populated on read)
-  recent_wears: z.number().int().nonnegative().optional(),
-  is_overworn: z.boolean().optional(),
-  is_dust_collector: z.boolean().optional(),
-  days_since_worn: z.number().int().nonnegative().nullable().optional(),
 });
 export type Garment = z.infer<typeof GarmentSchema>;
 
@@ -447,20 +472,13 @@ export const CreateGarmentSchema = z.object({
   purchase_date: OptionalPurchaseDateSchema,
   purchase_price: OptionalPurchasePriceSchema,
   condition: OptionalConditionSchema,
-  wear_count: z.number().int().min(0).max(100000).optional(),
-  wears_since_wash: z.number().int().min(0).max(10000).nullable().optional(),
-  max_wears_before_wash: z.number().int().min(1).max(60).default(3),
-  laundry_status: z.enum(LAUNDRY_STATUSES).nullable().default(null),
+  care_status: z.enum(GARMENT_CARE_STATUSES).default('ready'),
   notes: z.string().trim().max(500).nullable().optional(),
   description: z.string().trim().max(800).nullable().optional(),
 });
 export type CreateGarmentInput = z.infer<typeof CreateGarmentSchema>;
 
 export const UpdateGarmentSchema = CreateGarmentSchema.partial().extend({
-  wear_count: z.number().int().min(0).max(100000).optional(),
-  wears_since_wash: z.number().int().min(0).max(10000).nullable().optional(),
-  last_worn_at: z.string().nullable().optional(),
-  last_washed_at: z.string().nullable().optional(),
   archived: z.boolean().optional(),
 });
 export type UpdateGarmentInput = z.infer<typeof UpdateGarmentSchema>;
@@ -518,7 +536,6 @@ export const OutfitRecommendationSchema = z.object({
   garments: z.array(GarmentSchema).optional(),
   briefing: z.string(),
   avatar_state: z.enum(AVATAR_STATES),
-  includes_dust_collector: z.boolean().optional(),
 });
 export type OutfitRecommendation = z.infer<typeof OutfitRecommendationSchema>;
 
@@ -533,31 +550,18 @@ export const DailyPullResponseSchema = z.object({
   summary_line: z.string(),
   created_at: z.string(),
   needs_generation: z.boolean().optional(),
-  clean_count: z.number().int().nonnegative().optional(),
+  available_count: z.number().int().nonnegative().optional(),
   total_count: z.number().int().nonnegative().optional(),
   cached_occasions: z.array(z.string()).optional(),
 });
 export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
 
-export const OutfitLogSchema = z.object({
-  id: z.string(),
-  worn_at: z.string(),
-  valet_id: z.string(),
-  occasion: z.string(),
-  briefing: z.string().nullable(),
-  weather_snapshot: WeatherSnapshotSchema.nullable(),
-  garments: z.array(GarmentSchema),
-  created_at: z.string(),
-});
-export type OutfitLog = z.infer<typeof OutfitLogSchema>;
-
 export const CareSummarySchema = z.object({
-  needs_wash: z.array(GarmentSchema),
-  overworn: z.array(GarmentSchema),
-  dust_collectors: z.array(GarmentSchema),
-  clean_count: z.number().int().nonnegative(),
+  in_laundry: z.array(GarmentSchema),
+  needs_refresh: z.array(GarmentSchema),
+  ready_count: z.number().int().nonnegative(),
+  available_count: z.number().int().nonnegative(),
   total_count: z.number().int().nonnegative(),
-  recent_logs: z.array(OutfitLogSchema),
 });
 export type CareSummary = z.infer<typeof CareSummarySchema>;
 
@@ -568,9 +572,6 @@ export const AppSettingsSchema = z.object({
   longitude: z.number(),
   temp_unit: z.enum(TEMP_UNITS),
   currency: z.enum(CURRENCY_CODES).default('EUR'),
-  overworn_days_window: z.number().int().min(1).max(30),
-  overworn_threshold: z.number().int().min(1).max(14),
-  dust_collector_days: z.number().int().min(7).max(365),
   onboarding_completed: z.boolean(),
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
   custom_categories: z.array(CustomCategorySchema).max(24).default([]),
@@ -589,9 +590,6 @@ export const UpdateSettingsSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   temp_unit: z.enum(TEMP_UNITS).optional(),
   currency: z.enum(CURRENCY_CODES).optional(),
-  overworn_days_window: z.number().int().min(1).max(30).optional(),
-  overworn_threshold: z.number().int().min(1).max(14).optional(),
-  dust_collector_days: z.number().int().min(7).max(365).optional(),
   onboarding_completed: z.boolean().optional(),
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
   custom_categories: z.array(CustomCategorySchema).max(24).optional(),
@@ -816,12 +814,8 @@ export const BackupGarmentSchema = z.object({
   purchase_date: OptionalPurchaseDateSchema,
   purchase_price: OptionalPurchasePriceSchema,
   condition: OptionalConditionSchema,
-  wear_count: z.number().int().min(0).default(0),
-  wears_since_wash: z.number().int().min(0).nullable().default(null),
-  max_wears_before_wash: z.number().int().min(1).max(60).default(3),
-  laundry_status: z.enum(LAUNDRY_STATUSES).nullable().default(null),
-  last_worn_at: z.string().nullable().optional(),
-  last_washed_at: z.string().nullable().optional(),
+  care_status: z.enum(GARMENT_CARE_STATUSES).optional(),
+  laundry_status: z.enum(['clean', 'needs_wash']).nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
   description: z.string().trim().max(800).nullable().optional(),
   archived: z.boolean().default(false),
@@ -831,25 +825,13 @@ export const BackupGarmentSchema = z.object({
 });
 export type BackupGarment = z.infer<typeof BackupGarmentSchema>;
 
-export const BackupOutfitLogSchema = z.object({
-  id: z.string().trim().min(1).max(120).optional(),
-  worn_at: z.string().min(1),
-  valet_id: z.string().trim().min(1).max(120),
-  occasion: z.string().trim().min(1).max(120).default('Everyday'),
-  briefing: z.string().nullable().optional(),
-  weather_snapshot: WeatherSnapshotSchema.nullable().optional(),
-  garment_ids: z.array(z.string().min(1)).default([]),
-  created_at: z.string().optional(),
-});
-export type BackupOutfitLog = z.infer<typeof BackupOutfitLogSchema>;
-
 export const WardrobeBackupSchema = z.object({
   format: z.literal(WARDROBE_BACKUP_FORMAT),
   version: z.literal(WARDROBE_BACKUP_VERSION),
   exported_at: z.string(),
   includes_photos: z.boolean().default(true),
   garments: z.array(BackupGarmentSchema).max(2000),
-  outfit_logs: z.array(BackupOutfitLogSchema).max(10000).default([]),
+  outfit_logs: z.array(z.unknown()).optional(),
 });
 export type WardrobeBackup = z.infer<typeof WardrobeBackupSchema>;
 
@@ -868,8 +850,6 @@ export const WardrobeImportResultSchema = z.object({
   skipped_garments: z.number().int().nonnegative(),
   restored_photos: z.number().int().nonnegative(),
   failed_photos: z.number().int().nonnegative(),
-  imported_outfit_logs: z.number().int().nonnegative(),
-  skipped_outfit_logs: z.number().int().nonnegative(),
   total_garments: z.number().int().nonnegative(),
 });
 export type WardrobeImportResult = z.infer<typeof WardrobeImportResultSchema>;
@@ -907,7 +887,6 @@ export const ImportGarmentDraftSchema = z.object({
   warmth: z.enum(GARMENT_WARMTHS),
   weather_sensitive: z.boolean(),
   colors: z.array(z.string()),
-  max_wears_before_wash: z.number().int().min(1).max(60),
   size: z.string().nullable(),
   description: z.string(),
   notes: z.string().nullable(),
@@ -973,28 +952,13 @@ export const GARMENT_SORT_OPTIONS = [
   'created_desc',
   'purchase_date_desc',
   'purchase_date_asc',
-  'wears_desc',
-  'wears_asc',
-  'cpw_desc',
-  'cpw_asc',
+  'price_desc',
+  'price_asc',
 ] as const;
 export type GarmentSortOption = (typeof GARMENT_SORT_OPTIONS)[number];
 
-export function computeCostPerWear(
-  purchasePrice: number | null | undefined,
-  wearCount: number
-): number | null {
-  if (purchasePrice === null || purchasePrice === undefined || wearCount <= 0) {
-    return null;
-  }
-  return Math.round((purchasePrice / wearCount) * 100) / 100;
-}
-
 export function sortGarments<
-  T extends Pick<
-    Garment,
-    'created_at' | 'purchase_date' | 'purchase_price' | 'wear_count'
-  >,
+  T extends Pick<Garment, 'created_at' | 'purchase_date' | 'purchase_price'>,
 >(garments: readonly T[], sortBy: GarmentSortOption): T[] {
   const copy = [...garments];
   const byCreatedDesc = (a: T, b: T) =>
@@ -1019,46 +983,16 @@ export function sortGarments<
         return cmp !== 0 ? cmp : byCreatedDesc(a, b);
       }
 
-      case 'wears_desc': {
-        const diff = b.wear_count - a.wear_count;
-        return diff !== 0 ? diff : byCreatedDesc(a, b);
-      }
-
-      case 'wears_asc': {
-        const diff = a.wear_count - b.wear_count;
-        return diff !== 0 ? diff : byCreatedDesc(a, b);
-      }
-
-      case 'cpw_desc': {
+      case 'price_desc':
+      case 'price_asc': {
         const aPrice = a.purchase_price;
         const bPrice = b.purchase_price;
         if (aPrice === null && bPrice === null) return byCreatedDesc(a, b);
         if (aPrice === null) return 1;
         if (bPrice === null) return -1;
-        const aEff = aPrice / Math.max(1, a.wear_count);
-        const bEff = bPrice / Math.max(1, b.wear_count);
-        const diff = bEff - aEff;
-        if (Math.abs(diff) > 1e-9) return diff;
-        const aZero = a.wear_count === 0;
-        const bZero = b.wear_count === 0;
-        if (aZero !== bZero) return aZero ? -1 : 1;
-        return byCreatedDesc(a, b);
-      }
-
-      case 'cpw_asc': {
-        const aPrice = a.purchase_price;
-        const bPrice = b.purchase_price;
-        if (aPrice === null && bPrice === null) return byCreatedDesc(a, b);
-        if (aPrice === null) return 1;
-        if (bPrice === null) return -1;
-        const aWorn = a.wear_count >= 1;
-        const bWorn = b.wear_count >= 1;
-        if (aWorn !== bWorn) return aWorn ? -1 : 1;
-        const aVal = aWorn ? aPrice / a.wear_count : aPrice;
-        const bVal = bWorn ? bPrice / b.wear_count : bPrice;
-        const diff = aVal - bVal;
-        if (Math.abs(diff) > 1e-9) return diff;
-        return byCreatedDesc(a, b);
+        const diff =
+          sortBy === 'price_desc' ? bPrice - aPrice : aPrice - bPrice;
+        return Math.abs(diff) > 1e-9 ? diff : byCreatedDesc(a, b);
       }
     }
   });
@@ -1070,29 +1004,16 @@ export const BulkGarmentPatchSchema = z
   .object({
     // Primary fields
     condition: OptionalConditionSchema,
-    laundry_status: z.enum(LAUNDRY_STATUSES).nullable().optional(),
-    wears_since_wash: z.number().int().min(0).max(10000).nullable().optional(),
-    max_wears_before_wash: z.number().int().min(1).max(60).optional(),
-    wear_count: z.number().int().min(0).max(100000).optional(),
-    wear_count_delta: z.number().int().min(-10000).max(10000).optional(),
-    // Extra fields (for "More fields" and future expansion)
+    care_status: z.enum(GARMENT_CARE_STATUSES).optional(),
+    // Extra fields
     category: GarmentCategorySchema.optional(),
     silhouette: z.enum(GARMENT_SILHOUETTES).optional(),
     warmth: z.enum(GARMENT_WARMTHS).optional(),
     weather_sensitive: z.boolean().optional(),
     brand: OptionalBrandSchema,
     size: OptionalSizeSchema,
-    // Restore/timestamp fields (for lossless Undo)
-    last_worn_at: z.string().nullable().optional(),
-    last_washed_at: z.string().nullable().optional(),
   })
   .strict()
-  .refine(
-    (p) => !(p.wear_count !== undefined && p.wear_count_delta !== undefined),
-    {
-      message: 'Cannot specify both wear_count and wear_count_delta',
-    }
-  )
   .refine((p) => Object.values(p).some((v) => v !== undefined), {
     message: 'Bulk patch must include at least one field to update',
   });
@@ -1139,7 +1060,7 @@ export interface BulkDeleteGarmentsResponse {
 
 export type ContextualChatGarmentInput = Pick<
   Garment,
-  'id' | 'name' | 'category' | 'warmth' | 'weather_sensitive' | 'laundry_status'
+  'id' | 'name' | 'category' | 'warmth' | 'weather_sensitive' | 'care_status'
 >;
 
 export function buildContextualChatPrompts(
@@ -1147,8 +1068,8 @@ export function buildContextualChatPrompts(
 ): string[] {
   if (attachedGarments.length === 0) {
     return [
-      'What needs washing right now?',
-      'Style my unworn pieces for tonight',
+      'What’s in laundry or needs refreshing?',
+      'Build an outfit for today’s weather',
       'Which shoes work if it rains later?',
       'What gaps should I fill in my wardrobe?',
     ];
@@ -1178,8 +1099,10 @@ export function buildContextualChatPrompts(
       : 'What shoes work best with this?';
 
     const careOrOccasionPrompt =
-      g.laundry_status === 'needs_wash'
+      g.care_status === 'in_laundry'
         ? 'How should I wash and care for this fabric?'
+        : g.care_status === 'needs_refresh'
+        ? 'How should I refresh or steam this fabric?'
         : 'What occasions and seasons does this fit best?';
 
     return [

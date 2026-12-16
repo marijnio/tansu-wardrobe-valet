@@ -34,7 +34,6 @@ test('buildLocalFallbackDraft applies user color & size overrides and garment he
   assert.equal(draft.size, 'L');
   assert.equal(draft.store_url, 'https://shop.example.com/products/selvedge-jacket');
   assert.ok(draft.description.includes('Raw Indigo'));
-  assert.ok(draft.max_wears_before_wash >= 15);
 });
 
 test('buildLocalFallbackDraft works from raw pasted text when no URL was scraped', () => {
@@ -177,12 +176,12 @@ test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy cat
       garment_id TEXT NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
       PRIMARY KEY (outfit_log_id, garment_id)
     );
-    INSERT INTO garments (id, name, category, silhouette, fabric, created_at, updated_at)
+    INSERT INTO garments (id, name, category, silhouette, fabric, laundry_status, created_at, updated_at)
     VALUES
-      ('g-top', 'Tee', 'top', 'boxy', 'cotton', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-      ('g-out', 'Jacket', 'outerwear', 'cropped', 'canvas', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-      ('g-bot', 'Chinos', 'bottom', 'wide', 'twill', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-      ('g-acc', 'Cap', 'accessory', 'relaxed', 'cotton', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      ('g-top', 'Tee', 'top', 'boxy', 'cotton', 'clean', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('g-out', 'Jacket', 'outerwear', 'cropped', 'canvas', 'needs_wash', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('g-bot', 'Chinos', 'bottom', 'wide', 'twill', 'clean', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('g-acc', 'Cap', 'accessory', 'relaxed', 'cotton', 'clean', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
     INSERT INTO outfit_logs (id, worn_at, valet_id, created_at)
     VALUES ('log-1', '2026-01-02T00:00:00Z', 'chino', '2026-01-02T00:00:00Z');
     INSERT INTO outfit_log_items (outfit_log_id, garment_id) VALUES ('log-1', 'g-top');
@@ -200,15 +199,23 @@ test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy cat
   assert.ok(colNames.has('purchase_date'));
   assert.ok(colNames.has('purchase_price'));
   assert.ok(colNames.has('condition'));
+  assert.ok(colNames.has('care_status'));
+  assert.equal(colNames.has('laundry_status'), false);
+  assert.equal(colNames.has('wear_count'), false);
+  assert.equal(colNames.has('wears_since_wash'), false);
+  assert.equal(colNames.has('max_wears_before_wash'), false);
 
   const rows = db
-    .prepare('SELECT id, category FROM garments ORDER BY id')
-    .all() as Array<{ id: string; category: string }>;
+    .prepare('SELECT id, category, care_status FROM garments ORDER BY id')
+    .all() as Array<{ id: string; category: string; care_status: string }>;
   const map = new Map(rows.map((r) => [r.id, r.category]));
+  const careMap = new Map(rows.map((r) => [r.id, r.care_status]));
   assert.equal(map.get('g-top'), 't-shirts');
   assert.equal(map.get('g-out'), 'jackets');
   assert.equal(map.get('g-bot'), 'pants-shorts');
   assert.equal(map.get('g-acc'), 'accessories');
+  assert.equal(careMap.get('g-top'), 'ready');
+  assert.equal(careMap.get('g-out'), 'in_laundry');
 
   // Verify custom categories can now be inserted without CHECK failure
   db.prepare(
@@ -217,9 +224,10 @@ test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy cat
   ).run();
 
   const customRow = db
-    .prepare('SELECT category FROM garments WHERE id = ?')
-    .get('g-custom') as { category: string };
+    .prepare('SELECT category, care_status FROM garments WHERE id = ?')
+    .get('g-custom') as { category: string; care_status: string };
   assert.equal(customRow.category, 'loungewear');
+  assert.equal(customRow.care_status, 'ready');
 
   // Verify outfit_log_items foreign key rows survived
   const logItem = db

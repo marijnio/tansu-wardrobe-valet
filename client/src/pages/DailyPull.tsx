@@ -11,7 +11,7 @@ import {
   Bookmark,
   X,
 } from 'lucide-react';
-import type { DailyPullResponse, OutfitRecommendation } from '@tansu/shared';
+import type { DailyPullResponse } from '@tansu/shared';
 import { api } from '../api/client';
 import { DailyPullCard } from '../components/DailyPullCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
@@ -47,8 +47,6 @@ export function DailyPull() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [confirmingRefresh, setConfirmingRefresh] = useState(false);
-  const [wearingId, setWearingId] = useState<string | null>(null);
-  const [wornIds, setWornIds] = useState<Set<string>>(new Set());
   const [addModalOpen, setAddModalOpen] = useState(false);
   const loadSeqRef = useRef(0);
 
@@ -106,31 +104,6 @@ export function DailyPull() {
       );
     } finally {
       setGenerating(false);
-    }
-  };
-
-  const handleWearThis = async (rec: OutfitRecommendation) => {
-    if (!activeValet) return;
-    setWearingId(rec.id);
-    try {
-      await api.wearOutfit({
-        garmentIds: rec.garment_ids,
-        valetId: activeValet.id,
-        occasion: rec.occasion,
-        briefing: rec.briefing,
-      });
-      setWornIds((prev) => new Set(prev).add(rec.id));
-      showToast(activeValet.microcopy.outfit_logged);
-      await refreshCareBadge();
-      if (focusGarmentId) {
-        setSearchParams({}, { replace: true });
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : activeValet.microcopy.error
-      );
-    } finally {
-      setWearingId(null);
     }
   };
 
@@ -463,7 +436,7 @@ export function DailyPull() {
         <div className="tansu-card p-8 text-center text-sm text-muted">
           {activeValet.microcopy.loading}
         </div>
-      ) : focusGarmentId && (pull?.clean_count ?? 2) >= 2 ? (
+      ) : focusGarmentId && (pull?.available_count ?? 2) >= 2 ? (
         <section className="tansu-card p-6 sm:p-8 text-center space-y-4">
           <div className="space-y-1.5 max-w-lg mx-auto">
             <h2 className="text-base font-semibold m-0 text-[var(--ink)]">
@@ -497,7 +470,7 @@ export function DailyPull() {
             </button>
           </div>
         </section>
-      ) : pull?.needs_generation && (pull.clean_count ?? 0) >= 2 ? (
+      ) : pull?.needs_generation && (pull.available_count ?? 0) >= 2 ? (
         <section className="tansu-card p-6 sm:p-8 text-center space-y-4">
           <div className="space-y-1.5 max-w-lg mx-auto">
             <h2 className="text-base font-semibold m-0 text-[var(--ink)]">
@@ -561,9 +534,6 @@ export function DailyPull() {
                 key={rec.id}
                 recommendation={rec}
                 index={idx}
-                wearing={wearingId === rec.id}
-                wornSuccess={wornIds.has(rec.id)}
-                onWearThis={handleWearThis}
               />
             ))}
           </section>
