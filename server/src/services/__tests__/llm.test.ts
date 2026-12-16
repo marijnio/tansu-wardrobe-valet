@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { config } from '../../config.js';
 import {
+  GEMINI_NEON_MAX_TOKENS_CAP,
   GEMINI_THINKING_MAX_TOKENS_CAP,
   GEMINI_THINKING_MIN_MAX_TOKENS,
   LlmError,
@@ -13,7 +14,12 @@ async function withLlmConfig(
   overrides: Partial<
     Pick<
       typeof config,
-      'llmProvider' | 'llmApiKey' | 'llmModel' | 'llmBaseUrl'
+      | 'llmProvider'
+      | 'llmApiKey'
+      | 'llmModel'
+      | 'llmBaseUrl'
+      | 'geminiApiKey'
+      | 'geminiBaseUrl'
     >
   >,
   fn: () => Promise<void>
@@ -23,6 +29,8 @@ async function withLlmConfig(
     llmApiKey: config.llmApiKey,
     llmModel: config.llmModel,
     llmBaseUrl: config.llmBaseUrl,
+    geminiApiKey: config.geminiApiKey,
+    geminiBaseUrl: config.geminiBaseUrl,
   };
   Object.assign(config, overrides);
   try {
@@ -47,23 +55,33 @@ test('resolveGeminiRequestOptions disables reasoning for 2.5-flash and budgets t
   assert.deepEqual(resolveGeminiRequestOptions('gemini-2.5-flash', 1100), {
     reasoningEffort: 'none',
     maxTokens: 1100,
+    maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+    omitTemperature: false,
   });
   assert.deepEqual(resolveGeminiRequestOptions('gemini-2.5-flash-lite', 450), {
     reasoningEffort: 'none',
     maxTokens: 450,
+    maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+    omitTemperature: false,
   });
 
   assert.deepEqual(resolveGeminiRequestOptions('gemini-4-hydrogen', 1100), {
     reasoningEffort: 'low',
     maxTokens: GEMINI_THINKING_MIN_MAX_TOKENS,
+    maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+    omitTemperature: true,
   });
   assert.deepEqual(resolveGeminiRequestOptions('gemini-2.5-pro', 3000), {
     reasoningEffort: 'low',
     maxTokens: 12000,
+    maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+    omitTemperature: false,
   });
   assert.deepEqual(resolveGeminiRequestOptions('gemini-3-flash', 5000), {
     reasoningEffort: 'low',
     maxTokens: GEMINI_THINKING_MAX_TOKENS_CAP,
+    maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+    omitTemperature: false,
   });
 });
 
@@ -118,6 +136,7 @@ test('callLlmChat retries transient 503 and 429 errors on Gemini and applies thi
       assert.equal(attempts, 3);
       assert.equal(capturedBodies[0]?.reasoning_effort, 'low');
       assert.equal(capturedBodies[0]?.max_tokens, GEMINI_THINKING_MIN_MAX_TOKENS);
+      assert.equal('temperature' in (capturedBodies[0] ?? {}), false);
     }
   );
 });
@@ -358,3 +377,197 @@ test('callLlmChat retries transient 529 and 503 responses on Anthropic path', as
     }
   );
 });
+
+test('resolveGeminiRequestOptions configures Gemini 4 Neon thinking depths, omitTemperature, and 65k cap', () => {
+  assert.deepEqual(resolveGeminiRequestOptions('gemini-4-neon', 900, 'low'), {
+    reasoningEffort: 'low',
+    maxTokens: GEMINI_THINKING_MIN_MAX_TOKENS,
+    maxTokensCap: GEMINI_NEON_MAX_TOKENS_CAP,
+    omitTemperature: true,
+  });
+  assert.deepEqual(resolveGeminiRequestOptions('gemini-4-neon', 900, 'medium'), {
+    reasoningEffort: 'medium',
+    maxTokens: 16384,
+    maxTokensCap: GEMINI_NEON_MAX_TOKENS_CAP,
+    omitTemperature: true,
+  });
+  assert.deepEqual(resolveGeminiRequestOptions('gemini-4-neon', 900, 'high'), {
+    reasoningEffort: 'high',
+    maxTokens: 32768,
+    maxTokensCap: GEMINI_NEON_MAX_TOKENS_CAP,
+    omitTemperature: true,
+  });
+});
+
+test('callLlmChat sends Gemini 4 Neon reasoning_effort, omits temperature, and doubles truncated max_tokens up to 65_536', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'gemini',
+      llmApiKey: 'AIza-neon-primary',
+      llmModel: 'gemini-2.5-flash',
+      llmBaseUrl: 'https://example.invalid/v1beta/openai',
+    },
+    async () => {
+      const bodies: Array<Record<string, unknown>> = [];
+      let attempts = 0;
+
+      const fetchMock: typeof fetch = async (_input, init) => {
+        attempts += 1;
+        bodies.push(
+          JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        );
+        if (attempts === 1) {
+          return makeJsonResponse({
+            choices: [
+              {
+                finish_reason: 'length',
+                message: { content: '{"reply":"Trun' },
+              },
+            ],
+          });
+        }
+        return makeJsonResponse({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '{"reply":"Full Neon reply."}' },
+            },
+          ],
+        });
+      };
+
+      const neonReply = await callLlmChat({
+        systemPrompt: 'Style advice.',
+        messages: [{ role: 'user', content: 'Layering?' }],
+        llmMode: 'gemini_neon',
+        geminiThinkingLevel: 'high',
+        jsonMode: true,
+        maxTokens: 900,
+        maxRetries: 1,
+        retryBaseDelayMs: 0,
+        fetchImpl: fetchMock,
+      });
+
+      assert.equal(neonReply, '{"reply":"Full Neon reply."}');
+      assert.equal(attempts, 2);
+      assert.equal(bodies[0]?.model, 'gemini-4-neon');
+      assert.equal(bodies[0]?.reasoning_effort, 'high');
+      assert.equal('temperature' in (bodies[0] ?? {}), false);
+      assert.equal(bodies[0]?.max_tokens, 32768);
+      assert.equal(bodies[1]?.max_tokens, GEMINI_NEON_MAX_TOKENS_CAP);
+
+      // Contrast with gemini-2.5-flash standard path still sending temperature
+      bodies.length = 0;
+      const flashReply = await callLlmChat({
+        systemPrompt: 'Style advice.',
+        messages: [{ role: 'user', content: 'Quick check?' }],
+        llmMode: 'default',
+        temperature: 0.4,
+        maxTokens: 600,
+        retryBaseDelayMs: 0,
+        fetchImpl: async (_input, init) => {
+          bodies.push(
+            JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          );
+          return makeJsonResponse({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: 'Quick flash reply.' },
+              },
+            ],
+          });
+        },
+      });
+
+      assert.equal(flashReply, 'Quick flash reply.');
+      assert.equal(bodies[0]?.model, 'gemini-2.5-flash');
+      assert.equal(bodies[0]?.temperature, 0.4);
+      assert.equal(bodies[0]?.reasoning_effort, 'none');
+    }
+  );
+});
+
+test('callLlmChat routes hybrid OpenAI primary + GEMINI_API_KEY Neon requests to distinct endpoints and keys', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'openai',
+      llmApiKey: 'sk-openai-test',
+      llmModel: 'gpt-4o-mini',
+      llmBaseUrl: 'https://openai.example.invalid/v1',
+      geminiApiKey: 'AIza-hybrid-test',
+      geminiBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+    },
+    async () => {
+      const seen: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+      const fetchMock: typeof fetch = async (input, init) => {
+        const headers = new Headers(init?.headers);
+        seen.push({
+          url: String(input),
+          auth: headers.get('authorization'),
+          body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        });
+        return makeJsonResponse({
+          choices: [{ finish_reason: 'stop', message: { content: 'OK' } }],
+        });
+      };
+
+      await callLlmChat({
+        systemPrompt: 'Sys',
+        messages: [{ role: 'user', content: 'Hi' }],
+        llmMode: 'default',
+        temperature: 0.5,
+        fetchImpl: fetchMock,
+      });
+      await callLlmChat({
+        systemPrompt: 'Sys',
+        messages: [{ role: 'user', content: 'Hi' }],
+        llmMode: 'gemini_neon',
+        geminiThinkingLevel: 'medium',
+        fetchImpl: fetchMock,
+      });
+
+      assert.equal(seen[0]?.url, 'https://openai.example.invalid/v1/chat/completions');
+      assert.equal(seen[0]?.auth, 'Bearer sk-openai-test');
+      assert.equal(seen[0]?.body.model, 'gpt-4o-mini');
+      assert.equal(seen[0]?.body.temperature, 0.5);
+
+      assert.equal(
+        seen[1]?.url,
+        'https://gemini.example.invalid/v1beta/openai/chat/completions'
+      );
+      assert.equal(seen[1]?.auth, 'Bearer AIza-hybrid-test');
+      assert.equal(seen[1]?.body.model, 'gemini-4-neon');
+      assert.equal(seen[1]?.body.reasoning_effort, 'medium');
+      assert.equal('temperature' in (seen[1]?.body ?? {}), false);
+    }
+  );
+});
+
+test('callLlmChat rejects gemini_neon with 503 LlmError when no Gemini key is configured', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'openai',
+      llmApiKey: 'sk-openai-only',
+      llmModel: 'gpt-4o-mini',
+      llmBaseUrl: 'https://openai.example.invalid/v1',
+      geminiApiKey: '',
+      geminiBaseUrl: '',
+    },
+    async () => {
+      await assert.rejects(
+        () =>
+          callLlmChat({
+            systemPrompt: 'Sys',
+            messages: [{ role: 'user', content: 'Ping' }],
+            llmMode: 'gemini_neon',
+          }),
+        (err: unknown) =>
+          err instanceof LlmError &&
+          err.status === 503 &&
+          err.message.includes('Gemini 4 Neon is not configured')
+      );
+    }
+  );
+});
+

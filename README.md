@@ -173,10 +173,16 @@ Tansu publishes a prebuilt multi-arch (`linux/amd64` and `linux/arm64`) image to
 | `LLM_PROVIDER` | Default `LLM_MODEL` | Notes |
 | :--- | :--- | :--- |
 | `openai` | `gpt-4o-mini` | Set `LLM_API_KEY` |
-| `gemini` | `gemini-2.5-flash` | Uses Google's OpenAI-compatible endpoint; set `LLM_API_KEY` |
+| `gemini` | `gemini-2.5-flash` | Uses Google's OpenAI-compatible endpoint; set `LLM_API_KEY` (supports `gemini-4-neon` on paid-tier keys) |
 | `anthropic` | `claude-3-5-haiku-latest` | Native Anthropic Messages API; set `LLM_API_KEY` |
 | `ollama` | `llama3.1` | Set `LLM_BASE_URL=http://host.docker.internal:11434/v1` (or LAN IP) |
 | `openai-compatible` | `gpt-4o-mini` | Set `LLM_BASE_URL` and optional `LLM_API_KEY` |
+
+### Using Gemini 4 Neon (`gemini-4-neon`)
+
+- **Single-provider or hybrid setup**: Set `LLM_PROVIDER=gemini` with `LLM_API_KEY`, or keep another primary provider (`openai`, `anthropic`, `ollama`) and add `GEMINI_API_KEY` (and optional `GEMINI_BASE_URL`) in `.env` so both standard models and **Gemini 4 Neon** are available side by side. Note that `gemini-4-neon` requires a **paid-tier Gemini API key**.
+- **Settings controls**: Under **Settings → AI backend**, choose the app-wide default model (`Environment default` vs `✦ Gemini 4 Neon`), configure **Gemini 4 Neon thinking depth** (`Low`, `Medium` default, or `High`), and test connectivity against either configuration.
+- **Per-chat and per-request switching**: When a Gemini API key is configured, an inline `Standard` vs `✦ Neon` toggle appears across **Valet Chat**, **Packing**, **Buy check?**, **Today’s pull**, and **Garment URL autofill / Draft with AI**. Temperature is automatically omitted on Gemini 4 requests per Gemini 4 API requirements.
 
 ---
 

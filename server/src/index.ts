@@ -7,13 +7,19 @@ import { Hono } from 'hono';
 import './services/sharpConfig.js';
 import { config } from './config.js';
 import { getDb } from './db/index.js';
+import { getSettings } from './db/repositories.js';
 import { authMiddleware } from './middleware/auth.js';
 import { garmentRoutes } from './routes/garments.js';
 import { outfitRoutes } from './routes/outfits.js';
 import { systemRoutes } from './routes/system.js';
 import { valetChatRoutes } from './routes/valetChat.js';
 import { valetRoutes } from './routes/valets.js';
-import { LlmError, getResolvedLlmSettings } from './services/llm.js';
+import {
+  LlmError,
+  getResolvedLlmSettings,
+  isGeminiNeonAvailable,
+  resolveEffectiveLlmMode,
+} from './services/llm.js';
 import { reconcileValetRoster } from './services/valets.js';
 
 // Initialize SQLite database & migrations at startup
@@ -80,9 +86,15 @@ if (fs.existsSync(config.clientDistDir)) {
   );
 }
 
-const llmInfo = getResolvedLlmSettings();
+const startupSettings = getSettings();
+const effectiveDefaultMode = resolveEffectiveLlmMode(startupSettings);
+const llmInfo = getResolvedLlmSettings({ llmMode: effectiveDefaultMode });
+const neonNote =
+  isGeminiNeonAvailable() && llmInfo.model !== 'gemini-4-neon'
+    ? ' (gemini-4-neon available)'
+    : '';
 console.log(
-  `[tansu] Starting server on port ${config.port} | auth=${config.authMode} | llm=${llmInfo.provider} (${llmInfo.configured ? llmInfo.model : 'not configured'}) | data=${config.dataDir}`
+  `[tansu] Starting server on port ${config.port} | auth=${config.authMode} | llm=${llmInfo.provider} (${llmInfo.configured ? llmInfo.model : 'not configured'})${neonNote} | data=${config.dataDir}`
 );
 
 const server = serve({

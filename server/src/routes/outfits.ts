@@ -1,6 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { GARMENT_CARE_STATUSES, isGarmentWearable } from '@tansu/shared';
+import {
+  GARMENT_CARE_STATUSES,
+  LlmModelModeSchema,
+  isGarmentWearable,
+} from '@tansu/shared';
 import {
   clearDailyPullsForToday,
   getCachedDailyPull,
@@ -10,6 +14,7 @@ import {
   saveDailyPull,
   updateGarmentsCareStatus,
 } from '../db/repositories.js';
+import { resolveEffectiveLlmMode } from '../services/llm.js';
 import { enrichGarmentsWithCare, getCareSummary } from '../services/rotation.js';
 import { generateDailyPull } from '../services/valetBrain.js';
 import {
@@ -131,6 +136,7 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
       valetId: z.string().optional(),
       occasion: z.string().trim().min(1).max(200).default('Everyday'),
       focusGarmentId: z.string().optional(),
+      llm_mode: LlmModelModeSchema.optional(),
     })
     .safeParse(body);
 
@@ -155,12 +161,19 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     unit: settings.temp_unit,
   });
 
+  const effectiveLlmMode = resolveEffectiveLlmMode(
+    settings,
+    parsed.data.llm_mode
+  );
+
   const pull = await generateDailyPull({
     valetId,
     occasion: parsed.data.occasion,
     weather,
     garments: enriched,
     focusGarmentId: parsed.data.focusGarmentId,
+    llmMode: effectiveLlmMode,
+    geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });
 
   if (pull.recommendations.length > 0) {

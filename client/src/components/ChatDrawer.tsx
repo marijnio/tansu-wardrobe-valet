@@ -36,6 +36,7 @@ import {
   type GarmentCategory,
   type GarmentSilhouette,
   type GeocodingResult,
+  type LlmModelMode,
   type PackingResponse,
   type PurchaseCheckResponse,
 } from '@tansu/shared';
@@ -48,6 +49,7 @@ import {
   VERY_SHORT_VIEWPORT_HEIGHT,
 } from '../utils/visualViewport';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
+import { LlmModelToggle } from './LlmModelToggle';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
 
 type DrawerTab = 'chat' | 'packing' | 'purchase';
@@ -284,6 +286,24 @@ export function ChatDrawer() {
     useState<PurchaseCheckResponse | null>(null);
   const [purchaseBusy, setPurchaseBusy] = useState(false);
 
+  // Per-surface LLM model mode state (synced with default & session)
+  const defaultLlmMode = settings?.llm_default_mode ?? 'default';
+  const defaultLlmModeRef = useRef<LlmModelMode>(defaultLlmMode);
+  defaultLlmModeRef.current = defaultLlmMode;
+  const [chatLlmMode, setChatLlmMode] = useState<LlmModelMode>(defaultLlmMode);
+  const [packingLlmMode, setPackingLlmMode] =
+    useState<LlmModelMode>(defaultLlmMode);
+  const [purchaseLlmMode, setPurchaseLlmMode] =
+    useState<LlmModelMode>(defaultLlmMode);
+
+  useEffect(() => {
+    setPackingLlmMode(defaultLlmMode);
+    setPurchaseLlmMode(defaultLlmMode);
+    if (!activeSessionRef.current?.llm_mode) {
+      setChatLlmMode(defaultLlmMode);
+    }
+  }, [defaultLlmMode]);
+
   // Handle explicit garment-launch intents (from Wardrobe cards/rows/modal/bulk bar)
   useEffect(() => {
     if (!chatOpen || !chatLaunchIntent) return;
@@ -294,6 +314,7 @@ export function ChatDrawer() {
     setTab('chat');
     setView('conversation');
     setActiveSession(null);
+    setChatLlmMode(defaultLlmModeRef.current);
     setMessages([]);
     setPendingUserText(null);
     setPendingAttachedForBubble([]);
@@ -358,18 +379,23 @@ export function ChatDrawer() {
         );
         if (forValet[0]) {
           setActiveSession(forValet[0]);
+          setChatLlmMode(forValet[0].llm_mode ?? defaultLlmModeRef.current);
           setMessagesLoading(true);
           try {
             const msgRes = await api.getChatMessages(forValet[0].id);
             if (!cancelled) {
               setMessages(msgRes.messages);
               setActiveSession(msgRes.session);
+              setChatLlmMode(
+                msgRes.session.llm_mode ?? defaultLlmModeRef.current
+              );
             }
           } finally {
             if (!cancelled) setMessagesLoading(false);
           }
         } else {
           setActiveSession(null);
+          setChatLlmMode(defaultLlmModeRef.current);
           setMessages([]);
         }
       } catch {
@@ -573,9 +599,33 @@ export function ChatDrawer() {
     await handleUpdateSessionFocus(sessionFocusDraft);
   }
 
+  const handleChangeChatLlmMode = (nextMode: LlmModelMode) => {
+    setChatLlmMode(nextMode);
+    if (!activeSession) return;
+    const sessionId = activeSession.id;
+    setActiveSession((prev) =>
+      prev && prev.id === sessionId ? { ...prev, llm_mode: nextMode } : prev
+    );
+    setSessions((prev) =>
+      prev.map((s) => (s.id === sessionId ? { ...s, llm_mode: nextMode } : s))
+    );
+    void api
+      .updateChatSession(sessionId, { llm_mode: nextMode })
+      .then(({ session }) => {
+        setActiveSession((prev) => (prev?.id === session.id ? session : prev));
+        setSessions((prev) =>
+          prev.map((s) => (s.id === session.id ? session : s))
+        );
+      })
+      .catch(() => {
+        // Keep local toggle selection; next chat turn will send chatLlmMode
+      });
+  };
+
   const handleStartNewChat = () => {
     wasNearBottomRef.current = true;
     setActiveSession(null);
+    setChatLlmMode(settings?.llm_default_mode ?? 'default');
     setMessages([]);
     setPendingUserText(null);
     setPendingAttachedGarments([]);
@@ -590,6 +640,7 @@ export function ChatDrawer() {
 
   const handleSelectSession = async (s: ChatSession) => {
     setActiveSession(s);
+    setChatLlmMode(s.llm_mode ?? settings?.llm_default_mode ?? 'default');
     setPendingAttachedGarments([]);
     setPendingAttachedForBubble([]);
     setFailedTurn(null);
@@ -602,6 +653,9 @@ export function ChatDrawer() {
       const res = await api.getChatMessages(s.id);
       setMessages(res.messages);
       setActiveSession(res.session);
+      setChatLlmMode(
+        res.session.llm_mode ?? settings?.llm_default_mode ?? 'default'
+      );
       setSessions((prev) =>
         prev.map((item) => (item.id === res.session.id ? res.session : item))
       );
@@ -792,6 +846,7 @@ export function ChatDrawer() {
             attachedForTurn.map((g) => g.name)
           ),
           ...(attachedIds.length > 0 ? { focus_garment_ids: attachedIds } : {}),
+          llm_mode: chatLlmMode,
         });
         sess = created.session;
         setActiveSession(sess);
@@ -806,6 +861,7 @@ export function ChatDrawer() {
           attachedGarmentIds: attachedIds,
           includePhotos: opts.includePhotos,
           reuseUserMessageId: opts.reuseUserMessageId,
+          llmMode: chatLlmMode,
         },
         {
           signal: controller.signal,
@@ -1025,6 +1081,7 @@ export function ChatDrawer() {
         longitude: selectedCoords?.lon,
         days,
         occasion: tripOccasion.trim() || 'General travel',
+        llm_mode: packingLlmMode,
       });
       setPackingResult(res);
       setCheckedIds(new Set());
@@ -1048,6 +1105,7 @@ export function ChatDrawer() {
         fabric: itemFabric.trim() || undefined,
         color: itemColor.trim() || undefined,
         notes: itemNotes.trim() || undefined,
+        llm_mode: purchaseLlmMode,
       });
       setPurchaseResult(res);
     } catch (err) {
@@ -1599,21 +1657,30 @@ export function ChatDrawer() {
                     {m.role === 'assistant' &&
                       (() => {
                         const meta = replyMetaById[m.id];
-                        if (!meta) return null;
-                        const modeLabel = meta.fell_back_to_text
-                          ? 'text-only fallback'
-                          : meta.image_count > 0
-                          ? `${meta.image_count} ${
-                              meta.image_count === 1 ? 'photo' : 'photos'
-                            }`
-                          : 'text only';
-                        return (
-                          <p className="text-[11px] text-muted mt-1 mb-0 px-1">
-                            {`Answered in ${(meta.elapsed_ms / 1000).toFixed(
-                              1
-                            )}s · ${modeLabel} · ${meta.model}`}
-                          </p>
-                        );
+                        if (meta) {
+                          const modeLabel = meta.fell_back_to_text
+                            ? 'text-only fallback'
+                            : meta.image_count > 0
+                            ? `${meta.image_count} ${
+                                meta.image_count === 1 ? 'photo' : 'photos'
+                              }`
+                            : 'text only';
+                          return (
+                            <p className="text-[11px] text-muted mt-1 mb-0 px-1">
+                              {`Answered in ${(meta.elapsed_ms / 1000).toFixed(
+                                1
+                              )}s · ${modeLabel} · ${meta.model}`}
+                            </p>
+                          );
+                        }
+                        if (m.model) {
+                          return (
+                            <p className="text-[11px] text-muted mt-1 mb-0 px-1">
+                              {m.model}
+                            </p>
+                          );
+                        }
+                        return null;
                       })()}
                   </div>
                 );
@@ -1811,6 +1878,18 @@ export function ChatDrawer() {
 
             {/* Composer & Attachment Tray */}
             <div className="border-t border-[var(--border)] bg-white shrink-0">
+              {settings?.gemini_neon_available && !isVeryShortHeight && (
+                <div className="px-3.5 pt-2 pb-0.5 flex items-center justify-between gap-2">
+                  <LlmModelToggle
+                    value={chatLlmMode}
+                    onChange={handleChangeChatLlmMode}
+                    disabled={sending}
+                    size="xs"
+                    showThinkingHint
+                  />
+                </div>
+              )}
+
               {pendingAttachedGarments.length > 0 && (
                 <div className="px-3.5 pt-2.5 pb-1 flex flex-wrap items-center gap-1.5">
                   {pendingAttachedGarments.map((g) => {
@@ -2298,6 +2377,15 @@ export function ChatDrawer() {
                 </div>
               </div>
 
+              <LlmModelToggle
+                value={packingLlmMode}
+                onChange={setPackingLlmMode}
+                disabled={packingBusy}
+                size="sm"
+                label="AI model"
+                showThinkingHint
+              />
+
               <button
                 type="submit"
                 disabled={packingBusy}
@@ -2319,6 +2407,11 @@ export function ChatDrawer() {
                   <p className="text-xs text-muted mt-2 mb-0">
                     {packingResult.weather_summary}
                   </p>
+                  {packingResult.model && (
+                    <p className="text-[11px] text-muted mt-1 mb-0">
+                      Model: {packingResult.model}
+                    </p>
+                  )}
                 </ValetAvatarPanel>
 
                 <div>
@@ -2492,6 +2585,15 @@ export function ChatDrawer() {
                 />
               </div>
 
+              <LlmModelToggle
+                value={purchaseLlmMode}
+                onChange={setPurchaseLlmMode}
+                disabled={purchaseBusy}
+                size="sm"
+                label="AI model"
+                showThinkingHint
+              />
+
               <button
                 type="submit"
                 disabled={purchaseBusy}
@@ -2515,6 +2617,11 @@ export function ChatDrawer() {
                   <p className="font-semibold text-sm mt-2 mb-0">
                     {purchaseResult.headline}
                   </p>
+                  {purchaseResult.model && (
+                    <p className="text-[11px] text-muted mt-1 mb-0">
+                      Model: {purchaseResult.model}
+                    </p>
+                  )}
                 </ValetAvatarPanel>
 
                 {purchaseResult.similar_garments.length > 0 && (

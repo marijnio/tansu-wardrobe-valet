@@ -1119,3 +1119,241 @@ test('Chat timeout mitigation, compact inventory, includePhotos: false, and SSE 
     Object.assign(config, prevLlm);
   }
 });
+
+test('chat and request schemas accept llm_mode, PATCH preserves session metadata, and SSE persists gemini-4-neon model', async () => {
+  const {
+    CreateChatSessionRequestSchema,
+    PackingRequestSchema,
+    PurchaseCheckRequestSchema,
+    SendChatMessageRequestSchema,
+    UpdateChatSessionSchema,
+  } = await import('@tansu/shared');
+
+  for (const mode of ['default', 'gemini_neon'] as const) {
+    assert.equal(
+      CreateChatSessionRequestSchema.parse({ valet_id: 'chino', llm_mode: mode })
+        .llm_mode,
+      mode
+    );
+    assert.equal(
+      UpdateChatSessionSchema.parse({ llm_mode: mode }).llm_mode,
+      mode
+    );
+    assert.equal(
+      SendChatMessageRequestSchema.parse({ content: 'Hi', llm_mode: mode })
+        .llm_mode,
+      mode
+    );
+    assert.equal(
+      PackingRequestSchema.parse({
+        destination: 'Tokyo',
+        days: 3,
+        llm_mode: mode,
+      }).llm_mode,
+      mode
+    );
+    assert.equal(
+      PurchaseCheckRequestSchema.parse({
+        name: 'Wool coat',
+        category: 'jackets',
+        silhouette: 'boxy',
+        llm_mode: mode,
+      }).llm_mode,
+      mode
+    );
+  }
+
+  ensureTestDataDir();
+  const { getDb } = await import('../../db/index.js');
+  const { createGarment } = await import('../../db/repositories.js');
+  const { valetChatRoutes } = await import('../../routes/valetChat.js');
+  const { config } = await import('../../config.js');
+  getDb();
+
+  const prevLlm = {
+    llmProvider: config.llmProvider,
+    llmApiKey: config.llmApiKey,
+    llmModel: config.llmModel,
+    llmBaseUrl: config.llmBaseUrl,
+    geminiApiKey: config.geminiApiKey,
+    geminiBaseUrl: config.geminiBaseUrl,
+  };
+  const prevFetch = globalThis.fetch;
+
+  try {
+    config.llmProvider = 'openai';
+    config.llmApiKey = 'sk-test-default';
+    config.llmModel = 'gpt-4o-mini';
+    config.llmBaseUrl = 'https://openai.example.invalid/v1';
+    config.geminiApiKey = 'AIza-neon-sse-test';
+    config.geminiBaseUrl = 'https://gemini.example.invalid/v1beta/openai';
+
+    const garment = createGarment(
+      CreateGarmentSchema.parse({
+        name: 'Loopwheel Indigo Sweatshirt',
+        category: 'sweatshirts',
+        silhouette: 'relaxed',
+        fabric: 'cotton fleece',
+        warmth: 'mid',
+        colors: ['navy'],
+        condition: 'good',
+        care_status: 'ready',
+      })
+    );
+
+    const createRes = await valetChatRoutes.request('/chat/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        valet_id: 'chino',
+        focus_garment_ids: [garment.id],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { session: created } = (await createRes.json()) as {
+      session: {
+        id: string;
+        focus_garment_ids: string[];
+        llm_mode?: string | null;
+      };
+    };
+    assert.deepEqual(created.focus_garment_ids, [garment.id]);
+
+    // PATCH llm_mode preserves existing focus_garment_ids
+    const patchModeRes = await valetChatRoutes.request(
+      `/chat/sessions/${created.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ llm_mode: 'gemini_neon' }),
+      }
+    );
+    assert.equal(patchModeRes.status, 200);
+    const { session: afterModePatch } = (await patchModeRes.json()) as {
+      session: {
+        id: string;
+        focus_garment_ids: string[];
+        llm_mode?: string | null;
+      };
+    };
+    assert.equal(afterModePatch.llm_mode, 'gemini_neon');
+    assert.deepEqual(afterModePatch.focus_garment_ids, [garment.id]);
+
+    // PATCH focus_garment_ids preserves existing llm_mode
+    const patchFocusRes = await valetChatRoutes.request(
+      `/chat/sessions/${created.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ focus_garment_ids: [] }),
+      }
+    );
+    assert.equal(patchFocusRes.status, 200);
+    const { session: afterFocusPatch } = (await patchFocusRes.json()) as {
+      session: {
+        id: string;
+        focus_garment_ids: string[];
+        llm_mode?: string | null;
+      };
+    };
+    assert.equal(afterFocusPatch.llm_mode, 'gemini_neon');
+    assert.deepEqual(afterFocusPatch.focus_garment_ids, []);
+
+    const capturedLlmBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('open-meteo.com')) {
+        return new Response('offline', { status: 500 });
+      }
+      capturedLlmBodies.push(
+        JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      );
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  reply: 'Pair the navy loopwheel sweatshirt with olive chinos.',
+                  referenced_garment_ids: [garment.id],
+                  suggested_outfit: null,
+                  avatar_state: 'approved',
+                  session_title: 'Loopwheel Sweatshirt Styling',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    // Revert to default on session first, then trigger per-message llm_mode override in SSE turn
+    await valetChatRoutes.request(`/chat/sessions/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ llm_mode: 'default' }),
+    });
+
+    const sseRes = await valetChatRoutes.request(
+      `/chat/sessions/${created.id}/messages/stream`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          content: 'Style my navy sweatshirt for crisp autumn weather.',
+          valet_id: 'chino',
+          include_photos: false,
+          llm_mode: 'gemini_neon',
+        }),
+      }
+    );
+    assert.equal(sseRes.status, 200);
+    const sseText = await sseRes.text();
+    const events: Array<{ event: string; data: unknown }> = [];
+    for (const block of sseText.replace(/\r\n/g, '\n').split('\n\n')) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of trimmed.split('\n')) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+      }
+      if (dataLines.length > 0) {
+        events.push({ event: eventName, data: JSON.parse(dataLines.join('\n')) });
+      }
+    }
+
+    const doneEvent = events.find((e) => e.event === 'done')?.data as
+      | ChatStreamDonePayload
+      | undefined;
+    assert.ok(doneEvent);
+    assert.equal(doneEvent.meta.model, 'gemini-4-neon');
+    assert.equal(doneEvent.session?.llm_mode, 'gemini_neon');
+    assert.equal(doneEvent.assistant_message.model, 'gemini-4-neon');
+    assert.equal(capturedLlmBodies[0]?.model, 'gemini-4-neon');
+    assert.equal(capturedLlmBodies[0]?.reasoning_effort, 'medium');
+    assert.equal('temperature' in (capturedLlmBodies[0] ?? {}), false);
+
+    // Reload messages over GET endpoint and verify persistence
+    const reloadRes = await valetChatRoutes.request(
+      `/chat/sessions/${created.id}/messages`
+    );
+    assert.equal(reloadRes.status, 200);
+    const reloaded = (await reloadRes.json()) as {
+      session: { llm_mode?: string | null };
+      messages: ChatMessage[];
+    };
+    assert.equal(reloaded.session.llm_mode, 'gemini_neon');
+    const persistedAssistant = reloaded.messages.find(
+      (m) => m.role === 'assistant'
+    );
+    assert.equal(persistedAssistant?.model, 'gemini-4-neon');
+  } finally {
+    globalThis.fetch = prevFetch;
+    Object.assign(config, prevLlm);
+  }
+});
+

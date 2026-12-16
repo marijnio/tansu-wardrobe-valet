@@ -21,6 +21,7 @@ import type {
   GeocodingResult,
   ImportGarmentFromUrlRequest,
   ImportGarmentFromUrlResponse,
+  LlmModelMode,
   PackingRequest,
   PackingResponse,
   PurchaseCheckRequest,
@@ -176,10 +177,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
-  testLlm: () =>
+  testLlm: (llmMode?: LlmModelMode) =>
     request<{ ok: boolean; provider: string; model: string; message: string }>(
       '/api/settings/test-llm',
-      { method: 'POST' }
+      {
+        method: 'POST',
+        ...(llmMode ? { body: JSON.stringify({ llm_mode: llmMode }) } : {}),
+      }
     ),
 
   searchLocations: (q: string) =>
@@ -341,6 +345,7 @@ export const api = {
     valetId?: string;
     occasion?: string;
     focusGarmentId?: string;
+    llm_mode?: LlmModelMode;
   }) =>
     request<DailyPullResponse>('/api/daily-pull/generate', {
       method: 'POST',
@@ -368,6 +373,7 @@ export const api = {
     valet_id?: string;
     mode?: 'chat' | 'packing' | 'purchase_check';
     title?: string;
+    llm_mode?: LlmModelMode;
     focus_garment_ids?: string[];
   }) =>
     request<{ session: ChatSession }>('/api/chat/sessions', {
@@ -377,7 +383,11 @@ export const api = {
 
   updateChatSession: (
     id: string,
-    patch: { title?: string; focus_garment_ids?: string[] }
+    patch: {
+      title?: string;
+      llm_mode?: LlmModelMode | null;
+      focus_garment_ids?: string[];
+    }
   ) =>
     request<{ session: ChatSession }>(`/api/chat/sessions/${id}`, {
       method: 'PATCH',
@@ -398,7 +408,8 @@ export const api = {
     sessionId: string,
     content: string,
     valetId?: string,
-    attachedGarmentIds?: string[]
+    attachedGarmentIds?: string[],
+    llmMode?: LlmModelMode
   ) =>
     request<{
       session?: ChatSession;
@@ -410,6 +421,7 @@ export const api = {
       body: JSON.stringify({
         content,
         valet_id: valetId,
+        ...(llmMode ? { llm_mode: llmMode } : {}),
         ...(attachedGarmentIds && attachedGarmentIds.length > 0
           ? { attached_garment_ids: attachedGarmentIds }
           : {}),
@@ -421,6 +433,7 @@ export const api = {
     body: {
       content: string;
       valetId?: string;
+      llmMode?: LlmModelMode;
       attachedGarmentIds?: string[];
       includePhotos?: boolean;
       reuseUserMessageId?: string;
@@ -442,6 +455,7 @@ export const api = {
       body: JSON.stringify({
         content: body.content,
         valet_id: body.valetId,
+        ...(body.llmMode ? { llm_mode: body.llmMode } : {}),
         ...(body.attachedGarmentIds && body.attachedGarmentIds.length > 0
           ? { attached_garment_ids: body.attachedGarmentIds }
           : {}),

@@ -32,6 +32,8 @@ export function runMigrations(db: DatabaseSync): void {
       temp_unit TEXT NOT NULL DEFAULT 'C' CHECK (temp_unit IN ('C', 'F')),
       currency TEXT NOT NULL DEFAULT 'EUR',
       onboarding_completed INTEGER NOT NULL DEFAULT 0,
+      llm_default_mode TEXT NOT NULL DEFAULT 'default',
+      gemini_neon_thinking_level TEXT NOT NULL DEFAULT 'medium',
       updated_at TEXT NOT NULL
     );
 
@@ -73,6 +75,7 @@ export function runMigrations(db: DatabaseSync): void {
       source TEXT NOT NULL DEFAULT 'local_fallback',
       avatar_state TEXT NOT NULL DEFAULT 'default',
       summary_line TEXT NOT NULL DEFAULT '',
+      llm_model TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -133,6 +136,23 @@ export function runMigrations(db: DatabaseSync): void {
     db.exec(
       "ALTER TABLE settings ADD COLUMN currency TEXT NOT NULL DEFAULT 'EUR';"
     );
+  }
+  if (!settingsCols.some((c) => c.name === 'llm_default_mode')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN llm_default_mode TEXT NOT NULL DEFAULT 'default';"
+    );
+  }
+  if (!settingsCols.some((c) => c.name === 'gemini_neon_thinking_level')) {
+    db.exec(
+      "ALTER TABLE settings ADD COLUMN gemini_neon_thinking_level TEXT NOT NULL DEFAULT 'medium';"
+    );
+  }
+
+  const dailyPullCols = db
+    .prepare('PRAGMA table_info(daily_pulls)')
+    .all() as Array<{ name: string }>;
+  if (!dailyPullCols.some((c) => c.name === 'llm_model')) {
+    db.exec('ALTER TABLE daily_pulls ADD COLUMN llm_model TEXT;');
   }
 
   migrateGarmentColumns(db);

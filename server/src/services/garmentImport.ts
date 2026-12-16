@@ -21,7 +21,11 @@ import { getGarmentById, getSettings } from '../db/repositories.js';
 import {
   callLlmChat,
   extractJsonObject,
+  getResolvedLlmSettings,
+  isGeminiNeonAvailable,
+  isGeminiNeonModel,
   isLlmConfigured,
+  resolveEffectiveLlmMode,
   type LlmImageInput,
 } from './llm.js';
 import {
@@ -400,9 +404,21 @@ export async function importGarmentFromUrl(
   let draft: ImportGarmentDraft | null = null;
   let selectedIndex = 0;
   let source: 'llm' | 'local_fallback' = 'local_fallback';
+  let modelUsed: string | undefined;
 
-  if (isLlmConfigured()) {
-    const settings = getSettings();
+  const mightUseLlm =
+    input.llm_mode !== undefined
+      ? isLlmConfigured({ llmMode: input.llm_mode })
+      : isLlmConfigured({ llmMode: 'default' }) || isGeminiNeonAvailable();
+  const settings = mightUseLlm ? getSettings() : null;
+  const effectiveLlmMode = settings
+    ? resolveEffectiveLlmMode(settings, input.llm_mode)
+    : input.llm_mode ?? 'default';
+  const llm = getResolvedLlmSettings({ llmMode: effectiveLlmMode });
+  const isNeon = isGeminiNeonModel(llm.model);
+  const llmEnabled = Boolean(settings && llm.configured);
+
+  if (llmEnabled && settings) {
     const activeCats = getActiveCategories(settings);
     const categoryPipeList = activeCats.map((c) => c.id).join(' | ');
     const categoryGuide = activeCats
@@ -468,10 +484,12 @@ Rules:
             images: visionImages.length > 0 ? visionImages : undefined,
           },
         ],
+        llmMode: effectiveLlmMode,
+        geminiThinkingLevel: settings.gemini_neon_thinking_level,
         jsonMode: true,
         temperature: 0.2,
         maxTokens: 900,
-        timeoutMs: 40000,
+        timeoutMs: isNeon ? 55_000 : 40_000,
       });
     } catch (err) {
       if (visionImages.length > 0) {
@@ -479,10 +497,12 @@ Rules:
           rawLlm = await callLlmChat({
             systemPrompt,
             messages: [{ role: 'user', content: userPayload }],
+            llmMode: effectiveLlmMode,
+            geminiThinkingLevel: settings.gemini_neon_thinking_level,
             jsonMode: true,
             temperature: 0.2,
             maxTokens: 900,
-            timeoutMs: 30000,
+            timeoutMs: isNeon ? 45_000 : 30_000,
           });
         } catch (retryErr) {
           console.warn('[garmentImport] LLM extraction failed:', retryErr);
@@ -540,6 +560,7 @@ Rules:
           selectedIndex = parsed.selected_image_index;
         }
         source = 'llm';
+        modelUsed = llm.model;
       } catch (parseErr) {
         console.warn('[garmentImport] Failed to parse LLM JSON:', parseErr);
       }
@@ -551,7 +572,7 @@ Rules:
   }
 
   if (!draft) {
-    if (isLlmConfigured()) {
+    if (llmEnabled) {
       warnings.push(
         'AI extraction encountered an issue — filled from page metadata using local heuristics.'
       );
@@ -614,6 +635,7 @@ Rules:
     candidate_images: preparedCandidates.map((c) => c.thumb),
     selected_image_url: selectedImageUrl,
     source,
+    ...(modelUsed ? { model: modelUsed } : {}),
     warnings,
   };
 }
@@ -695,7 +717,18 @@ export async function draftGarmentDescription(
     }
   }
 
-  if (isLlmConfigured()) {
+  const mightUseLlm =
+    input.llm_mode !== undefined
+      ? isLlmConfigured({ llmMode: input.llm_mode })
+      : isLlmConfigured({ llmMode: 'default' }) || isGeminiNeonAvailable();
+  const settings = mightUseLlm ? getSettings() : null;
+  const effectiveLlmMode = settings
+    ? resolveEffectiveLlmMode(settings, input.llm_mode)
+    : input.llm_mode ?? 'default';
+  const llm = getResolvedLlmSettings({ llmMode: effectiveLlmMode });
+  const isNeon = isGeminiNeonModel(llm.model);
+
+  if (settings && llm.configured) {
     const systemPrompt = `You are a wardrobe archivist writing a concise, factual garment description for a styling AI (Tansu).
 Output strictly valid JSON:
 {
@@ -728,10 +761,12 @@ Rules:
             images: withImage && visionImage ? [visionImage] : undefined,
           },
         ],
+        llmMode: effectiveLlmMode,
+        geminiThinkingLevel: settings.gemini_neon_thinking_level,
         jsonMode: true,
         temperature: 0.25,
         maxTokens: 450,
-        timeoutMs: 30000,
+        timeoutMs: isNeon ? 55_000 : 30_000,
       });
       const parsed = DraftDescriptionLlmSchema.parse(extractJsonObject(raw));
       return clampString(parsed.description, 800);
@@ -744,6 +779,7 @@ Rules:
           description,
           source: 'llm',
           used_image: Boolean(visionImage),
+          model: llm.model,
         };
       }
     } catch (err) {
@@ -755,6 +791,7 @@ Rules:
               description,
               source: 'llm',
               used_image: false,
+              model: llm.model,
             };
           }
         } catch (retryErr) {

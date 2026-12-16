@@ -305,4 +305,36 @@ test('importGarmentFromUrl skips image processing when skip_images is true', asy
   assert.deepEqual(res.draft.colors, ['Olive']);
 });
 
+test('import and description draft schemas accept llm_mode values', async () => {
+  const {
+    DraftGarmentDescriptionRequestSchema,
+    ImportGarmentFromUrlRequestSchema,
+  } = await import('@tansu/shared');
+
+  const importNeon = ImportGarmentFromUrlRequestSchema.parse({
+    raw_text: 'Boxy wool jacket',
+    llm_mode: 'gemini_neon',
+  });
+  assert.equal(importNeon.llm_mode, 'gemini_neon');
+
+  const importDefault = ImportGarmentFromUrlRequestSchema.parse({
+    url: 'https://shop.example.com/item',
+    llm_mode: 'default',
+  });
+  assert.equal(importDefault.llm_mode, 'default');
+
+  const draftNeon = DraftGarmentDescriptionRequestSchema.parse({
+    category: 'jackets',
+    llm_mode: 'gemini_neon',
+  });
+  assert.equal(draftNeon.llm_mode, 'gemini_neon');
+
+  const draftDefault = DraftGarmentDescriptionRequestSchema.parse({
+    category: 'jackets',
+    llm_mode: 'default',
+  });
+  assert.equal(draftDefault.llm_mode, 'default');
+});
+
+
 

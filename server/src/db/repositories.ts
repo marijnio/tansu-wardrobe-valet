@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import {
   CURRENCY_CODES,
+  GEMINI_NEON_THINKING_LEVELS,
+  LLM_MODEL_MODES,
   normalizeCareStatus,
   normalizeGarmentCategory,
   type AppSettings,
@@ -19,6 +21,8 @@ import {
   type Garment,
   type GarmentCareStatus,
   type GarmentCondition,
+  type GeminiNeonThinkingLevel,
+  type LlmModelMode,
   type OutfitRecommendation,
   type TempUnit,
   type UpdateGarmentInput,
@@ -47,6 +51,20 @@ function mapSettingsRow(row: Row): AppSettings {
     ? (rawCurrency as CurrencyCode)
     : 'EUR';
 
+  const rawDefaultMode = String(row.llm_default_mode ?? 'default');
+  const llm_default_mode: LlmModelMode = (
+    LLM_MODEL_MODES as readonly string[]
+  ).includes(rawDefaultMode)
+    ? (rawDefaultMode as LlmModelMode)
+    : 'default';
+
+  const rawThinkingLevel = String(row.gemini_neon_thinking_level ?? 'medium');
+  const gemini_neon_thinking_level: GeminiNeonThinkingLevel = (
+    GEMINI_NEON_THINKING_LEVELS as readonly string[]
+  ).includes(rawThinkingLevel)
+    ? (rawThinkingLevel as GeminiNeonThinkingLevel)
+    : 'medium';
+
   return {
     primary_valet_id: (row.primary_valet_id as string | null) ?? null,
     location_name: String(row.location_name ?? 'Tokyo, Japan'),
@@ -58,6 +76,8 @@ function mapSettingsRow(row: Row): AppSettings {
     custom_occasions: safeJsonParse<string[]>(row.custom_occasions, []),
     custom_categories: safeJsonParse<CustomCategory[]>(row.custom_categories, []),
     hidden_categories: safeJsonParse<string[]>(row.hidden_categories, []),
+    llm_default_mode,
+    gemini_neon_thinking_level,
     updated_at: String(row.updated_at),
   };
 }
@@ -127,6 +147,8 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       custom_occasions = ?,
       custom_categories = ?,
       hidden_categories = ?,
+      llm_default_mode = ?,
+      gemini_neon_thinking_level = ?,
       updated_at = ?
     WHERE id = 1`
   ).run(
@@ -140,6 +162,8 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     JSON.stringify(next.custom_occasions ?? []),
     JSON.stringify(next.custom_categories ?? []),
     JSON.stringify(next.hidden_categories ?? []),
+    next.llm_default_mode ?? 'default',
+    next.gemini_neon_thinking_level ?? 'medium',
     now
   );
 
@@ -518,6 +542,7 @@ export function getCachedDailyPull(
       row.source === 'llm' ? 'llm' : 'local_fallback',
     avatar_state: (row.avatar_state as AvatarState) || 'default',
     summary_line: String(row.summary_line ?? ''),
+    llm_model: (row.llm_model as string | null) ?? null,
     created_at: String(row.created_at),
   };
 }
@@ -541,14 +566,15 @@ export function saveDailyPull(pull: DailyPullResponse): void {
   db.prepare(
     `INSERT INTO daily_pulls (
       id, date_key, valet_id, occasion, weather_snapshot, recommendations,
-      source, avatar_state, summary_line, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      source, avatar_state, summary_line, llm_model, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(date_key, valet_id, occasion) DO UPDATE SET
       weather_snapshot = excluded.weather_snapshot,
       recommendations = excluded.recommendations,
       source = excluded.source,
       avatar_state = excluded.avatar_state,
       summary_line = excluded.summary_line,
+      llm_model = excluded.llm_model,
       created_at = excluded.created_at`
   ).run(
     id,
@@ -560,6 +586,7 @@ export function saveDailyPull(pull: DailyPullResponse): void {
     pull.source,
     pull.avatar_state,
     pull.summary_line,
+    pull.llm_model ?? null,
     pull.created_at
   );
 }
@@ -665,6 +692,7 @@ interface StoredChatMessageData {
   referenced_garment_ids?: string[];
   attached_garment_ids?: string[];
   suggested_outfit?: StoredChatSuggestedOutfit | null;
+  model?: string | null;
 }
 
 function dedupeStringIds(raw: unknown): string[] {
@@ -713,12 +741,19 @@ function mapChatSessionRow(
     .filter((g): g is Garment => Boolean(g));
   const focusGarmentIds = focusGarments.map((g) => g.id);
 
+  const rawLlmMode = metadata?.llm_mode;
+  const llmMode: LlmModelMode | null =
+    rawLlmMode === 'gemini_neon' || rawLlmMode === 'default'
+      ? rawLlmMode
+      : null;
+
   return {
     id: String(r.id),
     valet_id: String(r.valet_id),
     mode: r.mode as ChatMode,
     title: String(r.title),
     metadata,
+    llm_mode: llmMode,
     focus_garment_ids: focusGarmentIds,
     focus_garments: focusGarments,
     created_at: String(r.created_at),
@@ -840,6 +875,7 @@ function hydrateStructuredChatMessage(
   referenced_garment_ids: string[];
   referenced_garments: Garment[];
   suggested_outfit: ChatSuggestedOutfit | null;
+  model: string | null;
 } {
   const rawAttachedIds = dedupeStringIds(structured?.attached_garment_ids);
   const attachedGarments = rawAttachedIds
@@ -876,12 +912,18 @@ function hydrateStructuredChatMessage(
     }
   }
 
+  const model =
+    typeof structured?.model === 'string' && structured.model.trim()
+      ? structured.model.trim()
+      : null;
+
   return {
     attached_garment_ids: attachedIds,
     attached_garments: attachedGarments,
     referenced_garment_ids: refIds,
     referenced_garments: referencedGarments,
     suggested_outfit: suggestedOutfit,
+    model,
   };
 }
 
@@ -938,6 +980,7 @@ export function addChatMessage(params: {
   referencedGarmentIds?: string[];
   suggestedOutfit?: StoredChatSuggestedOutfit | null;
   avatarState?: AvatarState | null;
+  model?: string | null;
 }): ChatMessage {
   const db = getDb();
   const id = crypto.randomUUID();
@@ -965,6 +1008,9 @@ export function addChatMessage(params: {
         ? { briefing: params.suggestedOutfit.briefing }
         : {}),
     };
+  }
+  if (params.model?.trim()) {
+    structuredObj.model = params.model.trim();
   }
 
   const structured =

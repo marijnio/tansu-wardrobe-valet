@@ -11,10 +11,14 @@ import {
   Bookmark,
   X,
 } from 'lucide-react';
-import type { DailyPullResponse } from '@tansu/shared';
+import type { DailyPullResponse, LlmModelMode } from '@tansu/shared';
 import { api } from '../api/client';
 import { DailyPullCard } from '../components/DailyPullCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
+import {
+  LlmModelToggle,
+  getModelLabelForMode,
+} from '../components/LlmModelToggle';
 import { ValetAvatarPanel } from '../components/ValetAvatarPanel';
 import { useValet } from '../context/ValetContext';
 
@@ -48,7 +52,16 @@ export function DailyPull() {
   const [generating, setGenerating] = useState(false);
   const [confirmingRefresh, setConfirmingRefresh] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [pullLlmMode, setPullLlmMode] = useState<LlmModelMode>(
+    settings?.llm_default_mode ?? 'default'
+  );
   const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (settings?.llm_default_mode) {
+      setPullLlmMode(settings.llm_default_mode);
+    }
+  }, [settings?.llm_default_mode]);
 
   useEffect(() => {
     if (calledInOccasion) {
@@ -92,6 +105,7 @@ export function DailyPull() {
         valetId: activeValet.id,
         occasion,
         focusGarmentId,
+        llm_mode: pullLlmMode,
       });
       setPull(res);
       setConfirmingRefresh(false);
@@ -188,7 +202,12 @@ export function DailyPull() {
     }
   };
 
-  const llmConfigured = Boolean(settings?.llm_configured);
+  const targetModelName = getModelLabelForMode(settings, pullLlmMode);
+  const canGenerateWithSelectedModel =
+    pullLlmMode === 'gemini_neon'
+      ? Boolean(settings?.gemini_neon_available)
+      : Boolean(settings?.llm_env_configured ?? settings?.llm_configured);
+  const llmConfigured = canGenerateWithSelectedModel || Boolean(settings?.llm_configured);
   const weather = pull?.weather;
   const dateLabel = new Date().toLocaleDateString(undefined, {
     weekday: 'long',
@@ -209,7 +228,9 @@ export function DailyPull() {
     : pull?.needs_generation
     ? `${occasion} · Ready`
     : pull?.source === 'llm'
-    ? `${occasion} · AI (cached)`
+    ? pull?.llm_model
+      ? `${occasion} · ${pull.llm_model} (cached)`
+      : `${occasion} · AI (cached)`
     : `${occasion} · Local`;
 
   return (
@@ -443,15 +464,30 @@ export function DailyPull() {
               Style selected piece for {occasion}?
             </h2>
             <p className="text-xs text-muted m-0 leading-relaxed">
-              {llmConfigured
-                ? `Confirm to send a prompt to ${settings?.llm_model ?? 'your LLM'} (${settings?.llm_provider ?? 'AI'}) featuring your selected piece. No tokens are spent until you confirm.`
+              {canGenerateWithSelectedModel
+                ? `Confirm to send a prompt to ${targetModelName} (${
+                    pullLlmMode === 'gemini_neon'
+                      ? 'gemini'
+                      : settings?.llm_provider ?? 'AI'
+                  }) featuring your selected piece. No tokens are spent until you confirm.`
+                : settings?.gemini_neon_available
+                ? 'Primary environment LLM key is not configured — switch to Gemini 4 Neon below or add a key in .env.'
                 : 'Configure an LLM provider and API key in .env to generate outfits.'}
             </p>
+          </div>
+          <div className="flex justify-center">
+            <LlmModelToggle
+              value={pullLlmMode}
+              onChange={setPullLlmMode}
+              disabled={generating}
+              size="sm"
+              showThinkingHint
+            />
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              disabled={generating || !llmConfigured}
+              disabled={generating || !canGenerateWithSelectedModel}
               onClick={() => void handleGenerate()}
               className="tansu-btn tansu-btn-primary px-4 py-2 text-xs"
             >
@@ -477,15 +513,30 @@ export function DailyPull() {
               Generate {occasion} pull?
             </h2>
             <p className="text-xs text-muted m-0 leading-relaxed">
-              {llmConfigured
-                ? `No pull is cached for ${activeValet.name} · ${occasion} today. Confirm to send a prompt to ${settings?.llm_model ?? 'your LLM'} (${settings?.llm_provider ?? 'AI'}) — nothing is sent automatically.`
+              {canGenerateWithSelectedModel
+                ? `No pull is cached for ${activeValet.name} · ${occasion} today. Confirm to send a prompt to ${targetModelName} (${
+                    pullLlmMode === 'gemini_neon'
+                      ? 'gemini'
+                      : settings?.llm_provider ?? 'AI'
+                  }) — nothing is sent automatically.`
+                : settings?.gemini_neon_available
+                ? `Primary environment LLM key is not configured — switch to Gemini 4 Neon below to generate ${occasion} outfits.`
                 : `Configure an LLM provider and API key in .env to generate ${occasion} outfits.`}
             </p>
+          </div>
+          <div className="flex justify-center">
+            <LlmModelToggle
+              value={pullLlmMode}
+              onChange={setPullLlmMode}
+              disabled={generating}
+              size="sm"
+              showThinkingHint
+            />
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              disabled={generating || !llmConfigured}
+              disabled={generating || !canGenerateWithSelectedModel}
               onClick={() => void handleGenerate()}
               className="tansu-btn tansu-btn-primary px-4 py-2 text-xs"
             >
@@ -500,14 +551,31 @@ export function DailyPull() {
         <div className="space-y-4">
           {confirmingRefresh && (
             <div className="tansu-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[var(--surface)]">
-              <p className="text-xs text-[var(--ink)] m-0">
-                Replace today’s cached {occasion} pull with a fresh prompt to{' '}
-                <strong>{settings?.llm_model ?? 'your LLM'}</strong>?
-              </p>
+              <div className="space-y-2">
+                <p className="text-xs text-[var(--ink)] m-0">
+                  {canGenerateWithSelectedModel ? (
+                    <>
+                      Replace today’s cached {occasion} pull with a fresh prompt to{' '}
+                      <strong>{targetModelName}</strong>?
+                    </>
+                  ) : settings?.gemini_neon_available ? (
+                    'Primary .env model is unconfigured — switch to Gemini 4 Neon to refresh with AI.'
+                  ) : (
+                    'Configure an LLM key in .env to refresh with AI.'
+                  )}
+                </p>
+                <LlmModelToggle
+                  value={pullLlmMode}
+                  onChange={setPullLlmMode}
+                  disabled={generating}
+                  size="sm"
+                  showThinkingHint
+                />
+              </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={generating || !llmConfigured}
+                  disabled={generating || !canGenerateWithSelectedModel}
                   onClick={() => void handleGenerate()}
                   className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
                 >

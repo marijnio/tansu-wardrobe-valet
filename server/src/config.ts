@@ -59,6 +59,8 @@ export const config = {
   llmApiKey: (process.env.LLM_API_KEY || '').trim(),
   llmModel: (process.env.LLM_MODEL || '').trim(),
   llmBaseUrl: (process.env.LLM_BASE_URL || '').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiBaseUrl: (process.env.GEMINI_BASE_URL || '').trim(),
   valetsConfigPath: path.resolve(
     process.env.VALETS_CONFIG_PATH || path.join(REPO_ROOT, 'config', 'valets.json')
   ),

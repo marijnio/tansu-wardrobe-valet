@@ -1,6 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { UpdateSettingsSchema } from '@tansu/shared';
+import {
+  LlmModelModeSchema,
+  UpdateSettingsSchema,
+  type AppSettings,
+} from '@tansu/shared';
 import { config } from '../config.js';
 import {
   clearDailyPullsForToday,
@@ -13,7 +17,12 @@ import {
   setSessionCookie,
   verifyAppPassword,
 } from '../middleware/auth.js';
-import { callLlmChat, getResolvedLlmSettings } from '../services/llm.js';
+import {
+  callLlmChat,
+  getResolvedLlmSettings,
+  isGeminiNeonAvailable,
+  resolveEffectiveLlmMode,
+} from '../services/llm.js';
 import {
   getDefaultValetId,
   hasValetId,
@@ -22,6 +31,25 @@ import {
 import { getWeather, searchLocations } from '../services/weather.js';
 
 export const systemRoutes = new Hono();
+
+function buildSettingsResponse(settings: AppSettings) {
+  const envLlm = getResolvedLlmSettings({ llmMode: 'default' });
+  const neonAvailable = isGeminiNeonAvailable();
+  const effectiveDefaultMode = resolveEffectiveLlmMode(settings);
+  const activeLlm = getResolvedLlmSettings({ llmMode: effectiveDefaultMode });
+
+  return {
+    ...settings,
+    llm_default_mode: effectiveDefaultMode,
+    llm_configured: activeLlm.configured,
+    llm_provider: activeLlm.provider,
+    llm_model: activeLlm.model,
+    llm_env_provider: envLlm.provider,
+    llm_env_model: envLlm.model,
+    llm_env_configured: envLlm.configured,
+    gemini_neon_available: neonAvailable,
+  };
+}
 
 systemRoutes.get('/health', (c) => {
   return c.json({ status: 'ok', service: 'tansu' });
@@ -54,13 +82,7 @@ systemRoutes.post('/auth/logout', (c) => {
 
 systemRoutes.get('/settings', (c) => {
   const settings = getSettings();
-  const llm = getResolvedLlmSettings();
-  return c.json({
-    ...settings,
-    llm_configured: llm.configured,
-    llm_provider: llm.provider,
-    llm_model: llm.model,
-  });
+  return c.json(buildSettingsResponse(settings));
 });
 
 systemRoutes.patch('/settings', async (c) => {
@@ -82,6 +104,19 @@ systemRoutes.patch('/settings', async (c) => {
     }
   }
 
+  if (
+    parsed.data.llm_default_mode === 'gemini_neon' &&
+    !isGeminiNeonAvailable()
+  ) {
+    return c.json(
+      {
+        error:
+          'Gemini 4 Neon requires LLM_PROVIDER=gemini with LLM_API_KEY (or GEMINI_API_KEY) in .env.',
+      },
+      400
+    );
+  }
+
   const prev = getSettings();
   const next = updateSettings({
     ...parsed.data,
@@ -99,23 +134,29 @@ systemRoutes.patch('/settings', async (c) => {
     clearDailyPullsForToday();
   }
 
-  const llm = getResolvedLlmSettings();
-  return c.json({
-    ...next,
-    llm_configured: llm.configured,
-    llm_provider: llm.provider,
-    llm_model: llm.model,
-  });
+  return c.json(buildSettingsResponse(next));
 });
 
 systemRoutes.post('/settings/test-llm', async (c) => {
-  const llm = getResolvedLlmSettings();
+  const rawBody = await c.req.json().catch(() => ({}));
+  const parsed = z
+    .object({ llm_mode: LlmModelModeSchema.optional() })
+    .safeParse(rawBody ?? {});
+  const requestedMode = parsed.success ? parsed.data.llm_mode : undefined;
+
+  const settings = getSettings();
+  const effectiveMode = resolveEffectiveLlmMode(settings, requestedMode);
+  const llm = getResolvedLlmSettings({ llmMode: effectiveMode });
+
   if (!llm.configured) {
     return c.json({
       ok: false,
       provider: llm.provider,
       model: llm.model,
-      message: 'No LLM API key or endpoint configured; running local wardrobe rules.',
+      message:
+        effectiveMode === 'gemini_neon'
+          ? 'Gemini 4 Neon is not configured; set LLM_PROVIDER=gemini with LLM_API_KEY (or GEMINI_API_KEY) in .env.'
+          : 'No LLM API key or endpoint configured; running local wardrobe rules.',
     });
   }
   try {
@@ -124,6 +165,8 @@ systemRoutes.post('/settings/test-llm', async (c) => {
       messages: [{ role: 'user', content: 'Ping.' }],
       maxTokens: 128,
       temperature: 0,
+      llmMode: effectiveMode,
+      geminiThinkingLevel: 'low',
     });
     return c.json({
       ok: true,

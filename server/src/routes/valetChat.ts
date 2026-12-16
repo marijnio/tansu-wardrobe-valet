@@ -14,6 +14,7 @@ import {
   type ChatStreamDonePayload,
   type ChatStreamErrorPayload,
   type Garment,
+  type LlmModelMode,
   type SendChatMessageRequest,
 } from '@tansu/shared';
 import {
@@ -32,7 +33,12 @@ import {
   isGenericConsultTitle,
   sanitizeSessionTitle,
 } from '../services/chatTitles.js';
-import { LlmError, getResolvedLlmSettings } from '../services/llm.js';
+import {
+  LlmError,
+  getResolvedLlmSettings,
+  isGeminiNeonModel,
+  resolveEffectiveLlmMode,
+} from '../services/llm.js';
 import { enrichGarmentsWithCare } from '../services/rotation.js';
 import {
   analyzePurchase,
@@ -62,15 +68,24 @@ function filterActiveGarmentIds(
   return out;
 }
 
-function mergeSessionMetadataWithFocus(
+function mergeSessionMetadata(
   existingMetadata: Record<string, unknown> | null,
-  focusIds: string[]
+  patch: { focusIds?: string[]; llmMode?: LlmModelMode | null }
 ): Record<string, unknown> | null {
   const next: Record<string, unknown> = { ...(existingMetadata ?? {}) };
-  if (focusIds.length > 0) {
-    next.focus_garment_ids = focusIds;
-  } else {
-    delete next.focus_garment_ids;
+  if (patch.focusIds !== undefined) {
+    if (patch.focusIds.length > 0) {
+      next.focus_garment_ids = patch.focusIds;
+    } else {
+      delete next.focus_garment_ids;
+    }
+  }
+  if (patch.llmMode !== undefined) {
+    if (patch.llmMode === null) {
+      delete next.llm_mode;
+    } else {
+      next.llm_mode = patch.llmMode;
+    }
   }
   return Object.keys(next).length > 0 ? next : null;
 }
@@ -110,8 +125,11 @@ valetChatRoutes.post('/chat/sessions', async (c) => {
       activeById
     );
     if (validFocusIds.length > 0) {
-      metadata = { focus_garment_ids: validFocusIds };
+      metadata = mergeSessionMetadata(metadata, { focusIds: validFocusIds });
     }
+  }
+  if (parsed.data.llm_mode) {
+    metadata = mergeSessionMetadata(metadata, { llmMode: parsed.data.llm_mode });
   }
 
   const session = createChatSession({
@@ -128,7 +146,7 @@ valetChatRoutes.patch('/chat/sessions/:id', async (c) => {
   const parsed = UpdateChatSessionSchema.safeParse(body);
   if (!parsed.success) {
     return c.json(
-      { error: 'Provide a non-empty title or focus_garment_ids to update' },
+      { error: 'Provide a non-empty title, focus_garment_ids, or llm_mode to update' },
       400
     );
   }
@@ -141,16 +159,28 @@ valetChatRoutes.patch('/chat/sessions/:id', async (c) => {
   if (parsed.data.title !== undefined) {
     patch.title = parsed.data.title;
   }
+
+  let nextMetadata = existing.metadata;
+  let metadataChanged = false;
   if (parsed.data.focus_garment_ids !== undefined) {
     const activeById = new Map(listGarments().map((g) => [g.id, g]));
     const validFocusIds = filterActiveGarmentIds(
       parsed.data.focus_garment_ids,
       activeById
     );
-    patch.metadata = mergeSessionMetadataWithFocus(
-      existing.metadata,
-      validFocusIds
-    );
+    nextMetadata = mergeSessionMetadata(nextMetadata, {
+      focusIds: validFocusIds,
+    });
+    metadataChanged = true;
+  }
+  if (parsed.data.llm_mode !== undefined) {
+    nextMetadata = mergeSessionMetadata(nextMetadata, {
+      llmMode: parsed.data.llm_mode,
+    });
+    metadataChanged = true;
+  }
+  if (metadataChanged) {
+    patch.metadata = nextMetadata;
   }
 
   const session = updateChatSession(existing.id, patch);
@@ -189,6 +219,11 @@ async function runChatTurn(params: {
       ? payload.valet_id
       : session.valet_id;
 
+  const effectiveLlmMode = resolveEffectiveLlmMode(
+    settings,
+    payload.llm_mode ?? session.llm_mode
+  );
+
   const garments = enrichGarmentsWithCare(listGarments());
   const activeById = new Map(garments.map((g) => [g.id, g]));
 
@@ -225,9 +260,19 @@ async function runChatTurn(params: {
         )
       : existingFocusIds;
 
-  if (!sameIdSequence(nextFocusIds, session.focus_garment_ids ?? [])) {
+  const focusChanged = !sameIdSequence(
+    nextFocusIds,
+    session.focus_garment_ids ?? []
+  );
+  const llmModeChanged =
+    payload.llm_mode !== undefined && payload.llm_mode !== session.llm_mode;
+
+  if (focusChanged || llmModeChanged) {
     updateChatSession(session.id, {
-      metadata: mergeSessionMetadataWithFocus(session.metadata, nextFocusIds),
+      metadata: mergeSessionMetadata(session.metadata, {
+        ...(focusChanged ? { focusIds: nextFocusIds } : {}),
+        ...(llmModeChanged ? { llmMode: payload.llm_mode } : {}),
+      }),
     });
   }
 
@@ -294,6 +339,8 @@ async function runChatTurn(params: {
     focusGarmentIds: nextFocusIds,
     includePhotos: payload.include_photos,
     totalTimeoutMs: params.totalTimeoutMs,
+    llmMode: effectiveLlmMode,
+    geminiThinkingLevel: settings.gemini_neon_thinking_level,
     onProgress: params.onProgress,
   });
 
@@ -313,6 +360,7 @@ async function runChatTurn(params: {
     referencedGarmentIds: reply.referencedGarmentIds,
     suggestedOutfit: reply.suggestedOutfit,
     avatarState: reply.avatarState,
+    model: reply.meta.model,
   });
 
   const updatedSession = getChatSession(session.id);
@@ -336,10 +384,18 @@ valetChatRoutes.post('/chat/sessions/:id/messages', async (c) => {
     return c.json({ error: 'Invalid message payload' }, 400);
   }
 
+  const settings = getSettings();
+  const effectiveLlmMode = resolveEffectiveLlmMode(
+    settings,
+    parsed.data.llm_mode ?? session.llm_mode
+  );
+  const resolvedLlm = getResolvedLlmSettings({ llmMode: effectiveLlmMode });
+  const isNeon = isGeminiNeonModel(resolvedLlm.model);
+
   const result = await runChatTurn({
     session,
     payload: parsed.data,
-    totalTimeoutMs: 52_000,
+    totalTimeoutMs: isNeon ? 55_000 : 52_000,
   });
 
   return c.json(result);
@@ -354,6 +410,14 @@ valetChatRoutes.post('/chat/sessions/:id/messages/stream', async (c) => {
   if (!parsed.success) {
     return c.json({ error: 'Invalid message payload' }, 400);
   }
+
+  const settings = getSettings();
+  const effectiveLlmMode = resolveEffectiveLlmMode(
+    settings,
+    parsed.data.llm_mode ?? session.llm_mode
+  );
+  const resolvedLlm = getResolvedLlmSettings({ llmMode: effectiveLlmMode });
+  const isNeon = isGeminiNeonModel(resolvedLlm.model);
 
   c.header('X-Accel-Buffering', 'no');
   c.header('Cache-Control', 'no-cache, no-transform');
@@ -393,7 +457,7 @@ valetChatRoutes.post('/chat/sessions/:id/messages/stream', async (c) => {
       const result = await runChatTurn({
         session,
         payload: parsed.data,
-        totalTimeoutMs: 75_000,
+        totalTimeoutMs: isNeon ? 120_000 : 75_000,
         onUserMessageSaved: (msg) => {
           savedUserMsg = msg;
         },
@@ -419,7 +483,7 @@ valetChatRoutes.post('/chat/sessions/:id/messages/stream', async (c) => {
       const status = err instanceof LlmError ? err.status : 500;
       const message =
         err instanceof Error ? err.message : 'Failed to generate reply';
-      const llm = getResolvedLlmSettings();
+      const llm = getResolvedLlmSettings({ llmMode: effectiveLlmMode });
 
       console.error(
         `[tansu-chat] Stream error (${status}) at stage=${lastStage} after ${elapsedMs}ms: ${message}`
@@ -484,6 +548,10 @@ valetChatRoutes.post('/valet/packing', async (c) => {
   });
 
   const garments = enrichGarmentsWithCare(listGarments());
+  const effectiveLlmMode = resolveEffectiveLlmMode(
+    settings,
+    parsed.data.llm_mode
+  );
   const result = await generatePackingPlan({
     valetId,
     destination: locLabel,
@@ -491,6 +559,8 @@ valetChatRoutes.post('/valet/packing', async (c) => {
     days: parsed.data.days,
     occasion: parsed.data.occasion,
     garments,
+    llmMode: effectiveLlmMode,
+    geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });
 
   return c.json(result);
@@ -513,10 +583,16 @@ valetChatRoutes.post('/valet/purchase-check', async (c) => {
       : settings.primary_valet_id ?? getDefaultValetId();
 
   const garments = enrichGarmentsWithCare(listGarments());
+  const effectiveLlmMode = resolveEffectiveLlmMode(
+    settings,
+    parsed.data.llm_mode
+  );
   const result = await analyzePurchase({
     valetId,
     candidate: parsed.data,
     garments,
+    llmMode: effectiveLlmMode,
+    geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });
 
   return c.json(result);

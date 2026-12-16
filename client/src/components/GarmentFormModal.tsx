@@ -29,6 +29,7 @@ import {
   type GarmentCondition,
   type GarmentSilhouette,
   type GarmentWarmth,
+  type LlmModelMode,
   type ScrapedImageAsset,
 } from '@tansu/shared';
 import { ApiError, api } from '../api/client';
@@ -38,6 +39,7 @@ import {
   getCurrencySymbol,
   getTodayIsoDate,
 } from '../utils/garmentDisplay';
+import { LlmModelToggle } from './LlmModelToggle';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IS_MAC =
@@ -262,6 +264,15 @@ export function GarmentFormModal({
   // Description drafting state
   const [draftingDescription, setDraftingDescription] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [llmMode, setLlmMode] = useState<LlmModelMode>(
+    settings?.llm_default_mode ?? 'default'
+  );
+
+  useEffect(() => {
+    if (settings?.llm_default_mode) {
+      setLlmMode(settings.llm_default_mode);
+    }
+  }, [settings?.llm_default_mode]);
 
   const [justPasted, setJustPasted] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -449,6 +460,7 @@ export function GarmentFormModal({
         size: importSize.trim() || undefined,
         raw_text: trimmedRaw || undefined,
         skip_images: skipImages,
+        llm_mode: llmMode,
       });
 
       const d = res.draft;
@@ -486,9 +498,10 @@ export function GarmentFormModal({
       }
 
       setImportWarnings(res.warnings);
+      const modelSuffix = res.model ? ` (${res.model})` : '';
       setImportSuccessNote(
         res.source === 'llm'
-          ? 'Autofilled from product page & AI summary.'
+          ? `Autofilled from product page & AI summary${modelSuffix}.`
           : 'Autofilled from page metadata (configure an LLM key for richer summaries).'
       );
     } catch (err) {
@@ -557,14 +570,16 @@ export function GarmentFormModal({
         notes: notes.trim() || null,
         store_url: normalizedStoreUrl,
         image: pendingImage,
+        llm_mode: llmMode,
       });
 
       setDescription(res.description);
+      const modelSuffix = res.model ? ` (${res.model})` : '';
       setDraftNotice(
         res.source === 'llm'
           ? res.used_image
-            ? 'Drafted from photo & garment details.'
-            : 'Drafted from garment details.'
+            ? `Drafted from photo & garment details${modelSuffix}.`
+            : `Drafted from garment details${modelSuffix}.`
           : 'Drafted local summary from garment details (no LLM configured).'
       );
     } catch (err) {
@@ -797,28 +812,36 @@ export function GarmentFormModal({
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleImportFromUrl()}
-                    disabled={
-                      importing ||
-                      saving ||
-                      (!importUrl.trim() && !rawText.trim())
-                    }
-                    className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
-                  >
-                    {importing ? (
-                      <>
-                        <Loader2 size={13} className="animate-spin" />
-                        Reading page...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles size={13} />
-                        Scrape &amp; autofill
-                      </>
-                    )}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <LlmModelToggle
+                      value={llmMode}
+                      onChange={setLlmMode}
+                      disabled={importing || draftingDescription || saving}
+                      size="xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleImportFromUrl()}
+                      disabled={
+                        importing ||
+                        saving ||
+                        (!importUrl.trim() && !rawText.trim())
+                      }
+                      className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
+                    >
+                      {importing ? (
+                        <>
+                          <Loader2 size={13} className="animate-spin" />
+                          Reading page...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles size={13} />
+                          Scrape &amp; autofill
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {rawTextOpen && (
@@ -836,7 +859,7 @@ export function GarmentFormModal({
                   </div>
                 )}
 
-                {!settings?.llm_configured && (
+                {!settings?.llm_configured && !settings?.gemini_neon_available && (
                   <p className="text-[11px] text-muted m-0">
                     Tip: Configure an LLM key in your environment for AI-written garment descriptions and visual color matching.
                   </p>
@@ -1260,28 +1283,36 @@ export function GarmentFormModal({
             </label>
 
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <label className="block text-xs font-medium text-muted m-0">
                   Description (for valet AI)
                 </label>
-                <button
-                  type="button"
-                  onClick={() => void handleDraftDescription()}
-                  disabled={draftingDescription || saving}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:opacity-80 cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50"
-                >
-                  {draftingDescription ? (
-                    <>
-                      <Loader2 size={12} className="animate-spin" />
-                      Drafting...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={12} />
-                      Draft with AI
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <LlmModelToggle
+                    value={llmMode}
+                    onChange={setLlmMode}
+                    disabled={importing || draftingDescription || saving}
+                    size="xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleDraftDescription()}
+                    disabled={draftingDescription || saving}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:opacity-80 cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50"
+                  >
+                    {draftingDescription ? (
+                      <>
+                        <Loader2 size={12} className="animate-spin" />
+                        Drafting...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={12} />
+                        Draft with AI
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
               <textarea
                 rows={3}

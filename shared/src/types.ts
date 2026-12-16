@@ -240,6 +240,19 @@ export type TempUnit = (typeof TEMP_UNITS)[number];
 export const CHAT_MODES = ['chat', 'packing', 'purchase_check'] as const;
 export type ChatMode = (typeof CHAT_MODES)[number];
 
+export const GEMINI_NEON_MODEL_ID = 'gemini-4-neon' as const;
+
+export const LLM_MODEL_MODES = ['default', 'gemini_neon'] as const;
+export type LlmModelMode = (typeof LLM_MODEL_MODES)[number];
+export const LlmModelModeSchema = z.enum(LLM_MODEL_MODES);
+
+export const GEMINI_NEON_THINKING_LEVELS = ['low', 'medium', 'high'] as const;
+export type GeminiNeonThinkingLevel =
+  (typeof GEMINI_NEON_THINKING_LEVELS)[number];
+export const GeminiNeonThinkingLevelSchema = z.enum(
+  GEMINI_NEON_THINKING_LEVELS
+);
+
 export const GARMENT_CONDITIONS = [
   'new_with_tags',
   'new_without_tags',
@@ -553,6 +566,7 @@ export const DailyPullResponseSchema = z.object({
   available_count: z.number().int().nonnegative().optional(),
   total_count: z.number().int().nonnegative().optional(),
   cached_occasions: z.array(z.string()).optional(),
+  llm_model: z.string().nullable().optional(),
 });
 export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
 
@@ -576,9 +590,15 @@ export const AppSettingsSchema = z.object({
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
   custom_categories: z.array(CustomCategorySchema).max(24).default([]),
   hidden_categories: z.array(z.string().trim().min(1).max(60)).max(24).default([]),
+  llm_default_mode: LlmModelModeSchema.default('default'),
+  gemini_neon_thinking_level: GeminiNeonThinkingLevelSchema.default('medium'),
   llm_configured: z.boolean().optional(),
   llm_provider: z.string().optional(),
   llm_model: z.string().optional(),
+  llm_env_provider: z.string().optional(),
+  llm_env_model: z.string().optional(),
+  llm_env_configured: z.boolean().optional(),
+  gemini_neon_available: z.boolean().optional(),
   updated_at: z.string(),
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
@@ -594,6 +614,8 @@ export const UpdateSettingsSchema = z.object({
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
   custom_categories: z.array(CustomCategorySchema).max(24).optional(),
   hidden_categories: z.array(z.string().trim().min(1).max(60)).max(24).optional(),
+  llm_default_mode: LlmModelModeSchema.optional(),
+  gemini_neon_thinking_level: GeminiNeonThinkingLevelSchema.optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 
@@ -604,6 +626,7 @@ export const PackingRequestSchema = z.object({
   longitude: z.number().optional(),
   days: z.number().int().min(1).max(21),
   occasion: z.string().trim().min(1).max(120).default('General travel'),
+  llm_mode: LlmModelModeSchema.optional(),
 });
 export type PackingRequest = z.infer<typeof PackingRequestSchema>;
 
@@ -629,6 +652,7 @@ export const PackingResponseSchema = z.object({
     })
   ),
   source: z.enum(['llm', 'local_fallback']),
+  model: z.string().optional(),
 });
 export type PackingResponse = z.infer<typeof PackingResponseSchema>;
 
@@ -640,6 +664,7 @@ export const PurchaseCheckRequestSchema = z.object({
   fabric: z.string().trim().max(120).optional(),
   color: z.string().trim().max(60).optional(),
   notes: z.string().trim().max(400).optional(),
+  llm_mode: LlmModelModeSchema.optional(),
 });
 export type PurchaseCheckRequest = z.infer<typeof PurchaseCheckRequestSchema>;
 
@@ -651,6 +676,7 @@ export const PurchaseCheckResponseSchema = z.object({
   avatar_state: z.enum(AVATAR_STATES),
   similar_garments: z.array(GarmentSchema),
   source: z.enum(['llm', 'local_fallback']),
+  model: z.string().optional(),
 });
 export type PurchaseCheckResponse = z.infer<typeof PurchaseCheckResponseSchema>;
 
@@ -672,6 +698,7 @@ export const ChatSessionSchema = z.object({
   mode: z.enum(CHAT_MODES),
   title: z.string(),
   metadata: z.record(z.unknown()).nullable(),
+  llm_mode: LlmModelModeSchema.nullable().optional(),
   focus_garment_ids: z.array(z.string()).optional(),
   focus_garments: z.array(GarmentSchema).optional(),
   created_at: z.string(),
@@ -685,6 +712,7 @@ export const CreateChatSessionRequestSchema = z.object({
   valet_id: z.string().optional(),
   mode: z.enum(CHAT_MODES).default('chat'),
   title: z.string().trim().min(1).max(120).optional(),
+  llm_mode: LlmModelModeSchema.optional(),
   focus_garment_ids: z
     .array(z.string().trim().min(1).max(120))
     .max(MAX_CHAT_ATTACHED_GARMENTS)
@@ -697,6 +725,7 @@ export type CreateChatSessionRequest = z.infer<
 export const UpdateChatSessionSchema = z
   .object({
     title: z.string().trim().min(1).max(120).optional(),
+    llm_mode: LlmModelModeSchema.nullable().optional(),
     focus_garment_ids: z
       .array(z.string().trim().min(1).max(120))
       .max(MAX_CHAT_ATTACHED_GARMENTS)
@@ -704,9 +733,11 @@ export const UpdateChatSessionSchema = z
   })
   .refine(
     (data) =>
-      data.title !== undefined || data.focus_garment_ids !== undefined,
+      data.title !== undefined ||
+      data.focus_garment_ids !== undefined ||
+      data.llm_mode !== undefined,
     {
-      message: 'Provide a title or focus_garment_ids to update',
+      message: 'Provide a title, focus_garment_ids, or llm_mode to update',
     }
   );
 export type UpdateChatSessionInput = z.infer<typeof UpdateChatSessionSchema>;
@@ -714,6 +745,7 @@ export type UpdateChatSessionInput = z.infer<typeof UpdateChatSessionSchema>;
 export const SendChatMessageRequestSchema = z.object({
   content: z.string().trim().min(1).max(2000),
   valet_id: z.string().optional(),
+  llm_mode: LlmModelModeSchema.optional(),
   attached_garment_ids: z
     .array(z.string().trim().min(1).max(120))
     .max(MAX_CHAT_ATTACHED_GARMENTS)
@@ -736,6 +768,7 @@ export const ChatMessageSchema = z.object({
   referenced_garments: z.array(GarmentSchema).optional(),
   suggested_outfit: ChatSuggestedOutfitSchema.nullable().optional(),
   avatar_state: z.enum(AVATAR_STATES).nullable().optional(),
+  model: z.string().nullable().optional(),
   created_at: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
@@ -869,6 +902,7 @@ export const ImportGarmentFromUrlRequestSchema = z
     size: z.string().trim().max(40).optional(),
     raw_text: z.string().trim().max(15000).optional(),
     skip_images: z.boolean().optional(),
+    llm_mode: LlmModelModeSchema.optional(),
   })
   .refine(
     (data) => Boolean(data.url?.trim() || data.raw_text?.trim()),
@@ -901,6 +935,7 @@ export const ImportGarmentFromUrlResponseSchema = z.object({
   candidate_images: z.array(ScrapedImageAssetSchema),
   selected_image_url: z.string().nullable(),
   source: z.enum(['llm', 'local_fallback']),
+  model: z.string().optional(),
   warnings: z.array(z.string()),
 });
 export type ImportGarmentFromUrlResponse = z.infer<
@@ -934,6 +969,7 @@ export const DraftGarmentDescriptionRequestSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
   store_url: HttpUrlString.nullable().optional(),
   image: BackupImageSchema.nullable().optional(),
+  llm_mode: LlmModelModeSchema.optional(),
 });
 export type DraftGarmentDescriptionRequest = z.infer<
   typeof DraftGarmentDescriptionRequestSchema
@@ -943,6 +979,7 @@ export const DraftGarmentDescriptionResponseSchema = z.object({
   description: z.string(),
   source: z.enum(['llm', 'local_fallback']),
   used_image: z.boolean(),
+  model: z.string().optional(),
 });
 export type DraftGarmentDescriptionResponse = z.infer<
   typeof DraftGarmentDescriptionResponseSchema

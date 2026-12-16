@@ -1,3 +1,8 @@
+import {
+  GEMINI_NEON_MODEL_ID,
+  type GeminiNeonThinkingLevel,
+  type LlmModelMode,
+} from '@tansu/shared';
 import { config } from '../config.js';
 
 export class LlmError extends Error {
@@ -22,6 +27,7 @@ export interface LlmMessage {
 
 export const GEMINI_THINKING_MIN_MAX_TOKENS = 8192;
 export const GEMINI_THINKING_MAX_TOKENS_CAP = 16384;
+export const GEMINI_NEON_MAX_TOKENS_CAP = 65_536;
 
 const DEFAULT_TIMEOUT_MS = 45_000;
 const DEFAULT_MAX_RETRIES = 2;
@@ -36,14 +42,74 @@ const DEFAULT_MODELS: Record<string, string> = {
   'openai-compatible': 'gpt-4o-mini',
 };
 
+export function isGeminiNeonModel(model: string): boolean {
+  return /^gemini-4-neon/i.test(model.trim());
+}
+
+export function isGemini4Model(model: string): boolean {
+  return /^gemini-4/i.test(model.trim());
+}
+
+function resolveGeminiApiKey(): string {
+  return config.llmProvider === 'gemini'
+    ? config.llmApiKey || config.geminiApiKey
+    : config.geminiApiKey;
+}
+
+function resolveGeminiBaseUrl(): string {
+  const raw =
+    config.llmProvider === 'gemini'
+      ? config.llmBaseUrl || config.geminiBaseUrl
+      : config.geminiBaseUrl;
+  return (
+    raw || 'https://generativelanguage.googleapis.com/v1beta/openai'
+  ).replace(/\/+$/, '');
+}
+
+export function isGeminiNeonAvailable(): boolean {
+  return Boolean(resolveGeminiApiKey());
+}
+
 export function resolveGeminiRequestOptions(
   model: string,
-  requestedMaxTokens: number
-): { reasoningEffort: 'none' | 'low'; maxTokens: number } {
+  requestedMaxTokens: number,
+  thinkingLevel?: GeminiNeonThinkingLevel
+): {
+  reasoningEffort: 'none' | 'low' | 'medium' | 'high';
+  maxTokens: number;
+  maxTokensCap: number;
+  omitTemperature: boolean;
+} {
   if (/^gemini-2\.5-flash/i.test(model)) {
     return {
       reasoningEffort: 'none',
       maxTokens: requestedMaxTokens,
+      maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+      omitTemperature: false,
+    };
+  }
+  if (isGeminiNeonModel(model)) {
+    const level: GeminiNeonThinkingLevel = thinkingLevel ?? 'medium';
+    const maxTokens =
+      level === 'low'
+        ? Math.min(
+            Math.max(requestedMaxTokens * 4, GEMINI_THINKING_MIN_MAX_TOKENS),
+            32_768
+          )
+        : level === 'high'
+        ? Math.min(
+            Math.max(requestedMaxTokens * 16, 32_768),
+            GEMINI_NEON_MAX_TOKENS_CAP
+          )
+        : Math.min(
+            Math.max(requestedMaxTokens * 8, 16_384),
+            GEMINI_NEON_MAX_TOKENS_CAP
+          );
+    return {
+      reasoningEffort: level,
+      maxTokens,
+      maxTokensCap: GEMINI_NEON_MAX_TOKENS_CAP,
+      omitTemperature: true,
     };
   }
   return {
@@ -52,6 +118,8 @@ export function resolveGeminiRequestOptions(
       Math.max(requestedMaxTokens * 4, GEMINI_THINKING_MIN_MAX_TOKENS),
       GEMINI_THINKING_MAX_TOKENS_CAP
     ),
+    maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
+    omitTemperature: isGemini4Model(model),
   };
 }
 
@@ -116,20 +184,41 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function getResolvedLlmSettings(): {
+function resolveLlmConnection(options?: { llmMode?: LlmModelMode }): {
   provider: string;
   model: string;
   baseUrl: string;
   configured: boolean;
+  apiKey: string;
 } {
+  if (options?.llmMode === 'gemini_neon') {
+    const apiKey = resolveGeminiApiKey();
+    return {
+      provider: 'gemini',
+      model: GEMINI_NEON_MODEL_ID,
+      baseUrl: resolveGeminiBaseUrl(),
+      configured: Boolean(apiKey),
+      apiKey,
+    };
+  }
+
   const provider = config.llmProvider;
   const model = config.llmModel || DEFAULT_MODELS[provider] || 'gpt-4o-mini';
+
+  if (provider === 'gemini') {
+    const apiKey = resolveGeminiApiKey();
+    return {
+      provider,
+      model,
+      baseUrl: resolveGeminiBaseUrl(),
+      configured: Boolean(apiKey),
+      apiKey,
+    };
+  }
 
   let baseUrl = config.llmBaseUrl.replace(/\/+$/, '');
   if (!baseUrl) {
     if (provider === 'openai') baseUrl = 'https://api.openai.com/v1';
-    else if (provider === 'gemini')
-      baseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
     else if (provider === 'anthropic') baseUrl = 'https://api.anthropic.com/v1';
     else if (provider === 'ollama') baseUrl = 'http://localhost:11434/v1';
     else baseUrl = 'http://localhost:11434/v1';
@@ -142,11 +231,41 @@ export function getResolvedLlmSettings(): {
       ? Boolean(config.llmBaseUrl)
       : Boolean(config.llmApiKey);
 
+  return {
+    provider,
+    model,
+    baseUrl,
+    configured,
+    apiKey: config.llmApiKey,
+  };
+}
+
+export function getResolvedLlmSettings(options?: {
+  llmMode?: LlmModelMode;
+}): {
+  provider: string;
+  model: string;
+  baseUrl: string;
+  configured: boolean;
+} {
+  const { provider, model, baseUrl, configured } = resolveLlmConnection(options);
   return { provider, model, baseUrl, configured };
 }
 
-export function isLlmConfigured(): boolean {
-  return getResolvedLlmSettings().configured;
+export function isLlmConfigured(options?: { llmMode?: LlmModelMode }): boolean {
+  return getResolvedLlmSettings(options).configured;
+}
+
+export function resolveEffectiveLlmMode(
+  settings: { llm_default_mode?: LlmModelMode | null },
+  requestedMode?: LlmModelMode | null
+): LlmModelMode {
+  if (requestedMode === 'default' || requestedMode === 'gemini_neon') {
+    return requestedMode;
+  }
+  return settings.llm_default_mode === 'gemini_neon' && isGeminiNeonAvailable()
+    ? 'gemini_neon'
+    : 'default';
 }
 
 export async function callLlmChat(params: {
@@ -156,6 +275,8 @@ export async function callLlmChat(params: {
     content: string;
     images?: LlmImageInput[];
   }>;
+  llmMode?: LlmModelMode;
+  geminiThinkingLevel?: GeminiNeonThinkingLevel;
   jsonMode?: boolean;
   maxTokens?: number;
   temperature?: number;
@@ -165,10 +286,14 @@ export async function callLlmChat(params: {
   onProgress?: (info: { stage: 'retry'; message: string; detail?: string }) => void;
   fetchImpl?: typeof fetch;
 }): Promise<string> {
-  const { provider, model, baseUrl, configured } = getResolvedLlmSettings();
+  const { provider, model, baseUrl, configured, apiKey } = resolveLlmConnection(
+    { llmMode: params.llmMode }
+  );
   if (!configured) {
     throw new LlmError(
-      'LLM backend is not configured. Configure your LLM provider and API key in .env.',
+      params.llmMode === 'gemini_neon'
+        ? 'Gemini 4 Neon is not configured. Set LLM_PROVIDER=gemini with LLM_API_KEY (or set GEMINI_API_KEY) in .env.'
+        : 'LLM backend is not configured. Configure your LLM provider and API key in .env.',
       503
     );
   }
@@ -192,7 +317,12 @@ export async function callLlmChat(params: {
   const minRemainingForRetryMs = Math.min(5_000, Math.floor(timeoutMs * 0.25));
 
   const geminiOpts =
-    provider === 'gemini' ? resolveGeminiRequestOptions(model, maxTokens) : null;
+    provider === 'gemini'
+      ? resolveGeminiRequestOptions(model, maxTokens, params.geminiThinkingLevel)
+      : null;
+  const maxTokensCap = geminiOpts
+    ? geminiOpts.maxTokensCap
+    : GEMINI_THINKING_MAX_TOKENS_CAP;
   let currentMaxTokens = geminiOpts ? geminiOpts.maxTokens : maxTokens;
   let lastError: LlmError | null = null;
 
@@ -219,7 +349,7 @@ export async function callLlmChat(params: {
     if (provider === 'anthropic') {
       headers = {
         'content-type': 'application/json',
-        'x-api-key': config.llmApiKey,
+        'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
       };
       requestBody = {
@@ -255,13 +385,13 @@ export async function callLlmChat(params: {
       headers = {
         'content-type': 'application/json',
       };
-      if (config.llmApiKey) {
-        headers.authorization = `Bearer ${config.llmApiKey}`;
+      if (apiKey) {
+        headers.authorization = `Bearer ${apiKey}`;
       }
 
       requestBody = {
         model,
-        temperature,
+        ...(geminiOpts?.omitTemperature ? {} : { temperature }),
         max_tokens: currentMaxTokens,
         messages: [
           { role: 'system', content: params.systemPrompt },
@@ -430,7 +560,7 @@ export async function callLlmChat(params: {
       if (truncated) {
         currentMaxTokens = Math.min(
           Math.max(currentMaxTokens * 2, 4096),
-          GEMINI_THINKING_MAX_TOKENS_CAP
+          maxTokensCap
         );
       }
       const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);
@@ -470,7 +600,7 @@ export async function callLlmChat(params: {
         if (truncated) {
           currentMaxTokens = Math.min(
             Math.max(currentMaxTokens * 2, 4096),
-            GEMINI_THINKING_MAX_TOKENS_CAP
+            maxTokensCap
           );
         }
         const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);

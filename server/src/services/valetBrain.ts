@@ -11,6 +11,8 @@ import {
   type ChatReplyMeta,
   type DailyPullResponse,
   type Garment,
+  type GeminiNeonThinkingLevel,
+  type LlmModelMode,
   type OutfitRecommendation,
   type PackingResponse,
   type PurchaseCheckRequest,
@@ -22,6 +24,7 @@ import {
   callLlmChat,
   extractJsonObject,
   getResolvedLlmSettings,
+  isGeminiNeonModel,
   type LlmImageInput,
 } from './llm.js';
 import { prepareGarmentVisionImage } from './uploads.js';
@@ -135,6 +138,8 @@ export async function generateDailyPull(params: {
   weather: WeatherSnapshot;
   garments: Garment[];
   focusGarmentId?: string;
+  llmMode?: LlmModelMode;
+  geminiThinkingLevel?: GeminiNeonThinkingLevel;
 }): Promise<DailyPullResponse> {
   const valet = getValetById(params.valetId);
   const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
@@ -208,11 +213,17 @@ ${focusNote}`
     AVAILABLE_INVENTORY: summarizeInventoryForLlm(availableGarments),
   });
 
+  const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
+  const isNeon = isGeminiNeonModel(llm.model);
+
   const raw = await callLlmChat({
     systemPrompt,
     messages: [{ role: 'user', content: userPayload }],
+    llmMode: params.llmMode,
+    geminiThinkingLevel: params.geminiThinkingLevel,
     jsonMode: true,
     maxTokens: 1100,
+    ...(isNeon ? { timeoutMs: 55_000 } : {}),
   });
 
   const parsed = parseLlmPayload(raw, DailyPullLlmSchema, 'daily pull');
@@ -251,6 +262,7 @@ ${focusNote}`
     source: 'llm',
     avatar_state: parsed.avatar_state,
     summary_line: parsed.summary_line,
+    llm_model: llm.model,
     created_at: new Date().toISOString(),
   };
 }
@@ -281,6 +293,8 @@ export async function generatePackingPlan(params: {
   days: number;
   occasion: string;
   garments: Garment[];
+  llmMode?: LlmModelMode;
+  geminiThinkingLevel?: GeminiNeonThinkingLevel;
 }): Promise<PackingResponse> {
   const valet = getValetById(params.valetId);
   const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
@@ -310,6 +324,9 @@ Output strictly valid JSON:
 Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items marked needs_refresh just need a quick steam or airing out before packing, preferring ready items when equivalent). Keep packing minimal by repeating bottoms and outerwear.`
   );
 
+  const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
+  const isNeon = isGeminiNeonModel(llm.model);
+
   const raw = await callLlmChat({
     systemPrompt,
     messages: [
@@ -325,8 +342,11 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
         }),
       },
     ],
+    llmMode: params.llmMode,
+    geminiThinkingLevel: params.geminiThinkingLevel,
     jsonMode: true,
     maxTokens: 1300,
+    ...(isNeon ? { timeoutMs: 55_000 } : {}),
   });
 
   const parsed = parseLlmPayload(raw, PackingLlmSchema, 'packing plan');
@@ -361,6 +381,7 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
     packing_items,
     day_plans,
     source: 'llm',
+    model: llm.model,
   };
 }
 
@@ -376,6 +397,8 @@ export async function analyzePurchase(params: {
   valetId: string;
   candidate: PurchaseCheckRequest;
   garments: Garment[];
+  llmMode?: LlmModelMode;
+  geminiThinkingLevel?: GeminiNeonThinkingLevel;
 }): Promise<PurchaseCheckResponse> {
   const valet = getValetById(params.valetId);
   const byId = new Map(params.garments.map((g) => [g.id, g]));
@@ -398,6 +421,9 @@ Output strictly valid JSON:
 Remember: you live on their home NAS—protect their wallet and closet space from redundant buys.`
   );
 
+  const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
+  const isNeon = isGeminiNeonModel(llm.model);
+
   const raw = await callLlmChat({
     systemPrompt,
     messages: [
@@ -409,8 +435,11 @@ Remember: you live on their home NAS—protect their wallet and closet space fro
         }),
       },
     ],
+    llmMode: params.llmMode,
+    geminiThinkingLevel: params.geminiThinkingLevel,
     jsonMode: true,
     maxTokens: 650,
+    ...(isNeon ? { timeoutMs: 55_000 } : {}),
   });
 
   const parsed = parseLlmPayload(raw, PurchaseLlmSchema, 'purchase analysis');
@@ -426,6 +455,7 @@ Remember: you live on their home NAS—protect their wallet and closet space fro
     avatar_state: parsed.avatar_state,
     similar_garments: similar.length > 0 ? similar : sameCategory.slice(0, 3),
     source: 'llm',
+    model: llm.model,
   };
 }
 
@@ -455,6 +485,8 @@ export async function generateChatReply(params: {
   focusGarmentIds?: string[];
   includePhotos?: boolean;
   totalTimeoutMs?: number;
+  llmMode?: LlmModelMode;
+  geminiThinkingLevel?: GeminiNeonThinkingLevel;
   onProgress?: (event: {
     stage: ChatProgressStage;
     message: string;
@@ -589,7 +621,8 @@ ${JSON.stringify(compactInventory)}`
     };
   });
 
-  const llm = getResolvedLlmSettings();
+  const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
+  const isNeon = isGeminiNeonModel(llm.model);
   let fellBackToText = false;
   let raw: string;
 
@@ -604,7 +637,7 @@ ${JSON.stringify(compactInventory)}`
 
     const visionTimeoutMs = Math.max(
       10_000,
-      Math.min(32_000, Math.floor((totalDeadline - Date.now()) * 0.6))
+      Math.min(isNeon ? 65_000 : 32_000, Math.floor((totalDeadline - Date.now()) * 0.6))
     );
 
     try {
@@ -618,6 +651,8 @@ ${JSON.stringify(compactInventory)}`
             images: visionImages,
           },
         ],
+        llmMode: params.llmMode,
+        geminiThinkingLevel: params.geminiThinkingLevel,
         jsonMode: true,
         maxTokens: 1200,
         timeoutMs: visionTimeoutMs,
@@ -659,9 +694,11 @@ ${JSON.stringify(compactInventory)}`
           ...recentHistory,
           { role: 'user', content: params.userMessage },
         ],
+        llmMode: params.llmMode,
+        geminiThinkingLevel: params.geminiThinkingLevel,
         jsonMode: true,
         maxTokens: 1200,
-        timeoutMs: Math.min(35_000, remainingMs),
+        timeoutMs: Math.min(isNeon ? 50_000 : 35_000, remainingMs),
         maxRetries: 1,
         onProgress: params.onProgress,
         fetchImpl: params.fetchImpl,
@@ -680,9 +717,14 @@ ${JSON.stringify(compactInventory)}`
         ...recentHistory,
         { role: 'user', content: params.userMessage },
       ],
+      llmMode: params.llmMode,
+      geminiThinkingLevel: params.geminiThinkingLevel,
       jsonMode: true,
       maxTokens: 1200,
-      timeoutMs: Math.max(10_000, Math.min(45_000, totalDeadline - Date.now())),
+      timeoutMs: Math.max(
+        10_000,
+        Math.min(isNeon ? 95_000 : 45_000, totalDeadline - Date.now())
+      ),
       onProgress: params.onProgress,
       fetchImpl: params.fetchImpl,
     });
