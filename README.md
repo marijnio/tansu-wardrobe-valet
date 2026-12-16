@@ -15,7 +15,7 @@ Each valet brings a distinct aesthetic lens, voice, microcopy, and UI theme pale
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="client/public/assets/valets/chino/default.webp" alt="Chino — Street, Workwear & Utilitarian Valet" width="220" />
+      <img src="docs/images/valet-chino-full.webp" alt="Chino — Street, Workwear & Utilitarian Valet" width="200" />
       <br />
       <strong>Chino</strong>
       <br />
@@ -26,7 +26,7 @@ Each valet brings a distinct aesthetic lens, voice, microcopy, and UI theme pale
       <code>#F4F3EF</code> · <code>#EAE8E1</code> · <code>#C83E2B</code>
     </td>
     <td align="center" width="50%">
-      <img src="client/public/assets/valets/linen/default.webp" alt="Linen — Cozy Earth-Tone Minimalist Valet" width="220" />
+      <img src="docs/images/valet-linen-full.webp" alt="Linen — Cozy Earth-Tone Minimalist Valet" width="200" />
       <br />
       <strong>Linen</strong>
       <br />
@@ -45,12 +45,16 @@ Valet portraits shift automatically with context—reacting to rainy forecasts, 
 
 <table>
   <tr>
-    <td align="center"><img src="client/public/assets/valets/chino/weather_rain.webp" alt="Chino in rainy weather" width="120" /><br /><sub><strong>Chino</strong> · Rainy forecast</sub></td>
-    <td align="center"><img src="client/public/assets/valets/chino/laundry_alert.webp" alt="Chino laundry alert" width="120" /><br /><sub><strong>Chino</strong> · Laundry alert</sub></td>
-    <td align="center"><img src="client/public/assets/valets/chino/approved.webp" alt="Chino approved look" width="120" /><br /><sub><strong>Chino</strong> · Approved</sub></td>
-    <td align="center"><img src="client/public/assets/valets/linen/weather_rain.webp" alt="Linen in rainy weather" width="120" /><br /><sub><strong>Linen</strong> · Rainy forecast</sub></td>
-    <td align="center"><img src="client/public/assets/valets/linen/judging.webp" alt="Linen evaluating a piece" width="120" /><br /><sub><strong>Linen</strong> · Reviewing</sub></td>
-    <td align="center"><img src="client/public/assets/valets/linen/approved.webp" alt="Linen approved look" width="120" /><br /><sub><strong>Linen</strong> · Approved</sub></td>
+    <td align="center"><img src="client/public/assets/valets/chino/weather_rain.webp" alt="Chino in rainy weather" width="135" /><br /><sub><strong>Chino</strong> · Rainy forecast</sub></td>
+    <td align="center"><img src="client/public/assets/valets/chino/laundry_alert.webp" alt="Chino laundry alert" width="135" /><br /><sub><strong>Chino</strong> · Laundry alert</sub></td>
+    <td align="center"><img src="client/public/assets/valets/chino/approved.webp" alt="Chino approved look" width="135" /><br /><sub><strong>Chino</strong> · Approved</sub></td>
+    <td align="center"><img src="client/public/assets/valets/chino/judging.webp" alt="Chino evaluating a piece" width="135" /><br /><sub><strong>Chino</strong> · Reviewing</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="client/public/assets/valets/linen/weather_rain.webp" alt="Linen in rainy weather" width="135" /><br /><sub><strong>Linen</strong> · Rainy forecast</sub></td>
+    <td align="center"><img src="client/public/assets/valets/linen/laundry_alert.webp" alt="Linen laundry alert" width="135" /><br /><sub><strong>Linen</strong> · Laundry alert</sub></td>
+    <td align="center"><img src="client/public/assets/valets/linen/approved.webp" alt="Linen approved look" width="135" /><br /><sub><strong>Linen</strong> · Approved</sub></td>
+    <td align="center"><img src="client/public/assets/valets/linen/judging.webp" alt="Linen evaluating a piece" width="135" /><br /><sub><strong>Linen</strong> · Reviewing</sub></td>
   </tr>
 </table>
 
