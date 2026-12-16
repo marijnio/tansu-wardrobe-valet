@@ -41,6 +41,11 @@ import {
 import { ChatStreamError, api } from '../api/client';
 import { useValet } from '../context/ValetContext';
 import { capitalize, swatchHex } from '../utils/garmentDisplay';
+import { useVisualViewport } from '../hooks/useVisualViewport';
+import {
+  COMPACT_VIEWPORT_HEIGHT,
+  VERY_SHORT_VIEWPORT_HEIGHT,
+} from '../utils/visualViewport';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
 
@@ -218,8 +223,11 @@ export function ChatDrawer() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  const viewportBox = useVisualViewport(chatOpen);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
+  const wasNearBottomRef = useRef(true);
+  const prevViewportHeightRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // Refs for coordinating launch intents and valet switching cleanly
@@ -300,7 +308,7 @@ export function ChatDrawer() {
     setEditingSessionId(null);
     setConfirmDeleteId(null);
     consumeChatLaunchIntent(chatLaunchIntent.id);
-    setTimeout(() => inputRef.current?.focus(), 0);
+    setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
   }, [chatOpen, chatLaunchIntent, consumeChatLaunchIntent]);
 
   // Load sessions & auto-select latest thread when opening normally or switching valets
@@ -405,8 +413,22 @@ export function ChatDrawer() {
   });
 
   useEffect(() => {
+    if (chatOpen) {
+      wasNearBottomRef.current = true;
+    }
+  }, [chatOpen, activeSession?.id]);
+
+  useEffect(() => {
     if (!chatOpen || tab !== 'chat' || view !== 'conversation') return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const hasContent =
+      messages.length > 0 ||
+      Boolean(pendingUserText) ||
+      sending ||
+      Boolean(failedTurn);
+    if (!hasContent) return;
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [
     chatOpen,
     tab,
@@ -418,6 +440,67 @@ export function ChatDrawer() {
     progressLog.length,
     failedTurn,
   ]);
+
+  useEffect(() => {
+    const currentHeight = viewportBox?.height ?? null;
+    const prevHeight = prevViewportHeightRef.current;
+    prevViewportHeightRef.current = currentHeight;
+
+    if (
+      currentHeight === null ||
+      prevHeight === null ||
+      currentHeight >= prevHeight
+    ) {
+      return;
+    }
+    if (!chatOpen || tab !== 'chat' || view !== 'conversation') return;
+    const hasContent =
+      messages.length > 0 ||
+      Boolean(pendingUserText) ||
+      sending ||
+      Boolean(failedTurn);
+    if (!hasContent || !wasNearBottomRef.current) return;
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [
+    viewportBox?.height,
+    chatOpen,
+    tab,
+    view,
+    messages.length,
+    pendingUserText,
+    sending,
+    failedTurn,
+  ]);
+
+  useEffect(() => {
+    if (!chatOpen) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    const prevBodyPaddingRight = body.style.paddingRight;
+
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
+    html.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+      body.style.paddingRight = prevBodyPaddingRight;
+    };
+  }, [chatOpen]);
 
   const valetById = useMemo(
     () => new Map(valets.map((v) => [v.id, v])),
@@ -451,6 +534,11 @@ export function ChatDrawer() {
   );
 
   if (!chatOpen || !activeValet) return null;
+
+  const isCompactHeight =
+    viewportBox !== null && viewportBox.height < COMPACT_VIEWPORT_HEIGHT;
+  const isVeryShortHeight =
+    viewportBox !== null && viewportBox.height < VERY_SHORT_VIEWPORT_HEIGHT;
 
   const isBlankDraft =
     !activeSession &&
@@ -490,6 +578,7 @@ export function ChatDrawer() {
   }
 
   const handleStartNewChat = () => {
+    wasNearBottomRef.current = true;
     setActiveSession(null);
     setMessages([]);
     setPendingUserText(null);
@@ -500,7 +589,7 @@ export function ChatDrawer() {
     setView('conversation');
     setEditingSessionId(null);
     setConfirmDeleteId(null);
-    setTimeout(() => inputRef.current?.focus(), 0);
+    setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
   };
 
   const handleSelectSession = async (s: ChatSession) => {
@@ -1016,99 +1105,134 @@ export function ChatDrawer() {
       : lastAssistantState;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-xs">
-      <div className="relative w-full max-w-xl bg-[var(--bg)] border-l border-[var(--border)] h-full flex flex-col shadow-2xl">
-        {/* Drawer Header */}
-        <div className="px-4 py-3.5 border-b border-[var(--border)] bg-white flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="valet-portrait-well w-11 h-12 shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center">
-              <img
-                src={`/api/valets/${activeValet.id}/avatar/${portraitState}`}
-                alt={activeValet.name}
-                className="valet-portrait-img w-full h-full object-contain object-bottom"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-sm text-[var(--ink)]">
-                  {activeValet.name}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCallInModalOpen(true)}
-                  className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface)] text-muted hover:text-[var(--ink)] cursor-pointer"
-                >
-                  Switch
-                </button>
-              </div>
-              <p className="text-xs text-muted truncate m-0 mt-0.5">
-                {activeValet.tagline}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setChatOpen(false)}
-            className="tansu-btn tansu-btn-secondary p-2"
-            aria-label="Close drawer"
+    <>
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-50 bg-[var(--bg)] sm:bg-black/35 sm:backdrop-blur-xs"
+      />
+      <div
+        className="fixed left-0 right-0 z-50 flex justify-end overscroll-none"
+        style={
+          viewportBox
+            ? {
+                top: `${viewportBox.top}px`,
+                height: `${viewportBox.height}px`,
+              }
+            : { top: 0, bottom: 0 }
+        }
+      >
+        <div className="relative w-full max-w-xl bg-[var(--bg)] sm:border-l border-[var(--border)] h-full min-h-0 flex flex-col overflow-hidden shadow-2xl">
+          {/* Drawer Header */}
+          <div
+            className={`border-b border-[var(--border)] bg-white flex items-center justify-between gap-3 shrink-0 ${
+              isCompactHeight ? 'px-4 py-2' : 'px-4 py-3.5'
+            }`}
           >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Mode Tabs */}
-        <div className="px-4 py-2.5 border-b border-[var(--border)] bg-white">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
-            {(
-              [
-                { id: 'chat', label: 'Chat', Icon: MessageSquare },
-                { id: 'packing', label: 'Packing', Icon: Luggage },
-                { id: 'purchase', label: 'Buy check?', Icon: ShoppingBag },
-              ] as const
-            ).map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`py-1.5 px-2 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                  tab === id
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'text-muted hover:text-[var(--ink)]'
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`valet-portrait-well shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center ${
+                  isCompactHeight ? 'w-8 h-9' : 'w-11 h-12'
                 }`}
               >
-                <Icon size={13} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+                <img
+                  src={`/api/valets/${activeValet.id}/avatar/${portraitState}`}
+                  alt={activeValet.name}
+                  className="valet-portrait-img w-full h-full object-contain object-bottom"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-sm text-[var(--ink)]">
+                    {activeValet.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCallInModalOpen(true)}
+                    className="text-xs px-2 py-0.5 rounded-full bg-[var(--surface)] text-muted hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    Switch
+                  </button>
+                </div>
+                {!isCompactHeight && (
+                  <p className="text-xs text-muted truncate m-0 mt-0.5">
+                    {activeValet.tagline}
+                  </p>
+                )}
+              </div>
+            </div>
 
-        {/* Tab Content */}
-        {tab === 'chat' && view === 'conversation' && (
-          <div className="flex-1 flex flex-col min-h-0">
-            {/* Active Conversation Bar */}
-            <div className="px-4 py-2 border-b border-[var(--border)] bg-white/80 flex items-center justify-between gap-2 min-h-[44px]">
-              {activeSession && editingSessionId === activeSession.id ? (
-                <form
-                  onSubmit={(e) => void handleSaveRename(e)}
-                  className="flex-1 flex items-center gap-1.5 min-w-0"
-                >
-                  <input
-                    type="text"
-                    value={editingTitle}
-                    onChange={(e) => setEditingTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        handleCancelRename();
-                      }
-                    }}
-                    maxLength={120}
-                    autoFocus
-                    aria-label="Conversation title"
-                    className="tansu-input flex-1 px-2.5 py-1 text-xs min-w-0"
-                  />
+            <button
+              type="button"
+              onClick={() => setChatOpen(false)}
+              className="tansu-btn tansu-btn-secondary p-2"
+              aria-label="Close drawer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          {/* Mode Tabs */}
+          {!(isVeryShortHeight && tab === 'chat' && view === 'conversation') && (
+            <div
+              className={`border-b border-[var(--border)] bg-white shrink-0 ${
+                isCompactHeight ? 'px-4 py-1.5' : 'px-4 py-2.5'
+              }`}
+            >
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--bg)] border border-[var(--border)]">
+                {(
+                  [
+                    { id: 'chat', label: 'Chat', Icon: MessageSquare },
+                    { id: 'packing', label: 'Packing', Icon: Luggage },
+                    { id: 'purchase', label: 'Buy check?', Icon: ShoppingBag },
+                  ] as const
+                ).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    className={`py-1.5 px-2 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      tab === id
+                        ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                        : 'text-muted hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Icon size={13} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tab Content */}
+          {tab === 'chat' && view === 'conversation' && (
+            <div className="flex-1 flex flex-col min-h-0">
+              {/* Active Conversation Bar */}
+              <div
+                className={`border-b border-[var(--border)] bg-white/80 flex items-center justify-between gap-2 shrink-0 ${
+                  isCompactHeight ? 'px-4 py-1.5 min-h-[38px]' : 'px-4 py-2 min-h-[44px]'
+                }`}
+              >
+                {activeSession && editingSessionId === activeSession.id ? (
+                  <form
+                    onSubmit={(e) => void handleSaveRename(e)}
+                    className="flex-1 flex items-center gap-1.5 min-w-0"
+                  >
+                    <input
+                      type="text"
+                      value={editingTitle}
+                      onChange={(e) => setEditingTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          handleCancelRename();
+                        }
+                      }}
+                      maxLength={120}
+                      autoFocus
+                      aria-label="Conversation title"
+                      className="tansu-input flex-1 px-2.5 py-1 text-base sm:text-xs min-w-0"
+                    />
                   <button
                     type="submit"
                     disabled={savingTitle || !editingTitle.trim()}
@@ -1223,7 +1347,7 @@ export function ChatDrawer() {
             </div>
 
             {isDifferentSessionValet && sessionValet && (
-              <div className="px-4 py-1.5 border-b border-[var(--border)] bg-[var(--surface)]/70 flex items-center justify-between gap-2 text-[11px] text-muted">
+              <div className="px-4 py-1.5 border-b border-[var(--border)] bg-[var(--surface)]/70 flex items-center justify-between gap-2 text-[11px] text-muted shrink-0">
                 <span>
                   Started with <strong className="text-[var(--ink)]">{sessionValet.name}</strong> · replying as{' '}
                   <strong className="text-[var(--ink)]">{activeValet.name}</strong>
@@ -1244,7 +1368,7 @@ export function ChatDrawer() {
             {activeSession &&
               activeSession.focus_garments &&
               activeSession.focus_garments.length > 0 && (
-                <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--bg)]/70 flex items-center gap-1.5 overflow-x-auto">
+                <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--bg)]/70 flex items-center gap-1.5 overflow-x-auto shrink-0">
                   <span className="text-[11px] font-medium text-muted shrink-0 mr-0.5">
                     Focused:
                   </span>
@@ -1304,7 +1428,15 @@ export function ChatDrawer() {
               )}
 
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <div
+              ref={messagesScrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                wasNearBottomRef.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3"
+            >
               {messagesLoading && messages.length === 0 ? (
                 <p className="text-xs text-muted m-0">Loading conversation...</p>
               ) : (
@@ -1325,7 +1457,10 @@ export function ChatDrawer() {
                           type="button"
                           onClick={() => {
                             setInput(prompt);
-                            setTimeout(() => inputRef.current?.focus(), 0);
+                            setTimeout(
+                              () => inputRef.current?.focus({ preventScroll: true }),
+                              0
+                            );
                           }}
                           className="text-left text-xs px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] cursor-pointer hover:bg-[var(--surface)]"
                         >
@@ -1715,11 +1850,10 @@ export function ChatDrawer() {
                 </div>
               )}
 
-              <div ref={messagesEndRef} />
             </div>
 
             {/* Composer & Attachment Tray */}
-            <div className="border-t border-[var(--border)] bg-white">
+            <div className="border-t border-[var(--border)] bg-white shrink-0">
               {pendingAttachedGarments.length > 0 && (
                 <div className="px-3.5 pt-2.5 pb-1 flex flex-wrap items-center gap-1.5">
                   {pendingAttachedGarments.map((g) => {
@@ -1767,7 +1901,10 @@ export function ChatDrawer() {
                 </div>
               )}
 
-              <form onSubmit={handleSend} className="p-3.5 flex gap-2">
+              <form
+                onSubmit={handleSend}
+                className={isCompactHeight ? 'p-2.5 flex gap-2' : 'p-3.5 flex gap-2'}
+              >
                 <button
                   type="button"
                   disabled={sending}
@@ -1799,7 +1936,7 @@ export function ChatDrawer() {
                       ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces...`
                       : `Ask ${activeValet.name}...`
                   }
-                  className="tansu-input flex-1 px-3.5 py-2 text-sm"
+                  className="tansu-input flex-1 min-w-0 px-3.5 py-2 text-base sm:text-sm"
                 />
                 <button
                   type="submit"
@@ -1817,7 +1954,7 @@ export function ChatDrawer() {
         {tab === 'chat' && view === 'history' && (
           <div className="flex-1 flex flex-col min-h-0">
             {/* Manager Header */}
-            <div className="px-4 py-2 border-b border-[var(--border)] bg-white/80 flex items-center justify-between gap-2 min-h-[44px]">
+            <div className="px-4 py-2 border-b border-[var(--border)] bg-white/80 flex items-center justify-between gap-2 min-h-[44px] shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -1846,7 +1983,7 @@ export function ChatDrawer() {
 
             {/* Search & Valet Scope Filters */}
             {(sessions.length >= 3 || hasOtherValetSessions) && (
-              <div className="px-4 py-2.5 border-b border-[var(--border)] bg-white space-y-2">
+              <div className="px-4 py-2.5 border-b border-[var(--border)] bg-white space-y-2 shrink-0">
                 {sessions.length >= 3 && (
                   <div className="relative">
                     <Search
@@ -1858,7 +1995,7 @@ export function ChatDrawer() {
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search conversations..."
-                      className="tansu-input pl-8 pr-8 py-1.5 text-xs"
+                      className="tansu-input pl-8 pr-8 py-1.5 text-base sm:text-xs"
                     />
                     {searchQuery && (
                       <button
@@ -1903,7 +2040,7 @@ export function ChatDrawer() {
             )}
 
             {/* Conversation List */}
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-2">
               {sessionsLoading && sessions.length === 0 ? (
                 <p className="text-xs text-muted p-2 m-0">
                   Loading conversations...
@@ -1985,7 +2122,7 @@ export function ChatDrawer() {
                                 maxLength={120}
                                 autoFocus
                                 aria-label="Conversation title"
-                                className="tansu-input flex-1 px-2.5 py-1 text-xs"
+                                className="tansu-input flex-1 px-2.5 py-1 text-base sm:text-xs"
                               />
                               <button
                                 type="submit"
@@ -2133,7 +2270,7 @@ export function ChatDrawer() {
         )}
 
         {tab === 'packing' && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
             <p className="text-xs text-muted m-0">
               {activeValet.microcopy.packing_intro}
             </p>
@@ -2152,7 +2289,7 @@ export function ChatDrawer() {
                   value={destination}
                   onChange={(e) => void handleSearchDestination(e.target.value)}
                   placeholder="e.g. Kyoto, Japan"
-                  className="tansu-input px-3.5 py-2 text-sm"
+                  className="tansu-input px-3.5 py-2 text-base sm:text-sm"
                 />
                 {destMatches.length > 0 && (
                   <div className="absolute z-10 left-0 right-0 mt-1 rounded-xl border border-[var(--border)] bg-white shadow-lg overflow-hidden">
@@ -2188,7 +2325,7 @@ export function ChatDrawer() {
                     max={21}
                     value={days}
                     onChange={(e) => setDays(Number(e.target.value))}
-                    className="tansu-input px-3.5 py-2 text-sm tabular-nums"
+                    className="tansu-input px-3.5 py-2 text-base sm:text-sm tabular-nums"
                   />
                 </div>
                 <div>
@@ -2199,7 +2336,7 @@ export function ChatDrawer() {
                     type="text"
                     value={tripOccasion}
                     onChange={(e) => setTripOccasion(e.target.value)}
-                    className="tansu-input px-3.5 py-2 text-sm"
+                    className="tansu-input px-3.5 py-2 text-base sm:text-sm"
                   />
                 </div>
               </div>
@@ -2296,7 +2433,7 @@ export function ChatDrawer() {
         )}
 
         {tab === 'purchase' && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
             <p className="text-xs text-muted m-0">
               {activeValet.microcopy.purchase_intro}
             </p>
@@ -2315,7 +2452,7 @@ export function ChatDrawer() {
                   value={itemName}
                   onChange={(e) => setItemName(e.target.value)}
                   placeholder="e.g. Olive Canvas Work Jacket"
-                  className="tansu-input px-3.5 py-2 text-sm"
+                  className="tansu-input px-3.5 py-2 text-base sm:text-sm"
                 />
               </div>
 
@@ -2329,7 +2466,7 @@ export function ChatDrawer() {
                     onChange={(e) =>
                       setItemCategory(e.target.value as GarmentCategory)
                     }
-                    className="tansu-input px-3 py-2 text-sm"
+                    className="tansu-input px-3 py-2 text-base sm:text-sm"
                   >
                     {activeCategories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -2347,7 +2484,7 @@ export function ChatDrawer() {
                     onChange={(e) =>
                       setItemSilhouette(e.target.value as GarmentSilhouette)
                     }
-                    className="tansu-input px-3 py-2 text-sm capitalize"
+                    className="tansu-input px-3 py-2 text-base sm:text-sm capitalize"
                   >
                     {GARMENT_SILHOUETTES.map((s) => (
                       <option key={s} value={s}>
@@ -2368,7 +2505,7 @@ export function ChatDrawer() {
                     value={itemFabric}
                     onChange={(e) => setItemFabric(e.target.value)}
                     placeholder="e.g. 12oz duck canvas"
-                    className="tansu-input px-3.5 py-2 text-sm"
+                    className="tansu-input px-3.5 py-2 text-base sm:text-sm"
                   />
                 </div>
                 <div>
@@ -2380,7 +2517,7 @@ export function ChatDrawer() {
                     value={itemColor}
                     onChange={(e) => setItemColor(e.target.value)}
                     placeholder="e.g. olive"
-                    className="tansu-input px-3.5 py-2 text-sm"
+                    className="tansu-input px-3.5 py-2 text-base sm:text-sm"
                   />
                 </div>
               </div>
@@ -2394,7 +2531,7 @@ export function ChatDrawer() {
                   value={itemNotes}
                   onChange={(e) => setItemNotes(e.target.value)}
                   placeholder="e.g. Need a rain-safe outer layer"
-                  className="tansu-input px-3.5 py-2 text-sm"
+                  className="tansu-input px-3.5 py-2 text-base sm:text-sm"
                 />
               </div>
 
@@ -2486,7 +2623,8 @@ export function ChatDrawer() {
             }
           />
         )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

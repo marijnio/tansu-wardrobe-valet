@@ -129,10 +129,10 @@ export function ChatGarmentPicker({
         aria-modal="true"
         aria-label="Pick wardrobe pieces"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[82vh] bg-white border border-[var(--border-strong)] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-md max-h-full sm:max-h-[82%] bg-white border border-[var(--border-strong)] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2">
+        <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
           <div>
             <h3 className="text-sm font-semibold m-0 text-[var(--ink)]">
               Pick wardrobe pieces
@@ -152,7 +152,7 @@ export function ChatGarmentPicker({
         </div>
 
         {/* Search & Category Pills */}
-        <div className="px-3.5 py-2.5 border-b border-[var(--border)] space-y-2 bg-[var(--bg)]/60">
+        <div className="px-3.5 py-2.5 border-b border-[var(--border)] space-y-2 bg-[var(--bg)]/60 shrink-0">
           <div className="relative">
             <Search
               size={13}
@@ -164,7 +164,7 @@ export function ChatGarmentPicker({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, brand, fabric, color..."
-              className="tansu-input pl-8 pr-7 py-1.5 text-xs bg-white"
+              className="tansu-input pl-8 pr-7 py-1.5 text-base sm:text-xs bg-white"
             />
             {search && (
               <button
@@ -210,7 +210,7 @@ export function ChatGarmentPicker({
         </div>
 
         {/* Garment List */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 space-y-1.5">
           {loading ? (
             <p className="text-xs text-muted p-3 m-0 text-center">
               Loading wardrobe...
