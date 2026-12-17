@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { LoginGate } from './components/LoginGate';
+import { ValetPortraitLightbox } from './components/ValetPortraitLightbox';
 import { ValetProvider, useValet } from './context/ValetContext';
 import { CareRotation } from './pages/CareRotation';
 import { ClosetLedger } from './pages/ClosetLedger';
@@ -46,6 +47,7 @@ export function App() {
     <BrowserRouter>
       <ValetProvider>
         <AppRoutes />
+        <ValetPortraitLightbox />
       </ValetProvider>
     </BrowserRouter>
   );

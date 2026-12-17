@@ -51,6 +51,7 @@ import {
 import { ChatGarmentPicker } from './ChatGarmentPicker';
 import { LlmModelToggle } from './LlmModelToggle';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
+import { ValetPortrait } from './ValetPortrait';
 
 type DrawerTab = 'chat' | 'packing' | 'purchase';
 type ChatView = 'conversation' | 'history';
@@ -169,6 +170,7 @@ export function ChatDrawer() {
     callInValet,
     callInModalOpen,
     setCallInModalOpen,
+    portraitLightbox,
     showToast,
   } = useValet();
   const activeCategories = useMemo(
@@ -412,7 +414,7 @@ export function ChatDrawer() {
 
   // Escape key closes piece picker first, then delete confirm, then drawer
   useEffect(() => {
-    if (!chatOpen || callInModalOpen) return;
+    if (!chatOpen || callInModalOpen || portraitLightbox) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (pickerMode !== null) {
@@ -1160,17 +1162,16 @@ export function ChatDrawer() {
             }`}
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`valet-portrait-well shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center ${
-                  isCompactHeight ? 'w-8 h-9' : 'w-11 h-12'
-                }`}
-              >
-                <img
-                  src={`/api/valets/${activeValet.id}/avatar/${portraitState}`}
-                  alt={activeValet.name}
-                  className="valet-portrait-img w-full h-full object-contain object-bottom"
-                />
-              </div>
+              <ValetPortrait
+                valet={activeValet}
+                state={portraitState}
+                showZoomHint={!isCompactHeight}
+                className={
+                  isCompactHeight
+                    ? 'w-9 h-11 px-0.5 pt-0.5 pb-0'
+                    : 'w-12 h-15 px-0.5 pt-0.5 pb-0'
+                }
+              />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-sm text-[var(--ink)]">

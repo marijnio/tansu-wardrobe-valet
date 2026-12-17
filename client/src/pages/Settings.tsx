@@ -34,6 +34,7 @@ import {
 import { api } from '../api/client';
 import { isEnvModelAlreadyNeon } from '../components/LlmModelToggle';
 import { ValetDirectionModal } from '../components/ValetDirectionModal';
+import { ValetPortrait } from '../components/ValetPortrait';
 import {
   WardrobeBackupModal,
   formatImportSummary,
@@ -455,29 +456,21 @@ export function Settings() {
                     : '1px solid rgba(17, 24, 39, 0.08)',
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateAppSettings({ primary_valet_id: v.id }).then(
-                      () => showToast(`Primary valet set to ${v.name}.`)
-                    )
-                  }
-                  className="text-left flex items-center gap-3 cursor-pointer w-full"
-                >
-                  <div
-                    className="w-12 h-14 rounded-xl shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center overflow-hidden"
-                    style={{
-                      backgroundColor: '#FFFFFF',
-                      border: '1px solid rgba(17, 24, 39, 0.06)',
-                    }}
+                <div className="flex items-center gap-3 w-full">
+                  <ValetPortrait
+                    valet={v}
+                    surface="white"
+                    className="w-16 h-20 px-0.5 pt-0.5 pb-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateAppSettings({ primary_valet_id: v.id }).then(
+                        () => showToast(`Primary valet set to ${v.name}.`)
+                      )
+                    }
+                    className="text-left min-w-0 flex-1 cursor-pointer bg-transparent border-0 p-0 text-inherit"
                   >
-                    <img
-                      src={`/api/valets/${v.id}/avatar/default`}
-                      alt={v.name}
-                      className="valet-portrait-img w-full h-full object-contain object-bottom"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-sm flex items-center gap-1.5 min-w-0">
                         <span
@@ -498,8 +491,8 @@ export function Settings() {
                     <p className="text-xs opacity-75 truncate m-0 mt-0.5">
                       {v.tagline}
                     </p>
-                  </div>
-                </button>
+                  </button>
+                </div>
 
                 {isTuned && (
                   <p className="text-[11px] opacity-80 truncate m-0 px-0.5">
@@ -536,13 +529,12 @@ export function Settings() {
                   className="p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)] flex items-center justify-between gap-2.5"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-10 rounded-lg bg-white border border-[var(--border)] px-0.5 pt-0.5 pb-0 shrink-0 flex items-end justify-center overflow-hidden opacity-75">
-                      <img
-                        src={`/api/valets/${v.id}/avatar/default`}
-                        alt={v.name}
-                        className="valet-portrait-img w-full h-full object-contain object-bottom"
-                      />
-                    </div>
+                    <ValetPortrait
+                      valet={v}
+                      surface="white"
+                      showZoomHint={false}
+                      className="w-11 h-14 px-0.5 pt-0.5 pb-0 opacity-80 hover:opacity-100 rounded-lg"
+                    />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold m-0 truncate">
                         {v.name}

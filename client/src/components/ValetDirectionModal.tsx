@@ -5,9 +5,17 @@ import {
   ChevronUp,
   RotateCcw,
   Sparkles,
+  Maximize2,
 } from 'lucide-react';
 import type { ValetPublicConfig } from '@tansu/shared';
 import { api } from '../api/client';
+import { useValet } from '../context/ValetContext';
+import {
+  VALET_POSE_META,
+  VALET_POSE_ORDER,
+  getValetAvatarUrl,
+} from '../utils/valetPoses';
+import { ValetPortrait } from './ValetPortrait';
 
 const DIRECTION_MAX_LENGTH = 600;
 
@@ -39,6 +47,7 @@ export function ValetDirectionModal({
   onClose,
   onSaved,
 }: ValetDirectionModalProps) {
+  const { openPortraitLightbox } = useValet();
   const [directionNotes, setDirectionNotes] = useState(
     valet.direction_notes ?? ''
   );
@@ -130,23 +139,16 @@ export function ValetDirectionModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="tansu-modal w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6">
+      <div className="tansu-modal w-full max-w-xl max-h-[92vh] overflow-y-auto p-5 sm:p-6">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-4 mb-4 soft-divider">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div
-              className="w-14 h-16 rounded-xl shrink-0 px-1 pt-1 pb-0 flex items-end justify-center overflow-hidden"
-              style={{
-                backgroundColor: valet.theme.surface,
-                border: `1.5px solid ${valet.theme.accent}`,
-              }}
-            >
-              <img
-                src={`/api/valets/${valet.id}/avatar/default`}
-                alt={valet.name}
-                className="valet-portrait-img w-full h-full object-contain object-bottom"
-              />
-            </div>
+            <ValetPortrait
+              valet={valet}
+              state="default"
+              surface="valet-accent"
+              className="w-16 h-20 px-1 pt-1 pb-0"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span
@@ -174,6 +176,55 @@ export function ValetDirectionModal({
           >
             <X size={16} />
           </button>
+        </div>
+
+        {/* All Poses Gallery */}
+        <div className="mb-4">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-medium text-[var(--ink)]">
+              Poses ({VALET_POSE_ORDER.length})
+            </span>
+            <span className="text-[11px] text-muted">
+              Tap any pose to enlarge
+            </span>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+            {VALET_POSE_ORDER.map((poseState) => {
+              const meta = VALET_POSE_META[poseState];
+              return (
+                <button
+                  key={poseState}
+                  type="button"
+                  onClick={() => openPortraitLightbox(valet, poseState)}
+                  aria-label={`View ${valet.name} (${meta.label}) portrait larger`}
+                  className="group valet-portrait-trigger rounded-xl p-1.5 pb-2 flex flex-col items-center gap-1.5 text-center cursor-zoom-in border border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--surface)]/70"
+                >
+                  <div
+                    className="relative w-full aspect-[4/5] rounded-lg px-1 pt-1 pb-0 flex items-end justify-center overflow-hidden"
+                    style={{
+                      backgroundColor: valet.theme.surface,
+                      border: '1px solid rgba(17, 24, 39, 0.06)',
+                    }}
+                  >
+                    <img
+                      src={getValetAvatarUrl(valet.id, poseState)}
+                      alt={`${valet.name} — ${meta.label}`}
+                      className="valet-portrait-img w-full h-full object-contain object-bottom block transition-transform duration-200 group-hover:scale-[1.04]"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 w-4.5 h-4.5 rounded-full bg-white/85 text-[var(--ink)] border border-black/10 shadow-xs flex items-center justify-center pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+                    >
+                      <Maximize2 size={9} />
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-medium text-[var(--ink)] leading-tight truncate w-full">
+                    {meta.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">

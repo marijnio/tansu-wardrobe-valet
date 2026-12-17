@@ -3,6 +3,7 @@ import { MapPin, Sparkles, Check, ArrowRight } from 'lucide-react';
 import type { GeocodingResult, TempUnit } from '@tansu/shared';
 import { api } from '../api/client';
 import { useValet } from '../context/ValetContext';
+import { ValetPortrait } from '../components/ValetPortrait';
 
 export function Onboarding() {
   const {
@@ -90,13 +91,11 @@ export function Onboarding() {
 
             {selectedValet && (
               <div className="flex items-center gap-3 rounded-2xl bg-[var(--bg)] border border-[var(--border)] px-3.5 py-2">
-                <div className="valet-portrait-well w-11 h-13 px-0.5 pt-0.5 pb-0 flex items-end justify-center">
-                  <img
-                    src={`/api/valets/${selectedValet.id}/avatar/default`}
-                    alt={selectedValet.name}
-                    className="valet-portrait-img w-full h-full object-contain object-bottom"
-                  />
-                </div>
+                <ValetPortrait
+                  valet={selectedValet}
+                  showZoomHint={false}
+                  className="w-12 h-15 px-0.5 pt-0.5 pb-0"
+                />
                 <div>
                   <p className="font-semibold text-sm m-0">
                     {selectedValet.name}
@@ -121,9 +120,8 @@ export function Onboarding() {
               {visibleValets.map((v) => {
                 const active = v.id === selectedValetId;
                 return (
-                  <button
+                  <div
                     key={v.id}
-                    type="button"
                     onClick={() => handleSelectValet(v.id)}
                     className="text-left p-3.5 rounded-2xl transition-all hover:shadow-md cursor-pointer flex gap-3 items-start"
                     style={{
@@ -134,20 +132,19 @@ export function Onboarding() {
                         : '1px solid rgba(17, 24, 39, 0.08)',
                     }}
                   >
-                    <div
-                      className="w-14 h-17 rounded-xl shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center overflow-hidden"
-                      style={{
-                        backgroundColor: '#FFFFFF',
-                        border: '1px solid rgba(17, 24, 39, 0.06)',
+                    <ValetPortrait
+                      valet={v}
+                      surface="white"
+                      className="w-16 h-20 px-0.5 pt-0.5 pb-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectValet(v.id);
                       }}
+                      className="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0 text-inherit"
                     >
-                      <img
-                        src={`/api/valets/${v.id}/avatar/default`}
-                        alt={v.name}
-                        className="valet-portrait-img w-full h-full object-contain object-bottom"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-sm flex items-center gap-1.5">
                           <span
@@ -174,8 +171,8 @@ export function Onboarding() {
                       <p className="text-xs leading-snug m-0 opacity-90">
                         {v.microcopy.call_in_greeting}
                       </p>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
             </div>

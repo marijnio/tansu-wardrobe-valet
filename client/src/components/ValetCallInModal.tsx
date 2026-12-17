@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useValet } from '../context/ValetContext';
+import { ValetPortrait } from './ValetPortrait';
 
 const OCCASION_PRESETS = [
   'Everyday',
@@ -106,9 +107,8 @@ export function ValetCallInModal() {
             const isCurrent = v.id === activeValet?.id;
             const isTuned = Boolean(v.direction_notes?.trim());
             return (
-              <button
+              <div
                 key={v.id}
-                type="button"
                 onClick={() => handleSelect(v.id)}
                 className="text-left p-3.5 rounded-2xl flex items-start gap-3.5 cursor-pointer transition-all hover:shadow-md"
                 style={{
@@ -119,20 +119,19 @@ export function ValetCallInModal() {
                     : '1px solid rgba(17, 24, 39, 0.08)',
                 }}
               >
-                <div
-                  className="w-14 h-17 rounded-xl shrink-0 px-0.5 pt-0.5 pb-0 flex items-end justify-center overflow-hidden"
-                  style={{
-                    backgroundColor: '#FFFFFF',
-                    border: '1px solid rgba(17, 24, 39, 0.06)',
+                <ValetPortrait
+                  valet={v}
+                  surface="white"
+                  className="w-16 h-20 px-0.5 pt-0.5 pb-0"
+                />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelect(v.id);
                   }}
+                  className="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0 text-inherit"
                 >
-                  <img
-                    src={`/api/valets/${v.id}/avatar/default`}
-                    alt={v.name}
-                    className="valet-portrait-img w-full h-full object-contain object-bottom"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-sm flex items-center gap-1.5">
                       <span
@@ -166,8 +165,8 @@ export function ValetCallInModal() {
                   <p className="text-xs leading-snug m-0 opacity-90">
                     {v.microcopy.call_in_greeting}
                   </p>
-                </div>
-              </button>
+                </button>
+              </div>
             );
           })}
         </div>

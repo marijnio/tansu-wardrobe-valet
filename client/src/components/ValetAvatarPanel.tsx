@@ -1,5 +1,7 @@
 import React from 'react';
 import type { AvatarState, ValetPublicConfig } from '@tansu/shared';
+import { getValetPoseMeta } from '../utils/valetPoses';
+import { ValetPortrait } from './ValetPortrait';
 
 interface ValetAvatarPanelProps {
   valet: ValetPublicConfig;
@@ -10,14 +12,6 @@ interface ValetAvatarPanelProps {
   children?: React.ReactNode;
 }
 
-const STATE_LABELS: Record<AvatarState, string> = {
-  default: 'On duty',
-  weather_rain: 'Rain watch',
-  laundry_alert: 'Laundry reminder',
-  approved: 'Recommended',
-  judging: 'Closet check',
-};
-
 export function ValetAvatarPanel({
   valet,
   state = 'default',
@@ -26,21 +20,19 @@ export function ValetAvatarPanel({
   compact = false,
   children,
 }: ValetAvatarPanelProps) {
-  const src = `/api/valets/${valet.id}/avatar/${state}`;
+  const poseMeta = getValetPoseMeta(state);
 
   return (
     <div className="tansu-card p-4 sm:p-5 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
-      <div
-        className={`valet-portrait-well shrink-0 flex items-end justify-center ${
-          compact ? 'w-20 h-24 px-1 pt-1 pb-0' : 'w-24 h-28 sm:w-28 sm:h-32 px-1.5 pt-1.5 pb-0'
-        }`}
-      >
-        <img
-          src={src}
-          alt={`${valet.name} (${state})`}
-          className="valet-portrait-img w-full h-full object-contain object-bottom block"
-        />
-      </div>
+      <ValetPortrait
+        valet={valet}
+        state={state}
+        className={
+          compact
+            ? 'w-22 h-28 px-1 pt-1 pb-0'
+            : 'w-28 h-35 sm:w-32 sm:h-40 px-1.5 pt-1.5 pb-0'
+        }
+      />
 
       <div className="flex-1 min-w-0 w-full text-center sm:text-left">
         <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2 pb-2.5 mb-2.5 soft-divider">
@@ -49,7 +41,7 @@ export function ValetAvatarPanel({
               {valet.name}
             </span>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-muted">
-              {tag || STATE_LABELS[state]}
+              {tag || poseMeta.label}
             </span>
           </div>
           <span className="text-xs text-muted">{valet.tagline}</span>

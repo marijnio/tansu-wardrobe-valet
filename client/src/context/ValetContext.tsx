@@ -11,6 +11,7 @@ import {
   MAX_CHAT_ATTACHED_GARMENTS,
   type AppSettings,
   type AuthStatus,
+  type AvatarState,
   type Garment,
   type UpdateSettingsInput,
   type ValetPublicConfig,
@@ -46,6 +47,11 @@ export interface ChatLaunchIntent {
   id: number;
   garments: Garment[];
   initialPrompt?: string;
+}
+
+export interface PortraitLightboxTarget {
+  valet: ValetPublicConfig;
+  state: AvatarState;
 }
 
 interface ValetContextValue {
@@ -85,6 +91,10 @@ interface ValetContextValue {
   dismissToast: () => void;
   floatingDockActive: boolean;
   setFloatingDockActive: (active: boolean) => void;
+  portraitLightbox: PortraitLightboxTarget | null;
+  openPortraitLightbox: (valet: ValetPublicConfig, state?: AvatarState) => void;
+  setPortraitLightboxState: (state: AvatarState) => void;
+  closePortraitLightbox: () => void;
 }
 
 const ValetContext = createContext<ValetContextValue | null>(null);
@@ -104,6 +114,8 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   const [callInModalOpen, setCallInModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [floatingDockActive, setFloatingDockActive] = useState(false);
+  const [portraitLightbox, setPortraitLightbox] =
+    useState<PortraitLightboxTarget | null>(null);
   const toastSeqRef = useRef(0);
   const chatIntentSeqRef = useRef(0);
 
@@ -300,6 +312,21 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     setChatLaunchIntent((prev) => (prev && prev.id === intentId ? null : prev));
   }, []);
 
+  const openPortraitLightbox = useCallback(
+    (valet: ValetPublicConfig, state: AvatarState = 'default') => {
+      setPortraitLightbox({ valet, state });
+    },
+    []
+  );
+
+  const setPortraitLightboxState = useCallback((state: AvatarState) => {
+    setPortraitLightbox((prev) => (prev ? { ...prev, state } : null));
+  }, []);
+
+  const closePortraitLightbox = useCallback(() => {
+    setPortraitLightbox(null);
+  }, []);
+
   const value: ValetContextValue = {
     loading,
     authStatus,
@@ -335,6 +362,10 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     dismissToast,
     floatingDockActive,
     setFloatingDockActive,
+    portraitLightbox,
+    openPortraitLightbox,
+    setPortraitLightboxState,
+    closePortraitLightbox,
   };
 
   return (

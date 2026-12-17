@@ -129,6 +129,20 @@ body {
   mix-blend-mode: multiply;
 }
 
+.valet-portrait-trigger {
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 140ms ease;
+}
+
+.valet-portrait-trigger:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 0 3px 10px rgba(17, 24, 39, 0.08);
+}
+
+.valet-portrait-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
 .soft-divider {
   border-bottom: 1px solid var(--border);
 }
