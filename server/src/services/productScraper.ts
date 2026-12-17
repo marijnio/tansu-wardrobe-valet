@@ -10,7 +10,9 @@ export type ProductScrapeErrorCode =
   | 'BLOCKED'
   | 'TIMEOUT'
   | 'UNREACHABLE'
-  | 'INVALID_IMAGE';
+  | 'INVALID_IMAGE'
+  | 'UNSUPPORTED_CONTENT'
+  | 'EMPTY_CONTENT';
 
 export class ProductScrapeError extends Error {
   code: ProductScrapeErrorCode;
@@ -22,6 +24,12 @@ export class ProductScrapeError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+export interface ScrapeProductOptions {
+  colorHint?: string;
+  timeoutMs?: number;
+  shopifyTimeoutMs?: number;
 }
 
 export interface ScrapedCandidateImage {
@@ -39,6 +47,7 @@ export interface ScrapedProductPage {
   material: string | null;
   category: string | null;
   price?: number | null;
+  currency?: string | null;
   colors: string[];
   cleanedText: string;
   candidateImages: ScrapedCandidateImage[];
@@ -688,6 +697,40 @@ function extractPriceFromJsonLdOffers(offers: unknown): number | null {
   return null;
 }
 
+function normalizeCurrency(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toUpperCase();
+  if (!cleaned || cleaned.length > 12) return null;
+  return cleaned;
+}
+
+function extractCurrencyFromJsonLdOffers(offers: unknown): string | null {
+  if (!offers) return null;
+  if (Array.isArray(offers)) {
+    for (const item of offers) {
+      const found = extractCurrencyFromJsonLdOffers(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof offers === 'object') {
+    const obj = offers as Record<string, unknown>;
+    const direct = normalizeCurrency(obj.priceCurrency);
+    if (direct) return direct;
+    if (obj.priceSpecification) {
+      const specCurrency = extractCurrencyFromJsonLdOffers(
+        obj.priceSpecification
+      );
+      if (specCurrency) return specCurrency;
+    }
+    if (obj.offers) {
+      const nested = extractCurrencyFromJsonLdOffers(obj.offers);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
 /** Extracts structured JSON-LD, OpenGraph, candidate product images, and clean text from HTML. */
 export function extractProductFromHtml(
   html: string,
@@ -703,6 +746,7 @@ export function extractProductFromHtml(
   let material: string | null = null;
   let category: string | null = null;
   let price: number | null = null;
+  let currency: string | null = null;
   const colorSet = new Set<string>();
 
   // 1. JSON-LD blocks
@@ -736,6 +780,9 @@ export function extractProductFromHtml(
       }
       if (price === null) {
         price = extractPriceFromJsonLdOffers(node.offers);
+      }
+      if (!currency) {
+        currency = extractCurrencyFromJsonLdOffers(node.offers);
       }
       if (!brand) {
         if (typeof node.brand === 'string') {
@@ -771,6 +818,9 @@ export function extractProductFromHtml(
         if (price === null && vObj.offers) {
           price = extractPriceFromJsonLdOffers(vObj.offers);
         }
+        if (!currency && vObj.offers) {
+          currency = extractCurrencyFromJsonLdOffers(vObj.offers);
+        }
         const vColor =
           typeof vObj.color === 'string'
             ? normalizeText(vObj.color)
@@ -800,6 +850,9 @@ export function extractProductFromHtml(
   const metaPrice =
     $('meta[property="product:price:amount"]').attr('content') ||
     $('meta[property="og:price:amount"]').attr('content');
+  const metaCurrency =
+    $('meta[property="product:price:currency"]').attr('content') ||
+    $('meta[property="og:price:currency"]').attr('content');
   const h1Text = normalizeText($('h1').first().text());
   const docTitle = normalizeText($('title').first().text());
 
@@ -815,6 +868,9 @@ export function extractProductFromHtml(
   }
   if (price === null && metaPrice) {
     price = parseScrapedPrice(metaPrice);
+  }
+  if (!currency && metaCurrency) {
+    currency = normalizeCurrency(metaCurrency);
   }
 
   for (const selector of [
@@ -885,6 +941,7 @@ export function extractProductFromHtml(
     material,
     category,
     price,
+    currency,
     colors: Array.from(colorSet).slice(0, 12),
     cleanedText,
     candidateImages: dedupeAndRankImages(candidates, colorHint),
@@ -927,7 +984,8 @@ function parseShopifyPrice(raw: unknown): number | null {
 
 async function tryFetchShopifyProductJson(
   pageUrl: string,
-  looksShopifyHint: boolean
+  looksShopifyHint: boolean,
+  timeoutMs = 5000
 ): Promise<{
   title: string | null;
   brand: string | null;
@@ -957,7 +1015,7 @@ async function tryFetchShopifyProductJson(
     const res = await safeFetch(jsonUrl, {
       accept: 'application/json,text/plain,*/*',
       referer: pageUrl,
-      timeoutMs: 5000,
+      timeoutMs,
       maxBytes: 1024 * 1024,
     });
     if (res.status !== 200) return null;
@@ -1023,7 +1081,7 @@ async function tryFetchShopifyProductJson(
 
 async function fetchAndExtractProductHtml(
   url: string,
-  colorHint?: string
+  options?: { colorHint?: string; timeoutMs?: number }
 ): Promise<{
   finalUrl: string;
   extracted: ScrapedProductPage;
@@ -1032,12 +1090,57 @@ async function fetchAndExtractProductHtml(
   const res = await safeFetch(url, {
     accept:
       'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    timeoutMs: 12000,
+    timeoutMs: options?.timeoutMs ?? 12000,
     maxBytes: MAX_HTML_BYTES,
   });
 
+  const mimeType = (res.contentType.split(';')[0] ?? '').trim();
+
+  if (res.status >= 400) {
+    const looksTextual =
+      !mimeType ||
+      /text\/|html|xml|json|javascript/i.test(mimeType);
+    const errHtml = looksTextual ? res.buffer.toString('utf8') : '';
+    const errTextLen = looksTextual
+      ? normalizeText(cheerio.load(errHtml)('body').text()).length
+      : 0;
+    if (detectBotBlock(res.status, errHtml, errTextLen)) {
+      throw new ProductScrapeError(
+        'BLOCKED',
+        'This store blocked automated page fetching. Paste the product details below instead.',
+        res.status
+      );
+    }
+    throw new ProductScrapeError(
+      'UNREACHABLE',
+      `Product page returned HTTP ${res.status}.`,
+      res.status
+    );
+  }
+
+  if (mimeType.startsWith('image/')) {
+    throw new ProductScrapeError(
+      'UNSUPPORTED_CONTENT',
+      'URL points directly to an image.',
+      res.status
+    );
+  }
+
+  if (
+    mimeType &&
+    !/^(text\/html|application\/xhtml\+xml|application\/xml|text\/xml|text\/plain)$/i.test(
+      mimeType
+    )
+  ) {
+    throw new ProductScrapeError(
+      'UNSUPPORTED_CONTENT',
+      'This URL points to a non-webpage file that cannot be read as a product page.',
+      res.status
+    );
+  }
+
   const html = res.buffer.toString('utf8');
-  const extracted = extractProductFromHtml(html, res.url, colorHint);
+  const extracted = extractProductFromHtml(html, res.url, options?.colorHint);
 
   if (detectBotBlock(res.status, html, extracted.cleanedText.length)) {
     throw new ProductScrapeError(
@@ -1047,10 +1150,17 @@ async function fetchAndExtractProductHtml(
     );
   }
 
-  if (res.status >= 400) {
+  if (
+    res.status === 200 &&
+    !extracted.title &&
+    !extracted.brand &&
+    !extracted.description &&
+    extracted.candidateImages.length === 0 &&
+    extracted.cleanedText.length < 80
+  ) {
     throw new ProductScrapeError(
-      'UNREACHABLE',
-      `Product page returned HTTP ${res.status}.`,
+      'EMPTY_CONTENT',
+      'This page appears to require JavaScript to display product details.',
       res.status
     );
   }
@@ -1068,12 +1178,24 @@ async function fetchAndExtractProductHtml(
 /** Fetches and parses a product page URL, throwing ProductScrapeError on blocks or network issues. */
 export async function scrapeProductPage(
   url: string,
-  colorHint?: string
+  colorHintOrOptions?: string | ScrapeProductOptions
 ): Promise<ScrapedProductPage> {
-  const { finalUrl, extracted, looksShopifyHint } =
-    await fetchAndExtractProductHtml(url, colorHint);
+  const opts: ScrapeProductOptions =
+    typeof colorHintOrOptions === 'string'
+      ? { colorHint: colorHintOrOptions }
+      : colorHintOrOptions ?? {};
 
-  const shopify = await tryFetchShopifyProductJson(finalUrl, looksShopifyHint);
+  const { finalUrl, extracted, looksShopifyHint } =
+    await fetchAndExtractProductHtml(url, {
+      colorHint: opts.colorHint,
+      timeoutMs: opts.timeoutMs,
+    });
+
+  const shopify = await tryFetchShopifyProductJson(
+    finalUrl,
+    looksShopifyHint,
+    opts.shopifyTimeoutMs
+  );
   if (shopify) {
     return {
       url: finalUrl,
@@ -1083,6 +1205,7 @@ export async function scrapeProductPage(
       material: extracted.material,
       category: shopify.category || extracted.category,
       price: extracted.price ?? shopify.price ?? null,
+      currency: extracted.currency ?? null,
       colors: Array.from(new Set([...shopify.colors, ...extracted.colors])).slice(
         0,
         12
@@ -1090,7 +1213,7 @@ export async function scrapeProductPage(
       cleanedText: extracted.cleanedText,
       candidateImages: dedupeAndRankImages(
         [...shopify.images, ...extracted.candidateImages],
-        colorHint
+        opts.colorHint
       ),
       shopifyTags: shopify.tags,
     };
@@ -1102,12 +1225,13 @@ export async function scrapeProductPage(
 /** Downloads a remote image safely and verifies it is a valid raster image of usable size. */
 export async function fetchRemoteImageBuffer(
   imageUrl: string,
-  referer?: string
+  referer?: string,
+  timeoutMs = 12000
 ): Promise<{ url: string; buffer: Buffer }> {
   const res = await safeFetch(imageUrl, {
     accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5',
     referer,
-    timeoutMs: 12000,
+    timeoutMs,
     maxBytes: MAX_IMAGE_BYTES,
   });
 

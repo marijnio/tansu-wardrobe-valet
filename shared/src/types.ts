@@ -656,6 +656,12 @@ export const PackingResponseSchema = z.object({
 });
 export type PackingResponse = z.infer<typeof PackingResponseSchema>;
 
+export const BackupImageSchema = z.object({
+  mime: z.string().min(1).max(64),
+  data: z.string().min(1),
+});
+export type BackupImage = z.infer<typeof BackupImageSchema>;
+
 export const PurchaseCheckRequestSchema = z.object({
   valet_id: z.string().optional(),
   name: z.string().trim().min(1).max(120),
@@ -664,6 +670,12 @@ export const PurchaseCheckRequestSchema = z.object({
   fabric: z.string().trim().max(120).optional(),
   color: z.string().trim().max(60).optional(),
   notes: z.string().trim().max(400).optional(),
+  brand: z.string().trim().max(80).optional(),
+  price: z.number().finite().min(0).max(1000000).nullable().optional(),
+  currency: z.string().trim().max(12).optional(),
+  store_url: OptionalStoreUrlSchema,
+  description: z.string().trim().max(1000).optional(),
+  image: BackupImageSchema.nullable().optional(),
   llm_mode: LlmModelModeSchema.optional(),
 });
 export type PurchaseCheckRequest = z.infer<typeof PurchaseCheckRequestSchema>;
@@ -682,6 +694,94 @@ export type PurchaseCheckResponse = z.infer<typeof PurchaseCheckResponseSchema>;
 
 export const MAX_CHAT_ATTACHED_GARMENTS = 12;
 export const MAX_CHAT_VISION_IMAGES = 6;
+export const MAX_CHAT_PRODUCT_URLS = 3;
+
+export const CHAT_LINKED_PRODUCT_STATUSES = ['ok', 'blocked', 'failed'] as const;
+export type ChatLinkedProductStatus = (typeof CHAT_LINKED_PRODUCT_STATUSES)[number];
+
+export const CHAT_LINKED_PRODUCT_ERROR_CODES = [
+  'INVALID_URL',
+  'BLOCKED',
+  'TIMEOUT',
+  'UNREACHABLE',
+  'UNSUPPORTED_CONTENT',
+  'EMPTY_CONTENT',
+] as const;
+export type ChatLinkedProductErrorCode =
+  (typeof CHAT_LINKED_PRODUCT_ERROR_CODES)[number];
+
+export const ChatLinkedProductSchema = z.object({
+  url: z.string().min(1).max(2000),
+  final_url: z.string().max(2000).nullable().optional(),
+  hostname: z.string().min(1).max(255),
+  status: z.enum(CHAT_LINKED_PRODUCT_STATUSES),
+  error_code: z.enum(CHAT_LINKED_PRODUCT_ERROR_CODES).nullable().optional(),
+  error_message: z.string().max(400).nullable().optional(),
+  title: z.string().max(240).nullable().optional(),
+  brand: z.string().max(120).nullable().optional(),
+  price: z.number().nullable().optional(),
+  currency: z.string().max(12).nullable().optional(),
+  category: z.string().max(120).nullable().optional(),
+  material: z.string().max(200).nullable().optional(),
+  colors: z.array(z.string().max(60)).max(12).optional(),
+  description: z.string().max(1000).nullable().optional(),
+  excerpt: z.string().max(3000).nullable().optional(),
+  image_path: z.string().max(500).nullable().optional(),
+  source_image_url: z.string().max(2000).nullable().optional(),
+  scraped_at: z.string(),
+});
+export type ChatLinkedProduct = z.infer<typeof ChatLinkedProductSchema>;
+
+export function extractUrlsFromText(
+  text: string,
+  maxUrls = MAX_CHAT_PRODUCT_URLS
+): string[] {
+  if (!text || maxUrls <= 0) return [];
+  const matches = text.match(/https?:\/\/[^\s<>]+/gi);
+  if (!matches) return [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const raw of matches) {
+    let candidate = raw;
+    while (candidate.length > 0) {
+      const trimmedPunct = candidate.replace(/[.,;:!?'"”’\]>}…]+$/, '');
+      if (trimmedPunct !== candidate) {
+        candidate = trimmedPunct;
+        continue;
+      }
+      if (candidate.endsWith(')')) {
+        const openCount = (candidate.match(/\(/g) ?? []).length;
+        const closeCount = (candidate.match(/\)/g) ?? []).length;
+        if (closeCount > openCount) {
+          candidate = candidate.slice(0, -1);
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (!candidate) continue;
+    try {
+      const parsed = new URL(candidate);
+      if (
+        (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+        !parsed.hostname
+      ) {
+        continue;
+      }
+      if (seen.has(candidate)) continue;
+      seen.add(candidate);
+      out.push(candidate);
+      if (out.length >= maxUrls) break;
+    } catch {
+      // Ignore malformed URL-like tokens
+    }
+  }
+
+  return out;
+}
 
 export const ChatSuggestedOutfitSchema = z.object({
   title: z.string().trim().min(1).max(120),
@@ -743,13 +843,14 @@ export const UpdateChatSessionSchema = z
 export type UpdateChatSessionInput = z.infer<typeof UpdateChatSessionSchema>;
 
 export const SendChatMessageRequestSchema = z.object({
-  content: z.string().trim().min(1).max(2000),
+  content: z.string().trim().min(1).max(4000),
   valet_id: z.string().optional(),
   llm_mode: LlmModelModeSchema.optional(),
   attached_garment_ids: z
     .array(z.string().trim().min(1).max(120))
     .max(MAX_CHAT_ATTACHED_GARMENTS)
     .optional(),
+  ignored_urls: z.array(z.string().trim().min(1).max(2000)).max(10).optional(),
   include_photos: z.boolean().optional(),
   reuse_user_message_id: z.string().trim().min(1).max(120).optional(),
 });
@@ -766,6 +867,7 @@ export const ChatMessageSchema = z.object({
   attached_garments: z.array(GarmentSchema).optional(),
   referenced_garment_ids: z.array(z.string()).optional(),
   referenced_garments: z.array(GarmentSchema).optional(),
+  linked_products: z.array(ChatLinkedProductSchema).optional(),
   suggested_outfit: ChatSuggestedOutfitSchema.nullable().optional(),
   avatar_state: z.enum(AVATAR_STATES).nullable().optional(),
   model: z.string().nullable().optional(),
@@ -775,6 +877,7 @@ export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
 export type ChatProgressStage =
   | 'saving'
+  | 'links'
   | 'weather'
   | 'images'
   | 'llm'
@@ -795,6 +898,7 @@ export interface ChatReplyMeta {
   image_count: number;
   fell_back_to_text: boolean;
   inventory_count: number;
+  linked_product_count?: number;
 }
 
 export interface ChatStreamDonePayload {
@@ -825,12 +929,6 @@ export const WARDROBE_BACKUP_FORMAT = 'tansu-wardrobe-backup' as const;
 export const WARDROBE_BACKUP_VERSION = 1 as const;
 export const IMPORT_MODES = ['merge', 'replace'] as const;
 export type WardrobeImportMode = (typeof IMPORT_MODES)[number];
-
-export const BackupImageSchema = z.object({
-  mime: z.string().min(1).max(64),
-  data: z.string().min(1),
-});
-export type BackupImage = z.infer<typeof BackupImageSchema>;
 
 export const BackupGarmentSchema = z.object({
   id: z.string().trim().min(1).max(120).optional(),

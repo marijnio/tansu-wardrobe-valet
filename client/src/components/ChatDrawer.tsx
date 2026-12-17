@@ -22,12 +22,19 @@ import {
   Loader2,
   RefreshCw,
   Wind,
+  Link2,
+  ExternalLink,
+  FileText,
 } from 'lucide-react';
 import {
   GARMENT_SILHOUETTES,
   MAX_CHAT_ATTACHED_GARMENTS,
+  MAX_CHAT_PRODUCT_URLS,
   buildContextualChatPrompts,
+  extractUrlsFromText,
   getActiveCategories,
+  type BackupImage,
+  type ChatLinkedProduct,
   type ChatMessage,
   type ChatProgressEvent,
   type ChatReplyMeta,
@@ -40,7 +47,7 @@ import {
   type PackingResponse,
   type PurchaseCheckResponse,
 } from '@tansu/shared';
-import { ChatStreamError, api } from '../api/client';
+import { ApiError, ChatStreamError, api } from '../api/client';
 import { useValet } from '../context/ValetContext';
 import { capitalize, swatchHex } from '../utils/garmentDisplay';
 import { useVisualViewport } from '../hooks/useVisualViewport';
@@ -49,6 +56,7 @@ import {
   VERY_SHORT_VIEWPORT_HEIGHT,
 } from '../utils/visualViewport';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
+import { GarmentFormModal } from './GarmentFormModal';
 import { LlmModelToggle } from './LlmModelToggle';
 import { MarkdownMessage } from './MarkdownMessage';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
@@ -63,6 +71,8 @@ interface FailedTurnState {
   sessionId: string | null;
   text: string;
   attachedGarments: Garment[];
+  ignoredUrls?: string[];
+  linkHostnames?: string[];
   userMessageId?: string;
   error: string;
   detail?: string;
@@ -78,12 +88,88 @@ const VERDICT_LABELS: Record<PurchaseCheckResponse['verdict'], string> = {
   GENUINE_GAP: 'Genuine gap',
 };
 
+function getUrlDisplayHostname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '') || 'link';
+  } catch {
+    return 'link';
+  }
+}
+
+function formatProductPrice(
+  price: number | null | undefined,
+  currency?: string | null
+): string | null {
+  if (price === null || price === undefined || !Number.isFinite(price)) {
+    return null;
+  }
+  const code = currency?.trim().toUpperCase();
+  if (code && /^[A-Z]{3}$/.test(code)) {
+    const isWhole = code === 'JPY' || Number.isInteger(price);
+    try {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: isWhole ? 0 : 2,
+        maximumFractionDigits: code === 'JPY' ? 0 : 2,
+      }).format(price);
+    } catch {
+      // Fallback below
+    }
+  }
+  const formattedNum = Number.isInteger(price)
+    ? String(price)
+    : price.toFixed(2);
+  return code ? `${code} ${formattedNum}` : formattedNum;
+}
+
+function renderUserMessageContent(content: string): React.ReactNode {
+  const urls = extractUrlsFromText(content, 20);
+  if (urls.length === 0) {
+    return content;
+  }
+
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  for (let idx = 0; idx < urls.length; idx++) {
+    const url = urls[idx]!;
+    const foundAt = content.indexOf(url, cursor);
+    if (foundAt === -1) continue;
+    if (foundAt > cursor) {
+      nodes.push(content.slice(cursor, foundAt));
+    }
+    nodes.push(
+      <a
+        key={`url-${idx}-${foundAt}`}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline underline-offset-2 break-all text-white hover:opacity-85"
+      >
+        {url}
+      </a>
+    );
+    cursor = foundAt + url.length;
+  }
+  if (cursor < content.length) {
+    nodes.push(content.slice(cursor));
+  }
+  return nodes;
+}
+
 function deriveLocalTitle(
   text: string,
   maxLength = 48,
   focusedGarmentNames?: string[]
 ): string {
-  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const urlMatch = /https?:\/\/([^\s/<>?#]+)/i.exec(text);
+  const strippedRaw = urlMatch
+    ? text
+        .replace(/https?:\/\/[^\s<>]+/gi, ' ')
+        .replace(/\s+([,.;:!?])/g, '$1')
+        .replace(/[:\-–—]+\s*$/, '')
+    : text;
+  const cleaned = strippedRaw.replace(/\s+/g, ' ').trim();
   const names = (focusedGarmentNames ?? [])
     .map((n) => n.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
@@ -111,7 +197,15 @@ function deriveLocalTitle(
     }
   }
 
-  if (!cleaned) return 'New chat';
+  if (!cleaned) {
+    if (urlMatch?.[1]) {
+      const host = urlMatch[1].replace(/^www\./i, '');
+      const fallback = `Product from ${host}`;
+      if (fallback.length <= maxLength) return fallback;
+      return `${fallback.slice(0, maxLength - 1).trimEnd()}…`;
+    }
+    return 'New chat';
+  }
   const capitalized =
     cleaned.charAt(0) >= 'a' && cleaned.charAt(0) <= 'z'
       ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
@@ -173,6 +267,8 @@ export function ChatDrawer() {
     setCallInModalOpen,
     portraitLightbox,
     showToast,
+    refreshCareBadge,
+    notifyWardrobeChanged,
   } = useValet();
   const activeCategories = useMemo(
     () => getActiveCategories(settings),
@@ -190,6 +286,8 @@ export function ChatDrawer() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [pendingLinkHosts, setPendingLinkHosts] = useState<string[]>([]);
+  const [ignoredComposerUrls, setIgnoredComposerUrls] = useState<string[]>([]);
   const [progressStatus, setProgressStatus] =
     useState<ChatProgressEvent | null>(null);
   const [progressLog, setProgressLog] = useState<ChatProgressEvent[]>([]);
@@ -201,7 +299,7 @@ export function ChatDrawer() {
     Record<string, ChatReplyMeta>
   >({});
 
-  // Garment attachment & outfit state
+  // Garment attachment, product-link modal & outfit state
   const [pendingAttachedGarments, setPendingAttachedGarments] = useState<
     Garment[]
   >([]);
@@ -214,6 +312,31 @@ export function ChatDrawer() {
     Garment[] | null
   >(null);
   const [updatingFocus, setUpdatingFocus] = useState(false);
+  const [importModalUrl, setImportModalUrl] = useState<string | null>(null);
+
+  const detectedComposerUrls = useMemo(
+    () => extractUrlsFromText(input, 10),
+    [input]
+  );
+  const activeComposerUrls = useMemo(
+    () =>
+      detectedComposerUrls
+        .filter((u) => !ignoredComposerUrls.includes(u))
+        .slice(0, MAX_CHAT_PRODUCT_URLS),
+    [detectedComposerUrls, ignoredComposerUrls]
+  );
+  const skippedComposerUrls = useMemo(
+    () => detectedComposerUrls.filter((u) => ignoredComposerUrls.includes(u)),
+    [detectedComposerUrls, ignoredComposerUrls]
+  );
+
+  useEffect(() => {
+    setIgnoredComposerUrls((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((u) => detectedComposerUrls.includes(u));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [detectedComposerUrls]);
 
   // Conversation management state
   const [searchQuery, setSearchQuery] = useState('');
@@ -285,6 +408,25 @@ export function ChatDrawer() {
   const [itemFabric, setItemFabric] = useState('');
   const [itemColor, setItemColor] = useState('');
   const [itemNotes, setItemNotes] = useState('');
+  const [purchaseUrl, setPurchaseUrl] = useState('');
+  const [purchaseRawText, setPurchaseRawText] = useState('');
+  const [purchaseRawTextOpen, setPurchaseRawTextOpen] = useState(false);
+  const [purchaseImporting, setPurchaseImporting] = useState(false);
+  const [purchaseImportError, setPurchaseImportError] = useState<string | null>(
+    null
+  );
+  const [purchaseImportNotice, setPurchaseImportNotice] = useState<
+    string | null
+  >(null);
+  const [purchaseBrand, setPurchaseBrand] = useState('');
+  const [purchasePrice, setPurchasePrice] = useState<number | null>(null);
+  const [purchaseCurrency, setPurchaseCurrency] = useState('');
+  const [purchaseDescription, setPurchaseDescription] = useState('');
+  const [purchaseStoreUrl, setPurchaseStoreUrl] = useState<string | null>(null);
+  const [purchaseImage, setPurchaseImage] = useState<BackupImage | null>(null);
+  const [purchaseImagePreview, setPurchaseImagePreview] = useState<
+    string | null
+  >(null);
   const [purchaseResult, setPurchaseResult] =
     useState<PurchaseCheckResponse | null>(null);
   const [purchaseBusy, setPurchaseBusy] = useState(false);
@@ -320,6 +462,8 @@ export function ChatDrawer() {
     setChatLlmMode(defaultLlmModeRef.current);
     setMessages([]);
     setPendingUserText(null);
+    setPendingLinkHosts([]);
+    setIgnoredComposerUrls([]);
     setPendingAttachedForBubble([]);
     setFailedTurn(null);
     setPendingAttachedGarments(chatLaunchIntent.garments);
@@ -338,6 +482,8 @@ export function ChatDrawer() {
       setCachedWardrobeGarments(null);
       setPendingAttachedGarments([]);
       setPendingAttachedForBubble([]);
+      setPendingLinkHosts([]);
+      setIgnoredComposerUrls([]);
       suppressAutoSelectRef.current = false;
       return;
     }
@@ -356,6 +502,8 @@ export function ChatDrawer() {
     if (!launchedWithIntent && !preserveUnsentDraft) {
       setPendingAttachedGarments([]);
       setPendingAttachedForBubble([]);
+      setPendingLinkHosts([]);
+      setIgnoredComposerUrls([]);
       setFailedTurn(null);
     }
 
@@ -415,7 +563,9 @@ export function ChatDrawer() {
 
   // Escape key closes piece picker first, then delete confirm, then drawer
   useEffect(() => {
-    if (!chatOpen || callInModalOpen || portraitLightbox) return;
+    if (!chatOpen || callInModalOpen || portraitLightbox || importModalUrl) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (pickerMode !== null) {
@@ -631,6 +781,8 @@ export function ChatDrawer() {
     setChatLlmMode(settings?.llm_default_mode ?? 'default');
     setMessages([]);
     setPendingUserText(null);
+    setPendingLinkHosts([]);
+    setIgnoredComposerUrls([]);
     setPendingAttachedGarments([]);
     setPendingAttachedForBubble([]);
     setFailedTurn(null);
@@ -646,6 +798,8 @@ export function ChatDrawer() {
     setChatLlmMode(s.llm_mode ?? settings?.llm_default_mode ?? 'default');
     setPendingAttachedGarments([]);
     setPendingAttachedForBubble([]);
+    setPendingLinkHosts([]);
+    setIgnoredComposerUrls([]);
     setFailedTurn(null);
     setPickerMode(null);
     setView('conversation');
@@ -794,6 +948,7 @@ export function ChatDrawer() {
   const executeSend = async (opts: {
     text: string;
     attachedGarments: Garment[];
+    ignoredUrls?: string[];
     includePhotos?: boolean;
     reuseUserMessageId?: string;
     targetSessionId?: string | null;
@@ -803,6 +958,11 @@ export function ChatDrawer() {
 
     const attachedForTurn = opts.attachedGarments;
     const attachedIds = attachedForTurn.map((g) => g.id);
+    const effectiveIgnoredUrls = opts.ignoredUrls ?? [];
+    const urlsForTurn = extractUrlsFromText(text, 10)
+      .filter((u) => !effectiveIgnoredUrls.includes(u))
+      .slice(0, MAX_CHAT_PRODUCT_URLS);
+    const hostsForTurn = urlsForTurn.map(getUrlDisplayHostname);
     const isReusingUserMessage = Boolean(opts.reuseUserMessageId);
     const existingSess = opts.targetSessionId
       ? sessions.find((s) => s.id === opts.targetSessionId) ??
@@ -824,8 +984,10 @@ export function ChatDrawer() {
 
     if (!isReusingUserMessage) {
       setPendingUserText(text);
+      setPendingLinkHosts(hostsForTurn);
       setPendingAttachedForBubble(attachedForTurn);
       setPendingAttachedGarments([]);
+      setIgnoredComposerUrls([]);
       setInput('');
     }
 
@@ -862,6 +1024,7 @@ export function ChatDrawer() {
           content: text,
           valetId: activeValet.id,
           attachedGarmentIds: attachedIds,
+          ignoredUrls: effectiveIgnoredUrls,
           includePhotos: opts.includePhotos,
           reuseUserMessageId: opts.reuseUserMessageId,
           llmMode: chatLlmMode,
@@ -978,7 +1141,8 @@ export function ChatDrawer() {
         streamErr?.usedImages !== undefined
           ? streamErr.usedImages
           : opts.includePhotos !== false &&
-            (attachedForTurn.some((g) => Boolean(g.thumb_path || g.image_path)) ||
+            (hostsForTurn.length > 0 ||
+              attachedForTurn.some((g) => Boolean(g.thumb_path || g.image_path)) ||
               (syncedSession?.focus_garments ?? []).some((g) =>
                 Boolean(g.thumb_path || g.image_path)
               ));
@@ -988,12 +1152,15 @@ export function ChatDrawer() {
         if (!persistedUserMsgId && !isReusingUserMessage) {
           setInput(text);
           setPendingAttachedGarments(attachedForTurn);
+          setIgnoredComposerUrls(effectiveIgnoredUrls);
         }
         if (persistedUserMsgId) {
           setFailedTurn({
             sessionId: syncedSession?.id ?? null,
             text,
             attachedGarments: attachedForTurn,
+            ignoredUrls: effectiveIgnoredUrls,
+            linkHostnames: hostsForTurn,
             userMessageId: persistedUserMsgId,
             error: 'Request cancelled before the valet replied.',
             detail: streamErr?.stage ? `stage=${streamErr.stage}` : undefined,
@@ -1009,6 +1176,7 @@ export function ChatDrawer() {
       if (!sess && !isReusingUserMessage) {
         setInput(text);
         setPendingAttachedGarments(attachedForTurn);
+        setIgnoredComposerUrls(effectiveIgnoredUrls);
       }
 
       const errMsg =
@@ -1027,6 +1195,8 @@ export function ChatDrawer() {
         sessionId: syncedSession?.id ?? null,
         text,
         attachedGarments: attachedForTurn,
+        ignoredUrls: effectiveIgnoredUrls,
+        linkHostnames: hostsForTurn,
         userMessageId: persistedUserMsgId,
         error: errMsg,
         detail: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
@@ -1041,6 +1211,7 @@ export function ChatDrawer() {
         abortControllerRef.current = null;
       }
       setPendingUserText(null);
+      setPendingLinkHosts([]);
       setPendingAttachedForBubble([]);
       setProgressStatus(null);
       setProgressLog([]);
@@ -1054,6 +1225,7 @@ export function ChatDrawer() {
     await executeSend({
       text: input,
       attachedGarments: pendingAttachedGarments,
+      ignoredUrls: ignoredComposerUrls,
     });
   };
 
@@ -1095,6 +1267,78 @@ export function ChatDrawer() {
     }
   };
 
+  const handleClearImportedPurchase = () => {
+    setPurchaseUrl('');
+    setPurchaseRawText('');
+    setPurchaseRawTextOpen(false);
+    setPurchaseImportError(null);
+    setPurchaseImportNotice(null);
+    setPurchaseBrand('');
+    setPurchasePrice(null);
+    setPurchaseCurrency('');
+    setPurchaseDescription('');
+    setPurchaseStoreUrl(null);
+    setPurchaseImage(null);
+    setPurchaseImagePreview(null);
+  };
+
+  const handleImportPurchaseUrl = async () => {
+    const trimmedUrl = purchaseUrl.trim();
+    const trimmedRaw = purchaseRawText.trim();
+    if ((!trimmedUrl && !trimmedRaw) || purchaseImporting || purchaseBusy) {
+      return;
+    }
+
+    setPurchaseImporting(true);
+    setPurchaseImportError(null);
+    setPurchaseImportNotice(null);
+    try {
+      const res = await api.importGarmentFromUrl({
+        url: trimmedUrl || undefined,
+        raw_text: trimmedRaw || undefined,
+        llm_mode: purchaseLlmMode,
+      });
+      const d = res.draft;
+      setItemName(d.name);
+      if (activeCategories.some((c) => c.id === d.category)) {
+        setItemCategory(d.category);
+      }
+      setItemSilhouette(d.silhouette);
+      setItemFabric(d.fabric);
+      setItemColor(d.colors.join(', '));
+      setPurchaseBrand(d.brand ?? '');
+      setPurchasePrice(d.purchase_price ?? null);
+      setPurchaseCurrency('');
+      setPurchaseDescription(d.description);
+      setPurchaseStoreUrl(d.store_url ?? (trimmedUrl || null));
+      if (res.image) {
+        setPurchaseImage({ mime: res.image.mime, data: res.image.data });
+        setPurchaseImagePreview(`data:${res.image.mime};base64,${res.image.data}`);
+      } else {
+        setPurchaseImage(null);
+        setPurchaseImagePreview(null);
+      }
+      if (res.warnings.length > 0) {
+        setPurchaseImportNotice(res.warnings[0] ?? null);
+      } else {
+        setPurchaseImportNotice(
+          res.source === 'llm'
+            ? `Autofilled from product page${res.model ? ` (${res.model})` : ''}.`
+            : 'Autofilled from page metadata.'
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.canPasteText) {
+        setPurchaseRawTextOpen(true);
+      }
+      setPurchaseImportError(
+        err instanceof Error ? err.message : 'Failed to fetch product URL.'
+      );
+    } finally {
+      setPurchaseImporting(false);
+    }
+  };
+
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!itemName.trim() || purchaseBusy) return;
@@ -1108,6 +1352,12 @@ export function ChatDrawer() {
         fabric: itemFabric.trim() || undefined,
         color: itemColor.trim() || undefined,
         notes: itemNotes.trim() || undefined,
+        brand: purchaseBrand.trim() || undefined,
+        price: purchasePrice,
+        currency: purchaseCurrency.trim() || undefined,
+        store_url: purchaseStoreUrl ?? undefined,
+        description: purchaseDescription.trim() || undefined,
+        image: purchaseImage,
         llm_mode: purchaseLlmMode,
       });
       setPurchaseResult(res);
@@ -1481,7 +1731,7 @@ export function ChatDrawer() {
                         ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}:`
                         : pendingAttachedGarments.length > 1
                         ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces:`
-                        : `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or whatever’s on your mind:`}
+                        : `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or paste a product link to check:`}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {starterPrompts.map((prompt) => (
@@ -1562,8 +1812,130 @@ export function ChatDrawer() {
                       {m.role === 'assistant' ? (
                         <MarkdownMessage content={m.content} />
                       ) : (
-                        <p className="m-0 whitespace-pre-wrap">{m.content}</p>
+                        <p className="m-0 whitespace-pre-wrap break-words">
+                          {renderUserMessageContent(m.content)}
+                        </p>
                       )}
+
+                      {m.role === 'user' &&
+                        m.linked_products &&
+                        m.linked_products.length > 0 && (
+                          <div className="mt-2.5 space-y-2">
+                            {m.linked_products.map((p: ChatLinkedProduct) => {
+                              const targetUrl = p.final_url || p.url;
+                              if (p.status === 'ok') {
+                                const priceText = formatProductPrice(
+                                  p.price,
+                                  p.currency
+                                );
+                                const subtitleParts = [
+                                  p.brand,
+                                  priceText,
+                                  p.hostname,
+                                ].filter(Boolean);
+                                return (
+                                  <div
+                                    key={p.url}
+                                    className="rounded-xl bg-white/10 border border-white/15 p-2.5 flex items-center gap-2.5 text-left"
+                                  >
+                                    {p.image_path ? (
+                                      <img
+                                        src={p.image_path}
+                                        alt={p.title || p.hostname}
+                                        className="w-11 h-12 rounded-lg object-cover bg-white/10 border border-white/15 shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-11 h-12 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-white/75">
+                                        <Link2 size={16} />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <p className="text-xs font-medium text-white m-0 truncate">
+                                        {p.title || p.hostname}
+                                      </p>
+                                      {subtitleParts.length > 0 && (
+                                        <p className="text-[11px] text-white/75 m-0 truncate">
+                                          {subtitleParts.join(' · ')}
+                                        </p>
+                                      )}
+                                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                        <a
+                                          href={targetUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-[11px] text-white/85 hover:text-white underline underline-offset-2"
+                                        >
+                                          <ExternalLink size={10} />
+                                          <span>Open</span>
+                                        </a>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setImportModalUrl(targetUrl)
+                                          }
+                                          className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white border border-white/20 cursor-pointer"
+                                        >
+                                          <Plus size={10} />
+                                          <span>Add to wardrobe</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div
+                                  key={p.url}
+                                  className="rounded-xl bg-amber-500/15 border border-amber-300/30 p-2.5 text-left space-y-1.5"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-medium text-amber-100 m-0 truncate">
+                                      Could not read {p.hostname}
+                                    </p>
+                                    {p.error_message && (
+                                      <p className="text-[11px] text-amber-100/85 m-0 leading-snug">
+                                        {p.error_message}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setInput((prev) =>
+                                          prev.trim()
+                                            ? prev
+                                            : `Details for ${p.hostname}: `
+                                        );
+                                        setTimeout(
+                                          () =>
+                                            inputRef.current?.focus({
+                                              preventScroll: true,
+                                            }),
+                                          0
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white border border-white/20 cursor-pointer"
+                                    >
+                                      <FileText size={10} />
+                                      <span>Paste details</span>
+                                    </button>
+                                    <a
+                                      href={p.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] text-amber-100/85 hover:text-white underline underline-offset-2"
+                                    >
+                                      <ExternalLink size={10} />
+                                      <span>Open</span>
+                                    </a>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
 
                       {m.role === 'assistant' &&
                         outfit &&
@@ -1724,7 +2096,22 @@ export function ChatDrawer() {
                         })}
                       </div>
                     )}
-                    <p className="m-0 whitespace-pre-wrap">{pendingUserText}</p>
+                    {pendingLinkHosts.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {pendingLinkHosts.map((host, idx) => (
+                          <span
+                            key={`${host}-${idx}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[11px] text-white/90"
+                          >
+                            <Link2 size={10} />
+                            <span>Reading {host}...</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="m-0 whitespace-pre-wrap break-words">
+                      {renderUserMessageContent(pendingUserText)}
+                    </p>
                   </div>
                 </div>
               )}
@@ -1824,6 +2211,7 @@ export function ChatDrawer() {
                           void executeSend({
                             text: failedTurn.text,
                             attachedGarments: failedTurn.attachedGarments,
+                            ignoredUrls: failedTurn.ignoredUrls,
                             reuseUserMessageId: failedTurn.userMessageId,
                             targetSessionId: failedTurn.sessionId,
                           })
@@ -1841,6 +2229,7 @@ export function ChatDrawer() {
                             void executeSend({
                               text: failedTurn.text,
                               attachedGarments: failedTurn.attachedGarments,
+                              ignoredUrls: failedTurn.ignoredUrls,
                               includePhotos: false,
                               reuseUserMessageId: failedTurn.userMessageId,
                               targetSessionId: failedTurn.sessionId,
@@ -1893,6 +2282,69 @@ export function ChatDrawer() {
                     size="xs"
                     showThinkingHint
                   />
+                </div>
+              )}
+
+              {detectedComposerUrls.length > 0 && (
+                <div className="px-3.5 pt-2 pb-0.5 flex flex-wrap items-center gap-1.5">
+                  {activeComposerUrls.map((url) => {
+                    const host = getUrlDisplayHostname(url);
+                    return (
+                      <span
+                        key={url}
+                        className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 rounded-full bg-[var(--accent-soft)]/60 border border-[var(--accent)]/30 text-xs text-[var(--ink)] max-w-[210px]"
+                      >
+                        <Link2
+                          size={11}
+                          className="text-[var(--accent)] shrink-0"
+                        />
+                        <span className="truncate font-medium">
+                          Read {host}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() =>
+                            setIgnoredComposerUrls((prev) =>
+                              prev.includes(url) ? prev : [...prev, url]
+                            )
+                          }
+                          aria-label={`Skip reading ${host}`}
+                          title={`Skip reading ${host}`}
+                          className="p-0.5 rounded-full text-muted hover:text-[var(--ink)] hover:bg-white/70 cursor-pointer bg-transparent border-0 disabled:opacity-50"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                  {skippedComposerUrls.map((url) => {
+                    const host = getUrlDisplayHostname(url);
+                    return (
+                      <button
+                        key={`skipped-${url}`}
+                        type="button"
+                        disabled={sending}
+                        onClick={() =>
+                          setIgnoredComposerUrls((prev) =>
+                            prev.filter((item) => item !== url)
+                          )
+                        }
+                        title={`Click to read ${host}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[11px] text-muted hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
+                      >
+                        <Link2 size={10} />
+                        <span>Skipped: {host} · Read</span>
+                      </button>
+                    );
+                  })}
+                  {detectedComposerUrls.filter(
+                    (u) => !ignoredComposerUrls.includes(u)
+                  ).length > MAX_CHAT_PRODUCT_URLS && (
+                    <span className="text-[11px] text-muted ml-auto">
+                      First {MAX_CHAT_PRODUCT_URLS} links will be read
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -2494,6 +2946,148 @@ export function ChatDrawer() {
               {activeValet.microcopy.purchase_intro}
             </p>
 
+            {/* Autofill from product URL */}
+            <div className="tansu-card p-3.5 space-y-2.5 bg-white">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                  <Link2 size={13} className="text-[var(--accent)]" />
+                  Autofill from product URL
+                </span>
+                {(purchaseStoreUrl ||
+                  purchaseImagePreview ||
+                  purchaseBrand ||
+                  purchasePrice !== null) && (
+                  <button
+                    type="button"
+                    onClick={handleClearImportedPurchase}
+                    className="text-[11px] font-medium text-muted hover:text-[var(--ink)] cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleImportPurchaseUrl();
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  type="text"
+                  inputMode="url"
+                  value={purchaseUrl}
+                  onChange={(e) => setPurchaseUrl(e.target.value)}
+                  placeholder="https://store.example.com/products/..."
+                  className="tansu-input flex-1 min-w-0 px-3 py-1.5 text-base sm:text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    purchaseImporting ||
+                    purchaseBusy ||
+                    (!purchaseUrl.trim() && !purchaseRawText.trim())
+                  }
+                  className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs shrink-0"
+                >
+                  {purchaseImporting ? (
+                    <>
+                      <Loader2 size={12} className="animate-spin" />
+                      <span>Fetching...</span>
+                    </>
+                  ) : (
+                    <span>Fetch</span>
+                  )}
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => setPurchaseRawTextOpen((prev) => !prev)}
+                className="text-[11px] text-muted hover:text-[var(--ink)] underline cursor-pointer bg-transparent border-0 p-0 text-left w-fit"
+              >
+                {purchaseRawTextOpen
+                  ? 'Hide pasted product details'
+                  : 'Site blocked? Paste product details'}
+              </button>
+
+              {purchaseRawTextOpen && (
+                <div className="space-y-2">
+                  <textarea
+                    rows={3}
+                    value={purchaseRawText}
+                    onChange={(e) => setPurchaseRawText(e.target.value)}
+                    placeholder="Copy-paste product title, fabric composition, and fit notes from the store page..."
+                    className="tansu-input px-3 py-1.5 text-base sm:text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      purchaseImporting ||
+                      purchaseBusy ||
+                      (!purchaseUrl.trim() && !purchaseRawText.trim())
+                    }
+                    onClick={() => void handleImportPurchaseUrl()}
+                    className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    Extract details
+                  </button>
+                </div>
+              )}
+
+              {purchaseImportError && (
+                <div className="px-2.5 py-2 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
+                  <AlertCircle size={13} className="shrink-0 mt-0.5" />
+                  <span>{purchaseImportError}</span>
+                </div>
+              )}
+
+              {purchaseImportNotice && (
+                <p className="text-[11px] text-muted m-0">
+                  {purchaseImportNotice}
+                </p>
+              )}
+
+              {(purchaseImagePreview ||
+                purchaseBrand ||
+                purchasePrice !== null ||
+                purchaseStoreUrl) && (
+                <div className="rounded-xl bg-[var(--bg)] border border-[var(--border)] p-2 flex items-center gap-2.5">
+                  {purchaseImagePreview ? (
+                    <img
+                      src={purchaseImagePreview}
+                      alt={itemName || 'Product preview'}
+                      className="w-10 h-12 rounded-lg object-cover border border-[var(--border)] shrink-0 bg-white"
+                    />
+                  ) : (
+                    <div className="w-10 h-12 rounded-lg border border-[var(--border)] bg-white flex items-center justify-center shrink-0 text-muted">
+                      <Link2 size={14} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-[var(--ink)] truncate m-0">
+                      {itemName || 'Fetched product'}
+                    </p>
+                    <p className="text-[11px] text-muted truncate m-0">
+                      {[
+                        purchaseBrand,
+                        formatProductPrice(
+                          purchasePrice,
+                          purchaseCurrency || settings?.currency
+                        ),
+                        purchaseStoreUrl
+                          ? getUrlDisplayHostname(purchaseStoreUrl)
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <form
               onSubmit={handlePurchaseSubmit}
               className="tansu-card p-4 space-y-3"
@@ -2628,6 +3222,18 @@ export function ChatDrawer() {
                       Model: {purchaseResult.model}
                     </p>
                   )}
+                  {purchaseStoreUrl && (
+                    <div className="mt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setImportModalUrl(purchaseStoreUrl)}
+                        className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        <Plus size={12} />
+                        <span>Add to wardrobe</span>
+                      </button>
+                    </div>
+                  )}
                 </ValetAvatarPanel>
 
                 {purchaseResult.similar_garments.length > 0 && (
@@ -2692,6 +3298,21 @@ export function ChatDrawer() {
         )}
         </div>
       </div>
+
+      {importModalUrl && (
+        <GarmentFormModal
+          initialImportUrl={importModalUrl}
+          autoImport
+          onClose={() => setImportModalUrl(null)}
+          onSaved={() => {
+            setImportModalUrl(null);
+            setCachedWardrobeGarments(null);
+            void refreshCareBadge();
+            notifyWardrobeChanged();
+            showToast('Added to wardrobe.');
+          }}
+        />
+      )}
     </>
   );
 }

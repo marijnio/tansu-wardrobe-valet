@@ -8,6 +8,7 @@ import {
   pickBestSrcsetUrl,
   processCandidatePreview,
   ProductScrapeError,
+  scrapeProductPage,
   validatePublicHttpUrl,
 } from '../productScraper.js';
 
@@ -305,3 +306,131 @@ test('processCandidatePreview produces vision JPEG and thumbnail WebP from a sin
   assert.equal(thumbMeta.width, 240);
   assert.equal(thumbMeta.height, 300);
 });
+
+test('extractProductFromHtml extracts currency from JSON-LD offers, AggregateOffer, ProductGroup variants, and meta tags', () => {
+  const offerHtml = `<!doctype html><html><head>
+    <script type="application/ld+json">
+      {"@type":"Product","name":"Chino Trousers","offers":{"@type":"Offer","price":"185.00","priceCurrency":"eur"}}
+    </script>
+  </head><body><h1>Chino Trousers</h1></body></html>`;
+  const offerRes = extractProductFromHtml(
+    offerHtml,
+    'https://store.example.com/products/chino'
+  );
+  assert.equal(offerRes.price, 185);
+  assert.equal(offerRes.currency, 'EUR');
+
+  const aggHtml = `<!doctype html><html><head>
+    <script type="application/ld+json">
+      {"@type":"Product","name":"Wool Coat","offers":{"@type":"AggregateOffer","lowPrice":"210","priceCurrency":"gbp"}}
+    </script>
+  </head><body><h1>Wool Coat</h1></body></html>`;
+  const aggRes = extractProductFromHtml(
+    aggHtml,
+    'https://store.example.com/products/coat'
+  );
+  assert.equal(aggRes.price, 210);
+  assert.equal(aggRes.currency, 'GBP');
+
+  const groupHtml = `<!doctype html><html><head>
+    <script type="application/ld+json">
+      {
+        "@type":"ProductGroup",
+        "name":"Selvedge Denim",
+        "hasVariant":[
+          {"@type":"Product","color":"Indigo","offers":{"@type":"Offer","price":"32000","priceCurrency":"jpy"}}
+        ]
+      }
+    </script>
+  </head><body><h1>Selvedge Denim</h1></body></html>`;
+  const groupRes = extractProductFromHtml(
+    groupHtml,
+    'https://store.example.com/products/denim'
+  );
+  assert.equal(groupRes.price, 32000);
+  assert.equal(groupRes.currency, 'JPY');
+
+  const productMetaHtml = `<!doctype html><html><head>
+    <meta property="og:title" content="Poplin Shirt" />
+    <meta property="product:price:amount" content="120.50" />
+    <meta property="product:price:currency" content="usd" />
+  </head><body><h1>Poplin Shirt</h1></body></html>`;
+  const productMetaRes = extractProductFromHtml(
+    productMetaHtml,
+    'https://store.example.com/products/shirt'
+  );
+  assert.equal(productMetaRes.price, 120.5);
+  assert.equal(productMetaRes.currency, 'USD');
+
+  const ogMetaHtml = `<!doctype html><html><head>
+    <meta property="og:title" content="Cashmere Beanie" />
+    <meta property="og:price:amount" content="95" />
+    <meta property="og:price:currency" content="cad" />
+  </head><body><h1>Cashmere Beanie</h1></body></html>`;
+  const ogMetaRes = extractProductFromHtml(
+    ogMetaHtml,
+    'https://store.example.com/products/beanie'
+  );
+  assert.equal(ogMetaRes.price, 95);
+  assert.equal(ogMetaRes.currency, 'CAD');
+});
+
+test('scrapeProductPage rejects direct images and non-HTML files with UNSUPPORTED_CONTENT', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('.jpg')) {
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg' },
+        });
+      }
+      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () => scrapeProductPage('https://1.1.1.1/assets/jacket.jpg'),
+      (err: unknown) =>
+        err instanceof ProductScrapeError &&
+        err.code === 'UNSUPPORTED_CONTENT' &&
+        /image/i.test(err.message)
+    );
+
+    await assert.rejects(
+      () => scrapeProductPage('https://1.1.1.1/docs/lookbook.pdf'),
+      (err: unknown) =>
+        err instanceof ProductScrapeError &&
+        err.code === 'UNSUPPORTED_CONTENT' &&
+        !/image/i.test(err.message)
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('scrapeProductPage rejects empty JS-shell pages with EMPTY_CONTENT', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        '<!doctype html><html><head></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+        {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }
+      )) as typeof fetch;
+
+    await assert.rejects(
+      () => scrapeProductPage('https://1.1.1.1/items/js-only'),
+      (err: unknown) =>
+        err instanceof ProductScrapeError && err.code === 'EMPTY_CONTENT'
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+

@@ -100,6 +100,8 @@ interface ValetContextValue {
   ) => void;
   setPortraitLightboxState: (state: AvatarState) => void;
   closePortraitLightbox: () => void;
+  wardrobeVersion: number;
+  notifyWardrobeChanged: () => void;
 }
 
 const ValetContext = createContext<ValetContextValue | null>(null);
@@ -121,8 +123,13 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   const [floatingDockActive, setFloatingDockActive] = useState(false);
   const [portraitLightbox, setPortraitLightbox] =
     useState<PortraitLightboxTarget | null>(null);
+  const [wardrobeVersion, setWardrobeVersion] = useState(0);
   const toastSeqRef = useRef(0);
   const chatIntentSeqRef = useRef(0);
+
+  const notifyWardrobeChanged = useCallback(() => {
+    setWardrobeVersion((v) => v + 1);
+  }, []);
 
   const showToast = useCallback(
     (
@@ -379,6 +386,8 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
     openPortraitLightbox,
     setPortraitLightboxState,
     closePortraitLightbox,
+    wardrobeVersion,
+    notifyWardrobeChanged,
   };
 
   return (

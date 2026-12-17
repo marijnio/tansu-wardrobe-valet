@@ -38,24 +38,69 @@ export function isGenericConsultTitle(title: string): boolean {
 
 /**
  * Derives a clean, readable session title from a user message, incorporating
- * focused garment names when the message is short or generic.
+ * focused garment names or linked product labels when the message is short or generic.
  */
 export function deriveChatTitleFromMessage(
   message: string,
   maxLength = 48,
-  focusedGarmentNames?: string[]
+  focusedGarmentNames?: string[],
+  linkedProductLabels?: string[]
 ): string {
+  const urlMatch = /https?:\/\/([^\s/<>?#]+)/i.exec(message);
+  const hasUrl = Boolean(urlMatch);
+  const strippedRaw = hasUrl
+    ? message
+        .replace(/https?:\/\/[^\s<>]+/gi, ' ')
+        .replace(/\s+([,.;:!?])/g, '$1')
+        .replace(/[:\-–—]+\s*$/, '')
+    : message;
+
   const cleaned = capitalizeFirst(
-    stripWrappingQuotes(collapseWhitespace(message))
+    stripWrappingQuotes(collapseWhitespace(strippedRaw))
   );
   const names = (focusedGarmentNames ?? [])
     .map((name) => collapseWhitespace(name))
     .filter(Boolean);
+  const productLabels = (linkedProductLabels ?? [])
+    .map((label) => collapseWhitespace(label))
+    .filter(Boolean);
+
+  if (productLabels.length > 0) {
+    const lowerMsg = cleaned.toLowerCase();
+    const mentionsFirst = lowerMsg.includes(productLabels[0]!.toLowerCase());
+    if (
+      !mentionsFirst &&
+      (!cleaned ||
+        cleaned.length <= 64 ||
+        /\b(this|these|it|them|link|one|check|thoughts|buy|worth|wear|pair)\b/i.test(
+          cleaned
+        ))
+    ) {
+      let linkedTitle: string;
+      if (productLabels.length === 1 && names.length > 0) {
+        linkedTitle = `${productLabels[0]!} + ${names[0]!}`;
+      } else if (productLabels.length === 1) {
+        linkedTitle = productLabels[0]!;
+      } else if (productLabels.length === 2) {
+        linkedTitle = `${productLabels[0]!} vs ${productLabels[1]!}`;
+      } else {
+        linkedTitle = `${productLabels[0]!} vs ${productLabels[1]!} + ${
+          productLabels.length - 2
+        } more`;
+      }
+      return truncateAtWordBoundary(linkedTitle, maxLength);
+    }
+  }
 
   if (names.length > 0) {
     const lowerMsg = cleaned.toLowerCase();
     const mentionsFirst = lowerMsg.includes(names[0]!.toLowerCase());
-    if (!mentionsFirst && (!cleaned || cleaned.length <= 64 || /\b(this|these|it|them)\b/i.test(cleaned))) {
+    if (
+      !mentionsFirst &&
+      (!cleaned ||
+        cleaned.length <= 64 ||
+        /\b(this|these|it|them)\b/i.test(cleaned))
+    ) {
       const focusedTitle =
         names.length === 1
           ? `Styling ${names[0]!}`
@@ -66,7 +111,13 @@ export function deriveChatTitleFromMessage(
     }
   }
 
-  if (!cleaned) return 'New conversation';
+  if (!cleaned) {
+    if (urlMatch?.[1]) {
+      const host = urlMatch[1].replace(/^www\./i, '');
+      return truncateAtWordBoundary(`Product from ${host}`, maxLength);
+    }
+    return 'New conversation';
+  }
   return truncateAtWordBoundary(cleaned, maxLength);
 }
 
@@ -77,16 +128,27 @@ export function deriveChatTitleFromMessage(
 export function sanitizeSessionTitle(
   raw: string | undefined,
   fallbackMessage: string,
-  focusedGarmentNames?: string[]
+  focusedGarmentNames?: string[],
+  linkedProductLabels?: string[]
 ): string {
   if (!raw) {
-    return deriveChatTitleFromMessage(fallbackMessage, 48, focusedGarmentNames);
+    return deriveChatTitleFromMessage(
+      fallbackMessage,
+      48,
+      focusedGarmentNames,
+      linkedProductLabels
+    );
   }
   const cleaned = stripWrappingQuotes(collapseWhitespace(raw))
     .replace(/\.+$/, '')
     .trim();
   if (!cleaned || isGenericConsultTitle(cleaned)) {
-    return deriveChatTitleFromMessage(fallbackMessage, 48, focusedGarmentNames);
+    return deriveChatTitleFromMessage(
+      fallbackMessage,
+      48,
+      focusedGarmentNames,
+      linkedProductLabels
+    );
   }
   return truncateAtWordBoundary(cleaned, 60);
 }

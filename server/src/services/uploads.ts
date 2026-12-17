@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { config, ensureDataDirectories } from '../config.js';
-import { SHARP_UPLOAD_INPUT_OPTIONS } from './sharpConfig.js';
+import {
+  SHARP_SCRAPE_INPUT_OPTIONS,
+  SHARP_UPLOAD_INPUT_OPTIONS,
+} from './sharpConfig.js';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
@@ -199,6 +202,65 @@ export async function prepareGarmentVisionImage(garment: {
   }
 }
 
+export async function saveChatLinkImageFromBuffer(
+  buffer: Buffer
+): Promise<string> {
+  if (buffer.length === 0) {
+    throw new Error('Image is empty');
+  }
+  ensureDataDirectories();
+  const filename = `chat_link_${crypto.randomUUID()}.webp`;
+  const outPath = path.join(config.uploadsDir, filename);
+
+  await sharp(buffer, SHARP_SCRAPE_INPUT_OPTIONS)
+    .rotate()
+    .resize({
+      width: 512,
+      height: 640,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .webp({ quality: 80 })
+    .toFile(outPath);
+
+  return `/api/uploads/${filename}`;
+}
+
+export async function prepareChatLinkVisionImage(product: {
+  title?: string | null;
+  hostname: string;
+  url: string;
+  image_path?: string | null;
+}): Promise<{ mime: string; data: string; label: string } | null> {
+  if (!product.image_path) return null;
+  const saved = readGarmentImageForBackup(product.image_path, null);
+  if (!saved?.data) return null;
+
+  try {
+    const buf = Buffer.from(saved.data, 'base64');
+    if (buf.length === 0) return null;
+    const resized = await sharp(buf, SHARP_UPLOAD_INPUT_OPTIONS)
+      .rotate()
+      .resize({
+        width: 384,
+        height: 480,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 72 })
+      .toBuffer();
+
+    const displayLabel = product.title?.trim() || product.hostname;
+    return {
+      mime: 'image/jpeg',
+      data: resized.toString('base64'),
+      label: `Online product photo (NOT owned): "${displayLabel}" (${product.hostname})`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function resolveUploadPath(filename: string): string | null {
   const safeName = path.basename(filename);
   if (safeName !== filename || safeName.startsWith('.')) {
@@ -219,6 +281,26 @@ export function removeGarmentImages(
   const paths = new Set([imagePath, thumbPath].filter(Boolean) as string[]);
   for (const apiPath of paths) {
     const filename = path.basename(apiPath);
+    const resolved = resolveUploadPath(filename);
+    if (resolved) {
+      try {
+        fs.unlinkSync(resolved);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  }
+}
+
+export function removeChatLinkImages(
+  apiPaths: readonly (string | null | undefined)[]
+): void {
+  const paths = new Set(
+    apiPaths.filter((p): p is string => typeof p === 'string' && p.length > 0)
+  );
+  for (const apiPath of paths) {
+    const filename = path.basename(apiPath);
+    if (!filename.startsWith('chat_link_')) continue;
     const resolved = resolveUploadPath(filename);
     if (resolved) {
       try {

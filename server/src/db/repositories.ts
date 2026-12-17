@@ -10,6 +10,7 @@ import {
   type BulkGarmentPatch,
   type BulkGarmentPerItemUpdate,
   type BulkUpdateGarmentsRequest,
+  type ChatLinkedProduct,
   type ChatMessage,
   type ChatMode,
   type ChatSession,
@@ -30,6 +31,7 @@ import {
   type ValetPreference,
   type WeatherSnapshot,
 } from '@tansu/shared';
+import { removeChatLinkImages } from '../services/uploads.js';
 import { getDb } from './index.js';
 
 type Row = Record<string, unknown>;
@@ -691,6 +693,7 @@ interface StoredChatSuggestedOutfit {
 interface StoredChatMessageData {
   referenced_garment_ids?: string[];
   attached_garment_ids?: string[];
+  linked_products?: ChatLinkedProduct[];
   suggested_outfit?: StoredChatSuggestedOutfit | null;
   model?: string | null;
 }
@@ -860,10 +863,51 @@ export function updateChatSession(
   return getChatSession(id);
 }
 
+function sanitizeLinkedProducts(raw: unknown): ChatLinkedProduct[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is ChatLinkedProduct =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as { url?: unknown }).url === 'string' &&
+          (item as { url: string }).url.trim().length > 0 &&
+          typeof (item as { hostname?: unknown }).hostname === 'string' &&
+          ((item as { status?: unknown }).status === 'ok' ||
+            (item as { status?: unknown }).status === 'blocked' ||
+            (item as { status?: unknown }).status === 'failed')
+      )
+  );
+}
+
 export function deleteChatSession(id: string): boolean {
   const db = getDb();
+  const rows = db
+    .prepare(
+      'SELECT structured_data FROM chat_messages WHERE session_id = ? AND structured_data IS NOT NULL'
+    )
+    .all(id) as Row[];
+
+  const linkImagePaths: Array<string | null | undefined> = [];
+  for (const r of rows) {
+    const structured = safeJsonParse<StoredChatMessageData | null>(
+      r.structured_data,
+      null
+    );
+    if (!structured?.linked_products) continue;
+    for (const product of sanitizeLinkedProducts(structured.linked_products)) {
+      if (product.image_path) {
+        linkImagePaths.push(product.image_path);
+      }
+    }
+  }
+
   const res = db.prepare('DELETE FROM chat_sessions WHERE id = ?').run(id);
-  return Number(res.changes) > 0;
+  const deleted = Number(res.changes) > 0;
+  if (deleted && linkImagePaths.length > 0) {
+    removeChatLinkImages(linkImagePaths);
+  }
+  return deleted;
 }
 
 function hydrateStructuredChatMessage(
@@ -874,6 +918,7 @@ function hydrateStructuredChatMessage(
   attached_garments: Garment[];
   referenced_garment_ids: string[];
   referenced_garments: Garment[];
+  linked_products?: ChatLinkedProduct[];
   suggested_outfit: ChatSuggestedOutfit | null;
   model: string | null;
 } {
@@ -888,6 +933,8 @@ function hydrateStructuredChatMessage(
     .map((id) => garmentById.get(id))
     .filter((g): g is Garment => Boolean(g));
   const refIds = referencedGarments.map((g) => g.id);
+
+  const linkedProducts = sanitizeLinkedProducts(structured?.linked_products);
 
   let suggestedOutfit: ChatSuggestedOutfit | null = null;
   const rawOutfit = structured?.suggested_outfit;
@@ -922,6 +969,7 @@ function hydrateStructuredChatMessage(
     attached_garments: attachedGarments,
     referenced_garment_ids: refIds,
     referenced_garments: referencedGarments,
+    ...(linkedProducts.length > 0 ? { linked_products: linkedProducts } : {}),
     suggested_outfit: suggestedOutfit,
     model,
   };
@@ -978,6 +1026,7 @@ export function addChatMessage(params: {
   content: string;
   attachedGarmentIds?: string[];
   referencedGarmentIds?: string[];
+  linkedProducts?: ChatLinkedProduct[];
   suggestedOutfit?: StoredChatSuggestedOutfit | null;
   avatarState?: AvatarState | null;
   model?: string | null;
@@ -991,6 +1040,7 @@ export function addChatMessage(params: {
   const outfitIds = params.suggestedOutfit
     ? dedupeStringIds(params.suggestedOutfit.garment_ids)
     : [];
+  const linkedProducts = sanitizeLinkedProducts(params.linkedProducts);
 
   const structuredObj: StoredChatMessageData = {};
   if (attachedIds.length > 0) {
@@ -998,6 +1048,9 @@ export function addChatMessage(params: {
   }
   if (refIds.length > 0) {
     structuredObj.referenced_garment_ids = refIds;
+  }
+  if (linkedProducts.length > 0) {
+    structuredObj.linked_products = linkedProducts;
   }
   if (params.suggestedOutfit && outfitIds.length >= 2) {
     structuredObj.suggested_outfit = {
@@ -1051,5 +1104,61 @@ export function addChatMessage(params: {
     ...hydrated,
     avatar_state: params.avatarState ?? null,
     created_at: now,
+  };
+}
+
+export function updateChatMessageLinkedProducts(
+  messageId: string,
+  linkedProducts: ChatLinkedProduct[]
+): ChatMessage | null {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT * FROM chat_messages WHERE id = ?')
+    .get(messageId) as Row | undefined;
+  if (!row) return null;
+
+  const existingStructured = safeJsonParse<StoredChatMessageData>(
+    row.structured_data,
+    {}
+  );
+  const sanitized = sanitizeLinkedProducts(linkedProducts);
+  const nextStructured: StoredChatMessageData = { ...existingStructured };
+  if (sanitized.length > 0) {
+    nextStructured.linked_products = sanitized;
+  } else {
+    delete nextStructured.linked_products;
+  }
+
+  const serialized =
+    Object.keys(nextStructured).length > 0
+      ? JSON.stringify(nextStructured)
+      : null;
+
+  db.prepare('UPDATE chat_messages SET structured_data = ? WHERE id = ?').run(
+    serialized,
+    messageId
+  );
+
+  const allIds = new Set<string>([
+    ...dedupeStringIds(nextStructured.attached_garment_ids),
+    ...dedupeStringIds(nextStructured.referenced_garment_ids),
+    ...dedupeStringIds(nextStructured.suggested_outfit?.garment_ids),
+  ]);
+  const garments =
+    allIds.size > 0 ? getGarmentsByIds(Array.from(allIds)) : [];
+  const garmentById = new Map(garments.map((g) => [g.id, g]));
+  const hydrated = hydrateStructuredChatMessage(
+    Object.keys(nextStructured).length > 0 ? nextStructured : null,
+    garmentById
+  );
+
+  return {
+    id: String(row.id),
+    session_id: String(row.session_id),
+    role: row.role as 'user' | 'assistant',
+    content: String(row.content),
+    ...hydrated,
+    avatar_state: (row.avatar_state as AvatarState | null) ?? null,
+    created_at: String(row.created_at),
   };
 }

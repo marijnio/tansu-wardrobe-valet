@@ -409,7 +409,8 @@ export const api = {
     content: string,
     valetId?: string,
     attachedGarmentIds?: string[],
-    llmMode?: LlmModelMode
+    llmMode?: LlmModelMode,
+    ignoredUrls?: string[]
   ) =>
     request<{
       session?: ChatSession;
@@ -425,6 +426,9 @@ export const api = {
         ...(attachedGarmentIds && attachedGarmentIds.length > 0
           ? { attached_garment_ids: attachedGarmentIds }
           : {}),
+        ...(ignoredUrls && ignoredUrls.length > 0
+          ? { ignored_urls: ignoredUrls }
+          : {}),
       }),
     }),
 
@@ -435,6 +439,7 @@ export const api = {
       valetId?: string;
       llmMode?: LlmModelMode;
       attachedGarmentIds?: string[];
+      ignoredUrls?: string[];
       includePhotos?: boolean;
       reuseUserMessageId?: string;
     },
@@ -458,6 +463,9 @@ export const api = {
         ...(body.llmMode ? { llm_mode: body.llmMode } : {}),
         ...(body.attachedGarmentIds && body.attachedGarmentIds.length > 0
           ? { attached_garment_ids: body.attachedGarmentIds }
+          : {}),
+        ...(body.ignoredUrls && body.ignoredUrls.length > 0
+          ? { ignored_urls: body.ignoredUrls }
           : {}),
         ...(body.includePhotos !== undefined
           ? { include_photos: body.includePhotos }

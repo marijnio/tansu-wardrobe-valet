@@ -344,7 +344,8 @@ garmentRoutes.post('/garments/import-url', async (c) => {
           can_paste_text:
             err.code === 'BLOCKED' ||
             err.code === 'TIMEOUT' ||
-            err.code === 'UNREACHABLE',
+            err.code === 'UNREACHABLE' ||
+            err.code === 'EMPTY_CONTENT',
         },
         status
       );

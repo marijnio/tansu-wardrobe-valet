@@ -160,6 +160,8 @@ function fileToBackupImage(file: File): Promise<BackupImage> {
 interface GarmentFormModalProps {
   garment?: Garment | null;
   defaultCategory?: GarmentCategory;
+  initialImportUrl?: string;
+  autoImport?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -167,6 +169,8 @@ interface GarmentFormModalProps {
 export function GarmentFormModal({
   garment,
   defaultCategory,
+  initialImportUrl,
+  autoImport = false,
   onClose,
   onSaved,
 }: GarmentFormModalProps) {
@@ -200,7 +204,9 @@ export function GarmentFormModal({
     garment?.colors.join(', ') ?? ''
   );
   const [size, setSize] = useState(garment?.size ?? '');
-  const [storeUrl, setStoreUrl] = useState(garment?.store_url ?? '');
+  const [storeUrl, setStoreUrl] = useState(
+    garment?.store_url ?? initialImportUrl ?? ''
+  );
   const [purchaseDate, setPurchaseDate] = useState(
     garment?.purchase_date ?? ''
   );
@@ -226,7 +232,9 @@ export function GarmentFormModal({
 
   // Quick URL import state
   const [importOpen, setImportOpen] = useState(!isEdit);
-  const [importUrl, setImportUrl] = useState(garment?.store_url ?? '');
+  const [importUrl, setImportUrl] = useState(
+    garment?.store_url ?? initialImportUrl ?? ''
+  );
   const [importColor, setImportColor] = useState('');
   const [importSize, setImportSize] = useState(garment?.size ?? '');
   const [skipImages, setSkipImages] = useState<boolean>(() => {
@@ -442,8 +450,10 @@ export function GarmentFormModal({
     }
   };
 
-  const handleImportFromUrl = async () => {
-    const trimmedUrl = importUrl.trim();
+  const didAutoImportRef = useRef(false);
+
+  const handleImportFromUrl = async (overrideUrl?: string) => {
+    const trimmedUrl = (overrideUrl ?? importUrl).trim();
     const trimmedRaw = rawText.trim();
     if ((!trimmedUrl && !trimmedRaw) || importing || saving) return;
 
@@ -515,6 +525,31 @@ export function GarmentFormModal({
       setImporting(false);
     }
   };
+
+  useEffect(() => {
+    if (
+      !autoImport ||
+      isEdit ||
+      didAutoImportRef.current ||
+      !initialImportUrl?.trim()
+    ) {
+      return;
+    }
+    didAutoImportRef.current = true;
+    void handleImportFromUrl(initialImportUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoImport, isEdit, initialImportUrl]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (saving || importing) return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saving, importing, onClose]);
 
   const handleSelectCandidateImage = async (candidate: ScrapedImageAsset) => {
     if (loadingCandidateUrl || saving) return;
@@ -675,7 +710,7 @@ export function GarmentFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="tansu-modal w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3 pb-3.5 mb-4 soft-divider">
           <div className="min-w-0">

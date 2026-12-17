@@ -84,6 +84,7 @@ export function ClosetLedger() {
     setFloatingDockActive,
     chatOpen,
     openChatWithGarments,
+    wardrobeVersion,
   } = useValet();
   const [garments, setGarments] = useState<Garment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -179,9 +180,18 @@ export function ClosetLedger() {
     [conditionFilter, filterMode, query, showToast]
   );
 
+  const lastWardrobeVersionRef = useRef(wardrobeVersion);
   useEffect(() => {
     void loadGarments();
   }, [loadGarments]);
+
+  useEffect(() => {
+    if (wardrobeVersion === lastWardrobeVersionRef.current) return;
+    lastWardrobeVersionRef.current = wardrobeVersion;
+    if (wardrobeVersion > 0) {
+      void loadGarments({ silent: true });
+    }
+  }, [wardrobeVersion, loadGarments]);
 
   useEffect(() => {
     setFloatingDockActive(selectionMode);

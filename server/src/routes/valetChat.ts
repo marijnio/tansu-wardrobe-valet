@@ -3,10 +3,13 @@ import { streamSSE } from 'hono/streaming';
 import {
   CreateChatSessionRequestSchema,
   MAX_CHAT_ATTACHED_GARMENTS,
+  MAX_CHAT_PRODUCT_URLS,
   PackingRequestSchema,
   PurchaseCheckRequestSchema,
   SendChatMessageRequestSchema,
   UpdateChatSessionSchema,
+  extractUrlsFromText,
+  type ChatLinkedProduct,
   type ChatMessage,
   type ChatProgressEvent,
   type ChatProgressStage,
@@ -26,8 +29,10 @@ import {
   listChatMessages,
   listChatSessions,
   listGarments,
+  updateChatMessageLinkedProducts,
   updateChatSession,
 } from '../db/repositories.js';
+import { resolveChatProductLinks } from '../services/chatProductLinks.js';
 import {
   deriveChatTitleFromMessage,
   isGenericConsultTitle,
@@ -288,6 +293,13 @@ async function runChatTurn(params: {
     ? lastMsg!.content
     : payload.content;
 
+  const ignoredUrlSet = new Set(
+    (payload.ignored_urls ?? []).map((u) => u.trim())
+  );
+  const candidateUrls = extractUrlsFromText(effectiveContent, 10)
+    .filter((u) => !ignoredUrlSet.has(u))
+    .slice(0, MAX_CHAT_PRODUCT_URLS);
+
   if (shouldAutoTitle && isGenericConsultTitle(session.title)) {
     updateChatSession(session.id, {
       title: deriveChatTitleFromMessage(
@@ -305,7 +317,7 @@ async function runChatTurn(params: {
       : 'Preparing conversation...',
   });
 
-  const userMsg = isReusingLastUserMsg
+  let userMsg = isReusingLastUserMsg
     ? lastMsg!
     : addChatMessage({
         sessionId: session.id,
@@ -315,6 +327,46 @@ async function runChatTurn(params: {
       });
 
   params.onUserMessageSaved?.(userMsg);
+
+  let linkedProducts: ChatLinkedProduct[] = [];
+  if (
+    isReusingLastUserMsg &&
+    lastMsg?.linked_products &&
+    lastMsg.linked_products.length > 0
+  ) {
+    linkedProducts = lastMsg.linked_products;
+  } else if (candidateUrls.length > 0) {
+    const hostnames = candidateUrls.map((u) => {
+      try {
+        return new URL(u).hostname.replace(/^www\./i, '');
+      } catch {
+        return 'link';
+      }
+    });
+    params.onProgress?.({
+      stage: 'links',
+      message:
+        candidateUrls.length === 1
+          ? 'Reading product page...'
+          : `Reading ${candidateUrls.length} product pages...`,
+      detail: hostnames.join(', '),
+    });
+
+    linkedProducts = await resolveChatProductLinks(candidateUrls, {
+      messageText: effectiveContent,
+    });
+
+    if (linkedProducts.length > 0) {
+      const updatedUserMsg = updateChatMessageLinkedProducts(
+        userMsg.id,
+        linkedProducts
+      );
+      if (updatedUserMsg) {
+        userMsg = updatedUserMsg;
+        params.onUserMessageSaved?.(userMsg);
+      }
+    }
+  }
 
   params.onProgress?.({
     stage: 'weather',
@@ -337,6 +389,7 @@ async function runChatTurn(params: {
     needsTitle: shouldAutoTitle,
     attachedGarmentIds: effectiveAttachedIds,
     focusGarmentIds: nextFocusIds,
+    linkedProducts,
     includePhotos: payload.include_photos,
     totalTimeoutMs: params.totalTimeoutMs,
     llmMode: effectiveLlmMode,
@@ -344,11 +397,17 @@ async function runChatTurn(params: {
     onProgress: params.onProgress,
   });
 
+  const linkedProductLabels = linkedProducts
+    .filter((p) => p.status === 'ok')
+    .map((p) => p.title?.trim() || p.hostname)
+    .filter(Boolean);
+
   if (shouldAutoTitle) {
     const nextTitle = sanitizeSessionTitle(
       reply.sessionTitle,
       effectiveContent,
-      focusedGarmentNames
+      focusedGarmentNames,
+      linkedProductLabels
     );
     updateChatSession(session.id, { title: nextTitle });
   }
