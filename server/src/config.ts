@@ -46,7 +46,7 @@ const dataDir = path.resolve(
 );
 
 export const config = {
-  port: Number(process.env.PORT || 3000),
+  port: Number(process.env.PORT || 3001),
   dataDir,
   uploadsDir: path.join(dataDir, 'uploads'),
   customValetsDir: path.join(dataDir, 'valets'),

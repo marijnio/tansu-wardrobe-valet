@@ -50,6 +50,7 @@ import {
 } from '../utils/visualViewport';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
 import { LlmModelToggle } from './LlmModelToggle';
+import { MarkdownMessage } from './MarkdownMessage';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
 import { ValetPortrait } from './ValetPortrait';
 
@@ -1558,7 +1559,11 @@ export function ChatDrawer() {
                           </div>
                         )}
 
-                      <p className="m-0 whitespace-pre-wrap">{m.content}</p>
+                      {m.role === 'assistant' ? (
+                        <MarkdownMessage content={m.content} />
+                      ) : (
+                        <p className="m-0 whitespace-pre-wrap">{m.content}</p>
+                      )}
 
                       {m.role === 'assistant' &&
                         outfit &&
