@@ -444,10 +444,19 @@ export function Settings() {
           {activeValets.map((v) => {
             const selected = settings.primary_valet_id === v.id;
             const isTuned = Boolean(v.direction_notes?.trim());
+            const selectPrimary = () => {
+              if (selected) return;
+              void updateAppSettings({ primary_valet_id: v.id }).then(() =>
+                showToast(`Primary valet set to ${v.name}.`)
+              );
+            };
             return (
               <div
                 key={v.id}
-                className="p-3 rounded-2xl flex flex-col gap-2.5 transition-all hover:shadow-sm"
+                onClick={selectPrimary}
+                className={`p-3 rounded-2xl flex flex-col gap-2.5 transition-all hover:shadow-sm ${
+                  selected ? '' : 'cursor-pointer'
+                }`}
                 style={{
                   backgroundColor: v.theme.surface,
                   color: v.theme.ink,
@@ -465,12 +474,13 @@ export function Settings() {
                   />
                   <button
                     type="button"
-                    onClick={() =>
-                      void updateAppSettings({ primary_valet_id: v.id }).then(
-                        () => showToast(`Primary valet set to ${v.name}.`)
-                      )
-                    }
-                    className="text-left min-w-0 flex-1 cursor-pointer bg-transparent border-0 p-0 text-inherit"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectPrimary();
+                    }}
+                    className={`text-left min-w-0 flex-1 bg-transparent border-0 p-0 text-inherit ${
+                      selected ? 'cursor-default' : 'cursor-pointer'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-sm flex items-center gap-1.5 min-w-0">
@@ -507,7 +517,10 @@ export function Settings() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setEditingValet(v)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingValet(v);
+                    }}
                     className="text-xs px-2.5 py-1 rounded-full bg-white/90 hover:bg-white font-medium inline-flex items-center gap-1 cursor-pointer border border-black/10"
                   >
                     <SlidersHorizontal size={11} /> Tune
