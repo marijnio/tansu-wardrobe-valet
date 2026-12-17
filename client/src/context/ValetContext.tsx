@@ -52,6 +52,7 @@ export interface ChatLaunchIntent {
 export interface PortraitLightboxTarget {
   valet: ValetPublicConfig;
   state: AvatarState;
+  allowPoseBrowse: boolean;
 }
 
 interface ValetContextValue {
@@ -92,7 +93,11 @@ interface ValetContextValue {
   floatingDockActive: boolean;
   setFloatingDockActive: (active: boolean) => void;
   portraitLightbox: PortraitLightboxTarget | null;
-  openPortraitLightbox: (valet: ValetPublicConfig, state?: AvatarState) => void;
+  openPortraitLightbox: (
+    valet: ValetPublicConfig,
+    state?: AvatarState,
+    options?: { allowPoseBrowse?: boolean }
+  ) => void;
   setPortraitLightboxState: (state: AvatarState) => void;
   closePortraitLightbox: () => void;
 }
@@ -313,8 +318,16 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openPortraitLightbox = useCallback(
-    (valet: ValetPublicConfig, state: AvatarState = 'default') => {
-      setPortraitLightbox({ valet, state });
+    (
+      valet: ValetPublicConfig,
+      state: AvatarState = 'default',
+      options?: { allowPoseBrowse?: boolean }
+    ) => {
+      setPortraitLightbox({
+        valet,
+        state,
+        allowPoseBrowse: Boolean(options?.allowPoseBrowse),
+      });
     },
     []
   );

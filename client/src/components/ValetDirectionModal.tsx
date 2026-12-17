@@ -147,6 +147,7 @@ export function ValetDirectionModal({
               valet={valet}
               state="default"
               surface="valet-accent"
+              allowPoseBrowse
               className="w-16 h-20 px-1 pt-1 pb-0"
             />
             <div className="min-w-0">
@@ -195,7 +196,11 @@ export function ValetDirectionModal({
                 <button
                   key={poseState}
                   type="button"
-                  onClick={() => openPortraitLightbox(valet, poseState)}
+                  onClick={() =>
+                    openPortraitLightbox(valet, poseState, {
+                      allowPoseBrowse: true,
+                    })
+                  }
                   aria-label={`View ${valet.name} (${meta.label}) portrait larger`}
                   className="group valet-portrait-trigger rounded-xl p-1.5 pb-2 flex flex-col items-center gap-1.5 text-center cursor-zoom-in border border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--surface)]/70"
                 >

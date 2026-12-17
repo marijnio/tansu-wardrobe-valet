@@ -460,6 +460,7 @@ export function Settings() {
                   <ValetPortrait
                     valet={v}
                     surface="white"
+                    allowPoseBrowse
                     className="w-16 h-20 px-0.5 pt-0.5 pb-0"
                   />
                   <button
@@ -533,6 +534,7 @@ export function Settings() {
                       valet={v}
                       surface="white"
                       showZoomHint={false}
+                      allowPoseBrowse
                       className="w-11 h-14 px-0.5 pt-0.5 pb-0 opacity-80 hover:opacity-100 rounded-lg"
                     />
                     <div className="min-w-0">

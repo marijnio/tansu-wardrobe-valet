@@ -10,6 +10,7 @@ interface ValetPortraitProps {
   className?: string;
   surface?: 'theme' | 'white' | 'valet-accent';
   showZoomHint?: boolean;
+  allowPoseBrowse?: boolean;
   alt?: string;
   onClick?: () => void;
 }
@@ -21,6 +22,7 @@ export function ValetPortrait({
   className = '',
   surface = 'theme',
   showZoomHint = true,
+  allowPoseBrowse = false,
   alt,
   onClick,
 }: ValetPortraitProps) {
@@ -51,7 +53,7 @@ export function ValetPortrait({
         if (onClick) {
           onClick();
         } else {
-          openPortraitLightbox(valet, state);
+          openPortraitLightbox(valet, state, { allowPoseBrowse });
         }
       }}
       aria-label={`View ${valet.name} (${pose.label}) portrait larger`}
