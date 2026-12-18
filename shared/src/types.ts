@@ -445,6 +445,30 @@ export const OptionalStoreUrlSchema = z
     { message: 'Store URL must be a valid http:// or https:// URL' }
   );
 
+export const MAX_GARMENT_PHOTOS = 20;
+export const MAX_GARMENT_IMAGE_BYTES = 20 * 1024 * 1024;
+export const LOW_RES_PHOTO_THRESHOLD_PX = 800;
+
+export const GarmentPhotoSchema = z.object({
+  id: z.string(),
+  garment_id: z.string(),
+  image_path: z.string(),
+  thumb_path: z.string(),
+  position: z.number().int().nonnegative(),
+  width: z.number().int().positive().nullable(),
+  height: z.number().int().positive().nullable(),
+  size_bytes: z.number().int().nonnegative().nullable(),
+  created_at: z.string(),
+});
+export type GarmentPhoto = z.infer<typeof GarmentPhotoSchema>;
+
+export const ReorderGarmentPhotosRequestSchema = z.object({
+  photo_ids: z.array(z.string().trim().min(1).max(120)).max(MAX_GARMENT_PHOTOS),
+});
+export type ReorderGarmentPhotosRequest = z.infer<
+  typeof ReorderGarmentPhotosRequestSchema
+>;
+
 export const GarmentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -462,6 +486,7 @@ export const GarmentSchema = z.object({
   condition: z.enum(GARMENT_CONDITIONS).nullable(),
   image_path: z.string().nullable(),
   thumb_path: z.string().nullable(),
+  photos: z.array(GarmentPhotoSchema).default([]),
   care_status: z.enum(GARMENT_CARE_STATUSES).default('ready'),
   notes: z.string().nullable(),
   description: z.string().nullable(),
@@ -926,7 +951,7 @@ export const AuthStatusSchema = z.object({
 export type AuthStatus = z.infer<typeof AuthStatusSchema>;
 
 export const WARDROBE_BACKUP_FORMAT = 'tansu-wardrobe-backup' as const;
-export const WARDROBE_BACKUP_VERSION = 1 as const;
+export const WARDROBE_BACKUP_VERSION = 2 as const;
 export const IMPORT_MODES = ['merge', 'replace'] as const;
 export type WardrobeImportMode = (typeof IMPORT_MODES)[number];
 
@@ -953,12 +978,17 @@ export const BackupGarmentSchema = z.object({
   created_at: z.string().optional(),
   updated_at: z.string().optional(),
   image: BackupImageSchema.nullable().optional(),
+  photos: z.array(BackupImageSchema).max(MAX_GARMENT_PHOTOS).optional(),
+  photo_files: z
+    .array(z.string().min(1).max(300))
+    .max(MAX_GARMENT_PHOTOS)
+    .optional(),
 });
 export type BackupGarment = z.infer<typeof BackupGarmentSchema>;
 
 export const WardrobeBackupSchema = z.object({
   format: z.literal(WARDROBE_BACKUP_FORMAT),
-  version: z.literal(WARDROBE_BACKUP_VERSION),
+  version: z.union([z.literal(1), z.literal(2)]),
   exported_at: z.string(),
   includes_photos: z.boolean().default(true),
   garments: z.array(BackupGarmentSchema).max(2000),
@@ -1067,6 +1097,7 @@ export const DraftGarmentDescriptionRequestSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
   store_url: HttpUrlString.nullable().optional(),
   image: BackupImageSchema.nullable().optional(),
+  images: z.array(BackupImageSchema).max(3).optional(),
   llm_mode: LlmModelModeSchema.optional(),
 });
 export type DraftGarmentDescriptionRequest = z.infer<

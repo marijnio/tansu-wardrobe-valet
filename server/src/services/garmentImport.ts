@@ -678,42 +678,68 @@ function buildFallbackDescription(input: DraftGarmentDescriptionRequest): string
 export async function draftGarmentDescription(
   input: DraftGarmentDescriptionRequest
 ): Promise<DraftGarmentDescriptionResponse> {
-  let imageBuffer: Buffer | null = null;
+  const imageBuffers: Buffer[] = [];
+  const rawInputImages =
+    input.images && input.images.length > 0
+      ? input.images
+      : input.image
+      ? [input.image]
+      : [];
 
-  if (input.image?.data) {
+  for (const img of rawInputImages.slice(0, 3)) {
+    if (!img?.data) continue;
     try {
-      imageBuffer = Buffer.from(input.image.data, 'base64');
+      const buf = Buffer.from(img.data, 'base64');
+      if (buf.length > 0) imageBuffers.push(buf);
     } catch {
-      imageBuffer = null;
+      // Ignore malformed inline image
     }
-  } else if (input.garment_id) {
+  }
+
+  if (imageBuffers.length < 3 && input.garment_id) {
     const existing = getGarmentById(input.garment_id);
     if (existing) {
-      const savedImg = readGarmentImageForBackup(
-        existing.image_path,
-        existing.thumb_path
-      );
-      if (savedImg?.data) {
-        imageBuffer = Buffer.from(savedImg.data, 'base64');
+      if (existing.photos.length > 0) {
+        for (const p of existing.photos) {
+          if (imageBuffers.length >= 3) break;
+          const savedImg = readGarmentImageForBackup(p.image_path, p.thumb_path);
+          if (savedImg?.data) {
+            const buf = Buffer.from(savedImg.data, 'base64');
+            if (buf.length > 0) imageBuffers.push(buf);
+          }
+        }
+      } else if (existing.image_path || existing.thumb_path) {
+        const savedImg = readGarmentImageForBackup(
+          existing.image_path,
+          existing.thumb_path
+        );
+        if (savedImg?.data) {
+          const buf = Buffer.from(savedImg.data, 'base64');
+          if (buf.length > 0) imageBuffers.push(buf);
+        }
       }
     }
   }
 
-  let visionImage: LlmImageInput | undefined;
-  if (imageBuffer && imageBuffer.length > 0) {
+  const visionImages: LlmImageInput[] = [];
+  for (let idx = 0; idx < imageBuffers.length; idx++) {
+    const imageBuffer = imageBuffers[idx]!;
     try {
       const resized = await sharp(imageBuffer, SHARP_UPLOAD_INPUT_OPTIONS)
         .rotate()
         .resize({ width: 512, height: 640, fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 })
         .toBuffer();
-      visionImage = {
+      visionImages.push({
         mime: 'image/jpeg',
         data: resized.toString('base64'),
-        label: 'Garment photo',
-      };
+        label:
+          imageBuffers.length === 1
+            ? 'Garment photo'
+            : `Garment photo ${idx + 1}${idx === 0 ? ' (cover)' : ''}`,
+      });
     } catch {
-      visionImage = undefined;
+      // Skip undecodable photo
     }
   }
 
@@ -735,7 +761,7 @@ Output strictly valid JSON:
   "description": "2-3 concise, factual sentences (<= 450 chars) describing silhouette/fit/drape, visual construction details (collar/neckline, pockets, closures, cuffs/hem, stitching/hardware), fabric texture/finish/pattern, and formality/pairing role."
 }
 Rules:
-- Combine any attached garment photo with the logged metadata (respecting logged colors/fabric/size if photo lighting differs).
+- Combine any attached garment photo(s) with the logged metadata (respecting logged colors/fabric/size if photo lighting differs).
 - Be specific, concrete, and objective. Avoid marketing copy or filler phrases.`;
 
     const metadataPayload = JSON.stringify({
@@ -758,7 +784,8 @@ Rules:
           {
             role: 'user',
             content: metadataPayload,
-            images: withImage && visionImage ? [visionImage] : undefined,
+            images:
+              withImage && visionImages.length > 0 ? visionImages : undefined,
           },
         ],
         llmMode: effectiveLlmMode,
@@ -773,17 +800,17 @@ Rules:
     };
 
     try {
-      const description = await tryDraft(Boolean(visionImage));
+      const description = await tryDraft(visionImages.length > 0);
       if (description) {
         return {
           description,
           source: 'llm',
-          used_image: Boolean(visionImage),
+          used_image: visionImages.length > 0,
           model: llm.model,
         };
       }
     } catch (err) {
-      if (visionImage) {
+      if (visionImages.length > 0) {
         try {
           const description = await tryDraft(false);
           if (description) {

@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { config, ensureDataDirectories } from '../config.js';
 import { deriveChatTitleFromMessage } from '../services/chatTitles.js';
+import { getUploadFileSize } from '../services/uploads.js';
 
 let dbInstance: DatabaseSync | null = null;
 
@@ -157,6 +159,7 @@ export function runMigrations(db: DatabaseSync): void {
 
   migrateGarmentColumns(db);
   migrateGarmentCategories(db);
+  migrateGarmentPhotos(db);
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_garments_care_status ON garments(care_status);'
   );
@@ -358,5 +361,67 @@ export function migrateGarmentCategories(db: DatabaseSync): void {
   );
   for (const [legacy, next] of legacyMappings) {
     updateStmt.run(next, legacy);
+  }
+}
+
+export function migrateGarmentPhotos(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS garment_photos (
+      id TEXT PRIMARY KEY,
+      garment_id TEXT NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
+      image_path TEXT NOT NULL,
+      thumb_path TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      width INTEGER,
+      height INTEGER,
+      size_bytes INTEGER,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_garment_photos_garment
+      ON garment_photos(garment_id, position ASC, created_at ASC);
+  `);
+
+  const legacyRows = db
+    .prepare(
+      `SELECT id, image_path, thumb_path, created_at
+       FROM garments
+       WHERE (image_path IS NOT NULL OR thumb_path IS NOT NULL)
+         AND id NOT IN (SELECT DISTINCT garment_id FROM garment_photos)`
+    )
+    .all() as Array<{
+    id: string;
+    image_path: string | null;
+    thumb_path: string | null;
+    created_at: string;
+  }>;
+
+  if (legacyRows.length === 0) return;
+
+  const insertStmt = db.prepare(
+    `INSERT INTO garment_photos (
+      id, garment_id, image_path, thumb_path, position, width, height, size_bytes, created_at
+    ) VALUES (?, ?, ?, ?, 0, NULL, NULL, ?, ?)`
+  );
+
+  db.exec('BEGIN');
+  try {
+    for (const row of legacyRows) {
+      const imagePath = row.image_path || row.thumb_path;
+      const thumbPath = row.thumb_path || row.image_path;
+      if (!imagePath || !thumbPath) continue;
+      const sizeBytes = getUploadFileSize(imagePath);
+      insertStmt.run(
+        crypto.randomUUID(),
+        row.id,
+        imagePath,
+        thumbPath,
+        sizeBytes,
+        row.created_at
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
 }

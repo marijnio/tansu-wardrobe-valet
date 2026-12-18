@@ -29,6 +29,7 @@ interface GarmentListRowProps {
   garment: Garment;
   onChangeCareStatus: (garment: Garment, nextStatus: GarmentCareStatus) => void;
   onEdit: (garment: Garment) => void;
+  onOpenPhotos?: (garment: Garment) => void;
   onAskValet?: (garment: Garment) => void;
   updatingCareStatus?: boolean;
   customCategories?: CustomCategory[];
@@ -43,6 +44,7 @@ export function GarmentListRow({
   garment,
   onChangeCareStatus,
   onEdit,
+  onOpenPhotos,
   onAskValet,
   updatingCareStatus = false,
   customCategories,
@@ -65,28 +67,44 @@ export function GarmentListRow({
   const secondarySwatch = garment.colors[1]
     ? swatchHex(garment.colors[1])
     : null;
+  const coverSrc =
+    garment.photos?.[0]?.thumb_path ||
+    garment.thumb_path ||
+    garment.image_path ||
+    '';
+  const photoCount = garment.photos?.length
+    ? garment.photos.length
+    : coverSrc
+    ? 1
+    : 0;
 
-  const thumbnailInner =
-    garment.thumb_path || garment.image_path ? (
+  const thumbnailInner = coverSrc ? (
+    <div className="relative w-full h-full">
       <img
-        src={garment.thumb_path || garment.image_path || ''}
+        src={coverSrc}
         alt={garment.name}
         className="w-full h-full object-cover block"
         loading="lazy"
       />
-    ) : (
-      <div
-        className="w-full h-full flex items-end justify-end p-1.5"
-        style={{ backgroundColor: primarySwatch }}
-      >
-        {secondarySwatch && (
-          <span
-            className="w-3 h-3 rounded-full border border-white/80 shadow-xs"
-            style={{ backgroundColor: secondarySwatch }}
-          />
-        )}
-      </div>
-    );
+      {photoCount > 1 && (
+        <span className="pointer-events-none absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-white text-[9px] font-semibold tabular-nums leading-tight">
+          {photoCount}
+        </span>
+      )}
+    </div>
+  ) : (
+    <div
+      className="w-full h-full flex items-end justify-end p-1.5"
+      style={{ backgroundColor: primarySwatch }}
+    >
+      {secondarySwatch && (
+        <span
+          className="w-3 h-3 rounded-full border border-white/80 shadow-xs"
+          style={{ backgroundColor: secondarySwatch }}
+        />
+      )}
+    </div>
+  );
 
   return (
     <article
@@ -142,9 +160,21 @@ export function GarmentListRow({
             <>
               <button
                 type="button"
-                onClick={() => onEdit(garment)}
-                className="w-full h-full rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden p-0 cursor-pointer block focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                title={`View or edit ${garment.name}`}
+                onClick={() =>
+                  coverSrc && onOpenPhotos
+                    ? onOpenPhotos(garment)
+                    : onEdit(garment)
+                }
+                className={`w-full h-full rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden p-0 block focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  coverSrc && onOpenPhotos ? 'cursor-zoom-in' : 'cursor-pointer'
+                }`}
+                title={
+                  coverSrc && onOpenPhotos
+                    ? `View ${photoCount} photo${
+                        photoCount === 1 ? '' : 's'
+                      } for ${garment.name}`
+                    : `View or edit ${garment.name}`
+                }
               >
                 {thumbnailInner}
               </button>

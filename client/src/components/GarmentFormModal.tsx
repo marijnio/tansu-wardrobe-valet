@@ -12,12 +12,22 @@ import {
   ChevronDown,
   ChevronUp,
   AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Copy,
+  Download,
+  FolderDown,
+  Star,
+  Images,
 } from 'lucide-react';
 import {
   GARMENT_CONDITIONS,
   GARMENT_CONDITION_LABELS,
   GARMENT_SILHOUETTES,
   GARMENT_WARMTHS,
+  MAX_GARMENT_IMAGE_BYTES,
+  MAX_GARMENT_PHOTOS,
   getActiveCategories,
   getCategoryLabel,
   getCategorySizePlaceholder,
@@ -27,6 +37,7 @@ import {
   type GarmentCareStatus,
   type GarmentCategory,
   type GarmentCondition,
+  type GarmentPhoto,
   type GarmentSilhouette,
   type GarmentWarmth,
   type LlmModelMode,
@@ -35,13 +46,21 @@ import {
 import { ApiError, api } from '../api/client';
 import { useValet } from '../context/ValetContext';
 import {
-  formatPrice,
+  formatGarmentListingText,
+  formatPhotoBytes,
+  formatPhotoMeta,
   getCurrencySymbol,
   getTodayIsoDate,
+  isLowResPhoto,
+  triggerBlobDownload,
 } from '../utils/garmentDisplay';
+import {
+  GarmentPhotoLightbox,
+  type LightboxPhotoItem,
+} from './GarmentPhotoLightbox';
 import { LlmModelToggle } from './LlmModelToggle';
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = MAX_GARMENT_IMAGE_BYTES;
 const IS_MAC =
   typeof navigator !== 'undefined' &&
   /Mac|iPhone|iPad/i.test(navigator.userAgent);
@@ -107,22 +126,24 @@ function normalizeImageFile(file: File | Blob, fallbackBaseName: string): File {
   });
 }
 
-function extractClipboardImage(data: DataTransfer | null): File | null {
-  if (!data) return null;
+function extractClipboardImages(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const files: File[] = [];
   for (const item of Array.from(data.items ?? [])) {
     if (item.kind === 'file' && item.type.startsWith('image/')) {
       const file = item.getAsFile();
       if (file) {
-        return normalizeImageFile(file, 'pasted-image');
+        files.push(normalizeImageFile(file, 'pasted-image'));
       }
     }
   }
+  if (files.length > 0) return files;
   for (const file of Array.from(data.files ?? [])) {
     if (file.type.startsWith('image/')) {
-      return normalizeImageFile(file, 'pasted-image');
+      files.push(normalizeImageFile(file, 'pasted-image'));
     }
   }
-  return null;
+  return files;
 }
 
 function base64ToImageFile(asset: ScrapedImageAsset): File {
@@ -157,6 +178,27 @@ function fileToBackupImage(file: File): Promise<BackupImage> {
   });
 }
 
+type StagedPhoto =
+  | {
+      kind: 'existing';
+      key: string;
+      photoId: string;
+      imagePath: string;
+      thumbPath: string;
+      width: number | null;
+      height: number | null;
+      sizeBytes: number | null;
+      candidateUrl?: string;
+    }
+  | {
+      kind: 'pending';
+      key: string;
+      file: File;
+      previewUrl: string;
+      source: 'file' | 'paste' | 'drop' | 'import';
+      candidateUrl?: string;
+    };
+
 interface GarmentFormModalProps {
   garment?: Garment | null;
   defaultCategory?: GarmentCategory;
@@ -174,9 +216,10 @@ export function GarmentFormModal({
   onClose,
   onSaved,
 }: GarmentFormModalProps) {
-  const { settings, activeValet, openChatWithGarments } = useValet();
-  const isEdit = Boolean(garment);
-  const existingImageUrl = garment?.thumb_path || garment?.image_path || null;
+  const { settings, activeValet, openChatWithGarments, showToast } = useValet();
+  const [createdGarment, setCreatedGarment] = useState<Garment | null>(null);
+  const activeGarment = garment ?? createdGarment;
+  const isEdit = Boolean(activeGarment);
   const activeCategories = getActiveCategories(settings);
   const initialCategory =
     garment?.category ?? defaultCategory ?? activeCategories[0]?.id ?? 't-shirts';
@@ -231,7 +274,7 @@ export function GarmentFormModal({
   const currencySymbol = getCurrencySymbol(currency);
 
   // Quick URL import state
-  const [importOpen, setImportOpen] = useState(!isEdit);
+  const [importOpen, setImportOpen] = useState(!Boolean(garment));
   const [importUrl, setImportUrl] = useState(
     garment?.store_url ?? initialImportUrl ?? ''
   );
@@ -253,18 +296,32 @@ export function GarmentFormModal({
     null
   );
 
-  // Image & scraped candidates state
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(existingImageUrl);
-  const [imageSource, setImageSource] = useState<
-    'file' | 'paste' | 'drop' | 'import' | null
-  >(null);
+  // Multi-photo gallery & scraped candidates state
+  const [stagedPhotos, setStagedPhotos] = useState<StagedPhoto[]>(() =>
+    (garment?.photos ?? []).map((p) => ({
+      kind: 'existing',
+      key: p.id,
+      photoId: p.id,
+      imagePath: p.image_path,
+      thumbPath: p.thumb_path,
+      width: p.width,
+      height: p.height,
+      sizeBytes: p.size_bytes,
+    }))
+  );
+  const [removedExistingIds, setRemovedExistingIds] = useState<string[]>([]);
+  const [dragPhotoIdx, setDragPhotoIdx] = useState<number | null>(null);
+  const [dragOverPhotoIdx, setDragOverPhotoIdx] = useState<number | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [downloadingPhotoId, setDownloadingPhotoId] = useState<string | null>(
+    null
+  );
+  const [copiedListing, setCopiedListing] = useState(false);
+
   const [candidateImages, setCandidateImages] = useState<ScrapedImageAsset[]>(
     []
   );
-  const [selectedCandidateUrl, setSelectedCandidateUrl] = useState<
-    string | null
-  >(null);
   const [loadingCandidateUrl, setLoadingCandidateUrl] = useState<string | null>(
     null
   );
@@ -286,42 +343,102 @@ export function GarmentFormModal({
   const [isDragging, setIsDragging] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
+  const objectUrlsRef = useRef<Set<string>>(new Set());
   const pasteHighlightTimerRef = useRef<number | null>(null);
+  const copyListingTimerRef = useRef<number | null>(null);
+  const didMutateServerRef = useRef(false);
+  const stagedPhotosRef = useRef(stagedPhotos);
+  stagedPhotosRef.current = stagedPhotos;
 
-  const applyImageFile = useCallback(
-    (rawFile: File | Blob, source: 'file' | 'paste' | 'drop' | 'import') => {
-      if (rawFile.type && !rawFile.type.startsWith('image/')) {
-        setPasteNotice('Only image files can be attached.');
+  const handleModalClose = useCallback(() => {
+    if (didMutateServerRef.current) {
+      onSaved();
+    } else {
+      onClose();
+    }
+  }, [onClose, onSaved]);
+
+  const appendImageFiles = useCallback(
+    (
+      rawFiles: Array<File | Blob>,
+      source: 'file' | 'paste' | 'drop' | 'import',
+      options?: { candidateUrl?: string }
+    ) => {
+      if (rawFiles.length === 0) return;
+
+      const validFiles: File[] = [];
+      let rejectedReason: string | null = null;
+
+      for (const rawFile of rawFiles) {
+        if (rawFile.type && !rawFile.type.startsWith('image/')) {
+          rejectedReason = 'Only image files can be attached.';
+          continue;
+        }
+        if (rawFile.size === 0) {
+          rejectedReason = 'Skipped empty image.';
+          continue;
+        }
+        if (rawFile.size > MAX_IMAGE_BYTES) {
+          rejectedReason = 'One or more images exceed the 20 MB limit.';
+          continue;
+        }
+        validFiles.push(
+          normalizeImageFile(
+            rawFile,
+            source === 'paste' ? 'pasted-image' : 'garment-image'
+          )
+        );
+      }
+
+      if (validFiles.length === 0) {
+        if (rejectedReason) setPasteNotice(rejectedReason);
         return;
       }
-      if (rawFile.size === 0) {
-        setPasteNotice('Image is empty.');
+
+      const current = stagedPhotosRef.current;
+      if (
+        options?.candidateUrl &&
+        current.some((p) => p.candidateUrl === options.candidateUrl)
+      ) {
         return;
       }
-      if (rawFile.size > MAX_IMAGE_BYTES) {
-        setPasteNotice('Image exceeds 10 MB limit.');
+
+      const remaining = MAX_GARMENT_PHOTOS - current.length;
+      if (remaining <= 0) {
+        setPasteNotice(`Maximum ${MAX_GARMENT_PHOTOS} photos per piece reached.`);
         return;
       }
 
-      const normalized = normalizeImageFile(
-        rawFile,
-        source === 'paste' ? 'pasted-image' : 'garment-image'
-      );
-
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
+      const toAdd = validFiles.slice(0, remaining);
+      let hitLimitNotice: string | null = null;
+      if (validFiles.length > remaining) {
+        hitLimitNotice = `Added ${toAdd.length} photo${
+          toAdd.length === 1 ? '' : 's'
+        } (limit is ${MAX_GARMENT_PHOTOS} per piece).`;
       }
-      const nextUrl = URL.createObjectURL(normalized);
-      objectUrlRef.current = nextUrl;
 
-      setImageFile(normalized);
-      setPreviewUrl(nextUrl);
-      setImageSource(source);
-      setPasteNotice(null);
+      const nextItems: StagedPhoto[] = toAdd.map((file) => {
+        const previewUrl = URL.createObjectURL(file);
+        objectUrlsRef.current.add(previewUrl);
+        return {
+          kind: 'pending',
+          key: `pending-${crypto.randomUUID()}`,
+          file,
+          previewUrl,
+          source,
+          candidateUrl: options?.candidateUrl,
+        };
+      });
+
+      const nextList = [...current, ...nextItems];
+      stagedPhotosRef.current = nextList;
+      setStagedPhotos(nextList);
+
+      setPasteNotice(hitLimitNotice || rejectedReason);
       setError(null);
 
       if (source !== 'file' && fileInputRef.current) {
@@ -332,7 +449,7 @@ export function GarmentFormModal({
         window.clearTimeout(pasteHighlightTimerRef.current);
         pasteHighlightTimerRef.current = null;
       }
-      if (source === 'paste') {
+      if (source === 'paste' && nextItems.length > 0) {
         setJustPasted(true);
         pasteHighlightTimerRef.current = window.setTimeout(() => {
           setJustPasted(false);
@@ -345,54 +462,83 @@ export function GarmentFormModal({
     []
   );
 
-  const handleClearPendingImage = () => {
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
+  const handleRemoveStagedPhoto = useCallback((key: string) => {
+    const current = stagedPhotosRef.current;
+    const target = current.find((p) => p.key === key);
+    if (!target) return;
+
+    if (target.kind === 'pending') {
+      URL.revokeObjectURL(target.previewUrl);
+      objectUrlsRef.current.delete(target.previewUrl);
+    } else {
+      setRemovedExistingIds((ids) =>
+        ids.includes(target.photoId) ? ids : [...ids, target.photoId]
+      );
     }
-    if (pasteHighlightTimerRef.current !== null) {
-      window.clearTimeout(pasteHighlightTimerRef.current);
-      pasteHighlightTimerRef.current = null;
-    }
-    setImageFile(null);
-    setImageSource(null);
-    setJustPasted(false);
+
+    const nextList = current.filter((p) => p.key !== key);
+    stagedPhotosRef.current = nextList;
+    setStagedPhotos(nextList);
     setPasteNotice(null);
-    setPreviewUrl(existingImageUrl);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
+  }, []);
+
+  const handleMoveStagedPhoto = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      const current = stagedPhotosRef.current;
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= current.length ||
+        toIdx >= current.length ||
+        fromIdx === toIdx
+      ) {
+        return;
+      }
+      const copy = [...current];
+      const [moved] = copy.splice(fromIdx, 1);
+      if (!moved) return;
+      copy.splice(toIdx, 0, moved);
+      stagedPhotosRef.current = copy;
+      setStagedPhotos(copy);
+    },
+    []
+  );
 
   useEffect(() => {
+    const urls = objectUrlsRef.current;
     return () => {
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
+      for (const url of urls) {
+        URL.revokeObjectURL(url);
       }
+      urls.clear();
       if (pasteHighlightTimerRef.current !== null) {
         window.clearTimeout(pasteHighlightTimerRef.current);
+      }
+      if (copyListingTimerRef.current !== null) {
+        window.clearTimeout(copyListingTimerRef.current);
       }
     };
   }, []);
 
   useEffect(() => {
     const handleWindowPaste = (e: ClipboardEvent) => {
-      if (saving) return;
-      const file = extractClipboardImage(e.clipboardData);
-      if (file) {
+      if (saving || lightboxIndex !== null) return;
+      const files = extractClipboardImages(e.clipboardData);
+      if (files.length > 0) {
         e.preventDefault();
-        applyImageFile(file, 'paste');
+        appendImageFiles(files, 'paste');
       }
     };
     window.addEventListener('paste', handleWindowPaste);
     return () => window.removeEventListener('paste', handleWindowPaste);
-  }, [applyImageFile, saving]);
+  }, [appendImageFiles, saving, lightboxIndex]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    if (file) {
-      applyImageFile(file, 'file');
+    const files = Array.from(e.target.files ?? []);
+    if (files.length > 0) {
+      appendImageFiles(files, 'file');
     }
+    e.target.value = '';
   };
 
   const handlePasteButtonClick = async () => {
@@ -405,15 +551,18 @@ export function GarmentFormModal({
 
     try {
       const items = await navigator.clipboard.read();
+      const blobs: Blob[] = [];
       for (const item of items) {
         const matchedType =
           PREFERRED_IMAGE_MIMES.find((t) => item.types.includes(t)) ??
           item.types.find((t) => t.startsWith('image/'));
         if (matchedType) {
-          const blob = await item.getType(matchedType);
-          applyImageFile(blob, 'paste');
-          return;
+          blobs.push(await item.getType(matchedType));
         }
+      }
+      if (blobs.length > 0) {
+        appendImageFiles(blobs, 'paste');
+        return;
       }
       setPasteNotice('No image found in your clipboard.');
     } catch {
@@ -424,6 +573,7 @@ export function GarmentFormModal({
   };
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (dragPhotoIdx !== null) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     if (!isDragging) {
@@ -432,21 +582,23 @@ export function GarmentFormModal({
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
+    if (dragPhotoIdx !== null) return;
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
       setIsDragging(false);
     }
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (dragPhotoIdx !== null) return;
     e.preventDefault();
     setIsDragging(false);
-    const file = Array.from(e.dataTransfer.files).find((f) =>
+    const files = Array.from(e.dataTransfer.files).filter((f) =>
       f.type.startsWith('image/')
     );
-    if (file) {
-      applyImageFile(file, 'drop');
+    if (files.length > 0) {
+      appendImageFiles(files, 'drop');
     } else {
-      setPasteNotice('Drop an image file (PNG, JPG, WebP, etc.).');
+      setPasteNotice('Drop image files (PNG, JPG, WebP, etc.).');
     }
   };
 
@@ -502,9 +654,10 @@ export function GarmentFormModal({
       }
 
       setCandidateImages(res.candidate_images);
-      setSelectedCandidateUrl(res.selected_image_url);
       if (res.image) {
-        applyImageFile(base64ToImageFile(res.image), 'import');
+        appendImageFiles([base64ToImageFile(res.image)], 'import', {
+          candidateUrl: res.selected_image_url ?? res.image.url,
+        });
       }
 
       setImportWarnings(res.warnings);
@@ -543,16 +696,32 @@ export function GarmentFormModal({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (saving || importing) return;
+      if (saving || importing || lightboxIndex !== null) return;
       e.preventDefault();
-      onClose();
+      handleModalClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [saving, importing, onClose]);
+  }, [saving, importing, lightboxIndex, handleModalClose]);
 
-  const handleSelectCandidateImage = async (candidate: ScrapedImageAsset) => {
+  const handleToggleCandidateImage = async (candidate: ScrapedImageAsset) => {
     if (loadingCandidateUrl || saving) return;
+
+    const existingMatch = stagedPhotos.find(
+      (p) => p.candidateUrl === candidate.url
+    );
+    if (existingMatch) {
+      handleRemoveStagedPhoto(existingMatch.key);
+      return;
+    }
+
+    if (stagedPhotos.length >= MAX_GARMENT_PHOTOS) {
+      setPasteNotice(
+        `Maximum ${MAX_GARMENT_PHOTOS} photos per piece reached.`
+      );
+      return;
+    }
+
     setLoadingCandidateUrl(candidate.url);
     setPasteNotice(null);
     try {
@@ -564,14 +733,95 @@ export function GarmentFormModal({
           ? importUrl.trim()
           : undefined,
       });
-      setSelectedCandidateUrl(candidate.url);
-      applyImageFile(base64ToImageFile(res.image), 'import');
+      appendImageFiles([base64ToImageFile(res.image)], 'import', {
+        candidateUrl: candidate.url,
+      });
     } catch (err) {
       setPasteNotice(
         err instanceof Error ? err.message : 'Could not load selected photo.'
       );
     } finally {
       setLoadingCandidateUrl(null);
+    }
+  };
+
+  const buildLiveListingText = () => {
+    const colors = colorsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return formatGarmentListingText(
+      {
+        name: name.trim(),
+        brand: brand.trim() ? brand.trim() : null,
+        category,
+        silhouette,
+        fabric: fabric.trim(),
+        colors,
+        size: size.trim() ? size.trim() : null,
+        condition: condition || null,
+        description: description.trim() ? description.trim() : null,
+        notes: notes.trim() ? notes.trim() : null,
+      },
+      { customCategories: settings?.custom_categories }
+    );
+  };
+
+  const handleCopyListingDetails = async () => {
+    const text = buildLiveListingText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedListing(true);
+      showToast('Copied listing details to clipboard.');
+      if (copyListingTimerRef.current !== null) {
+        window.clearTimeout(copyListingTimerRef.current);
+      }
+      copyListingTimerRef.current = window.setTimeout(() => {
+        setCopiedListing(false);
+        copyListingTimerRef.current = null;
+      }, 2000);
+    } catch {
+      setPasteNotice('Clipboard access was blocked by your browser.');
+    }
+  };
+
+  const handleDownloadSingleSavedPhoto = async (photoId: string) => {
+    if (!activeGarment || downloadingPhotoId) return;
+    setDownloadingPhotoId(photoId);
+    try {
+      const { blob, filename } = await api.downloadGarmentPhoto(
+        activeGarment.id,
+        photoId,
+        'jpg'
+      );
+      triggerBlobDownload(blob, filename);
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      setPasteNotice(
+        err instanceof Error ? err.message : 'Could not download photo'
+      );
+    } finally {
+      setDownloadingPhotoId(null);
+    }
+  };
+
+  const handleDownloadAllSavedPhotos = async () => {
+    if (!activeGarment || downloadingZip) return;
+    setDownloadingZip(true);
+    try {
+      const { blob, filename } = await api.downloadAllGarmentPhotos(
+        activeGarment.id,
+        'jpg'
+      );
+      triggerBlobDownload(blob, filename);
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      setPasteNotice(
+        err instanceof Error ? err.message : 'Could not download photo archive'
+      );
+    } finally {
+      setDownloadingZip(false);
     }
   };
 
@@ -586,13 +836,21 @@ export function GarmentFormModal({
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const pendingImage = imageFile
-        ? await fileToBackupImage(imageFile).catch(() => null)
-        : null;
+      const pendingFiles = stagedPhotos
+        .filter(
+          (p): p is Extract<StagedPhoto, { kind: 'pending' }> =>
+            p.kind === 'pending'
+        )
+        .slice(0, 3);
+      const pendingImages = (
+        await Promise.all(
+          pendingFiles.map((p) => fileToBackupImage(p.file).catch(() => null))
+        )
+      ).filter((img): img is BackupImage => Boolean(img));
       const normalizedStoreUrl = normalizeStoreUrl(storeUrl).value;
 
       const res = await api.draftGarmentDescription({
-        garment_id: garment?.id,
+        garment_id: activeGarment?.id,
         name: name.trim() || undefined,
         brand: brand.trim() || null,
         category,
@@ -604,7 +862,7 @@ export function GarmentFormModal({
         size: size.trim() || null,
         notes: notes.trim() || null,
         store_url: normalizedStoreUrl,
-        image: pendingImage,
+        images: pendingImages.length > 0 ? pendingImages : undefined,
         llm_mode: llmMode,
       });
 
@@ -613,7 +871,7 @@ export function GarmentFormModal({
       setDraftNotice(
         res.source === 'llm'
           ? res.used_image
-            ? `Drafted from photo & garment details${modelSuffix}.`
+            ? `Drafted from photo(s) & garment details${modelSuffix}.`
             : `Drafted from garment details${modelSuffix}.`
           : 'Drafted local summary from garment details (no LLM configured).'
       );
@@ -655,6 +913,7 @@ export function GarmentFormModal({
     }
 
     setSaving(true);
+    setUploadStatus(null);
 
     const colors = colorsInput
       .split(',')
@@ -681,33 +940,129 @@ export function GarmentFormModal({
     };
 
     try {
-      if (garment) {
-        await api.updateGarment(garment.id, payload);
-        if (imageFile) {
-          await api.uploadGarmentImage(garment.id, imageFile);
-        }
+      let targetId: string;
+      let latestGarment: Garment;
+      if (activeGarment) {
+        const res = await api.updateGarment(activeGarment.id, payload);
+        targetId = activeGarment.id;
+        latestGarment = res.garment;
+        didMutateServerRef.current = true;
       } else {
-        await api.createGarment(payload, imageFile);
+        const res = await api.createGarment(payload);
+        targetId = res.garment.id;
+        latestGarment = res.garment;
+        setCreatedGarment(res.garment);
+        didMutateServerRef.current = true;
       }
+
+      // 1. Delete removed existing photos first so swapping at the 20-photo cap succeeds
+      if (removedExistingIds.length > 0) {
+        for (const photoId of [...removedExistingIds]) {
+          const delRes = await api.deleteGarmentPhoto(targetId, photoId);
+          latestGarment = delRes.garment;
+          setRemovedExistingIds((prev) => prev.filter((id) => id !== photoId));
+        }
+      }
+
+      // 2. Upload pending photos sequentially (1 per request) to stay NAS & proxy-friendly
+      const workingList = [...stagedPhotos];
+      const totalPending = workingList.filter(
+        (p) => p.kind === 'pending'
+      ).length;
+      let uploadedCount = 0;
+
+      for (let idx = 0; idx < workingList.length; idx++) {
+        const item = workingList[idx]!;
+        if (item.kind !== 'pending') continue;
+
+        uploadedCount += 1;
+        setUploadStatus(
+          totalPending === 1
+            ? 'Uploading photo...'
+            : `Uploading photo ${uploadedCount} of ${totalPending}...`
+        );
+
+        const addRes = await api.addGarmentPhotos(targetId, [item.file]);
+        latestGarment = addRes.garment;
+        const addedPhoto: GarmentPhoto | undefined = addRes.added_photos[0];
+
+        if (addedPhoto) {
+          URL.revokeObjectURL(item.previewUrl);
+          objectUrlsRef.current.delete(item.previewUrl);
+          workingList[idx] = {
+            kind: 'existing',
+            key: addedPhoto.id,
+            photoId: addedPhoto.id,
+            imagePath: addedPhoto.image_path,
+            thumbPath: addedPhoto.thumb_path,
+            width: addedPhoto.width,
+            height: addedPhoto.height,
+            sizeBytes: addedPhoto.size_bytes,
+            candidateUrl: item.candidateUrl,
+          };
+          setStagedPhotos([...workingList]);
+        }
+      }
+
+      // 3. Persist exact photo order (and cover photo) if > 1 photo or order changed
+      const finalPhotoIds = workingList
+        .filter(
+          (p): p is Extract<StagedPhoto, { kind: 'existing' }> =>
+            p.kind === 'existing'
+        )
+        .map((p) => p.photoId);
+      const serverPhotoIds = latestGarment.photos.map((p) => p.id);
+      const orderDiffers =
+        finalPhotoIds.length === serverPhotoIds.length &&
+        finalPhotoIds.some((id, i) => id !== serverPhotoIds[i]);
+
+      if (finalPhotoIds.length > 0 && orderDiffers) {
+        setUploadStatus('Saving photo order...');
+        await api.reorderGarmentPhotos(targetId, finalPhotoIds);
+      }
+
       onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save garment');
     } finally {
       setSaving(false);
+      setUploadStatus(null);
     }
   };
 
   const handleDelete = async () => {
-    if (!garment) return;
+    if (!activeGarment) return;
     setSaving(true);
     try {
-      await api.deleteGarment(garment.id);
+      await api.deleteGarment(activeGarment.id);
       onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
       setSaving(false);
     }
   };
+
+  const savedExistingCount = stagedPhotos.filter(
+    (p) => p.kind === 'existing'
+  ).length;
+
+  const lightboxItems: LightboxPhotoItem[] = stagedPhotos.map((p) =>
+    p.kind === 'existing'
+      ? {
+          id: p.photoId,
+          imageUrl: p.imagePath,
+          thumbUrl: p.thumbPath,
+          width: p.width,
+          height: p.height,
+          sizeBytes: p.sizeBytes,
+        }
+      : {
+          imageUrl: p.previewUrl,
+          thumbUrl: p.previewUrl,
+          sizeBytes: p.file.size,
+          isPending: true,
+        }
+  );
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-xs flex items-center justify-center p-4">
@@ -720,12 +1075,12 @@ export function GarmentFormModal({
             </h2>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {isEdit && garment && (
+            {isEdit && activeGarment && (
               <button
                 type="button"
                 onClick={() => {
-                  onClose();
-                  openChatWithGarments([garment]);
+                  handleModalClose();
+                  openChatWithGarments([activeGarment]);
                 }}
                 className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white"
               >
@@ -735,7 +1090,8 @@ export function GarmentFormModal({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleModalClose}
+              disabled={saving}
               className="tansu-btn tansu-btn-secondary p-2"
               aria-label="Close"
             >
@@ -923,136 +1279,339 @@ export function GarmentFormModal({
             )}
           </div>
 
-          {/* Image upload */}
-            <div
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              className={`flex items-center gap-3.5 p-3.5 rounded-2xl border transition-colors ${isDragging
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                  : justPasted
-                    ? 'border-[var(--accent)] bg-[var(--bg)]'
-                    : 'bg-[var(--bg)] border-[var(--border)]'
-                }`}
-            >
-              <div className="w-20 h-20 rounded-xl shrink-0 border border-[var(--border)] bg-white overflow-hidden flex items-center justify-center">
-                {previewUrl ? (
-                  <img
-                    src={previewUrl}
-                    alt="Preview"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Upload size={18} className="text-muted" />
-                )}
+          {/* Multi-photo gallery & upload */}
+          <div
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={`p-3.5 rounded-2xl border transition-colors ${
+              isDragging
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                : justPasted
+                ? 'border-[var(--accent)] bg-[var(--bg)]'
+                : 'bg-[var(--bg)] border-[var(--border)]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Images size={14} className="text-[var(--accent)]" />
+                <span className="text-xs font-semibold text-[var(--ink)]">
+                  Photos
+                </span>
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white border border-[var(--border)] text-muted tabular-nums">
+                  {stagedPhotos.length} / {MAX_GARMENT_PHOTOS}
+                </span>
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label className="block text-xs font-medium text-muted m-0">
-                    Photo (optional)
-                  </label>
-                  {imageFile && (
-                    <button
-                      type="button"
-                      onClick={handleClearPendingImage}
-                      className="text-xs font-medium text-muted hover:text-[var(--ink)] cursor-pointer bg-transparent border-0 p-0"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
+
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   onChange={handleFileChange}
                   className="sr-only"
                 />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={saving}
-                    className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full border border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink)] cursor-pointer hover:bg-[var(--surface)] transition-colors disabled:opacity-50"
-                  >
-                    <Upload size={13} /> Choose file
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePasteButtonClick}
-                    disabled={saving}
-                    title={`Paste image from clipboard (${PASTE_SHORTCUT})`}
-                    className={`inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 ${justPasted
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'border-[var(--border-strong)] bg-white text-[var(--ink)] hover:bg-[var(--surface)]'
-                      }`}
-                  >
-                    {justPasted ? <Check size={13} /> : <Clipboard size={13} />}
-                    {justPasted ? 'Pasted' : 'Paste'}
-                  </button>
-                </div>
-                {pasteNotice ? (
-                  <p className="text-xs text-amber-700 mt-1.5 mb-0">
-                    {pasteNotice}
-                  </p>
-                ) : justPasted ? (
-                  <p className="text-xs text-[var(--accent)] font-medium mt-1.5 mb-0">
-                    Pasted from clipboard — ready to save.
-                  </p>
-                ) : imageFile ? (
-                  <p className="text-xs text-muted mt-1.5 mb-0 truncate">
-                    {imageSource === 'paste'
-                      ? 'Pasted image ready (saved as WebP).'
-                      : imageSource === 'import'
-                      ? 'Imported product photo ready (saved as WebP).'
-                      : `Ready to upload: ${imageFile.name} (saved as WebP).`}
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted mt-1.5 mb-0">
-                    Press {PASTE_SHORTCUT} anywhere to paste, drop an image, or pick a file. Saved locally as WebP.
-                  </p>
-                )}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={saving || stagedPhotos.length >= MAX_GARMENT_PHOTOS}
+                  className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full border border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink)] cursor-pointer hover:bg-[var(--surface)] transition-colors disabled:opacity-50"
+                >
+                  <Upload size={13} /> Add photos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePasteButtonClick()}
+                  disabled={saving || stagedPhotos.length >= MAX_GARMENT_PHOTOS}
+                  title={`Paste image from clipboard (${PASTE_SHORTCUT})`}
+                  className={`inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full border text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 ${
+                    justPasted
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-strong)] bg-white text-[var(--ink)] hover:bg-[var(--surface)]'
+                  }`}
+                >
+                  {justPasted ? <Check size={13} /> : <Clipboard size={13} />}
+                  {justPasted ? 'Pasted' : 'Paste'}
+                </button>
               </div>
             </div>
 
-            {candidateImages.length > 1 && (
-              <div className="space-y-1.5">
-                <p className="text-xs font-medium text-muted m-0">
-                  Scraped product photos ({candidateImages.length}) — click to swap
-                </p>
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {candidateImages.map((cand) => {
-                    const isSelected = cand.url === selectedCandidateUrl;
-                    const isLoading = cand.url === loadingCandidateUrl;
-                    return (
-                      <button
-                        key={cand.url}
-                        type="button"
-                        onClick={() => void handleSelectCandidateImage(cand)}
-                        disabled={Boolean(loadingCandidateUrl) || saving}
-                        title={cand.alt || 'Select scraped photo'}
-                        className={`relative w-14 h-16 shrink-0 rounded-xl overflow-hidden border-2 bg-white cursor-pointer p-0 transition-all ${
-                          isSelected
-                            ? 'border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
-                            : 'border-[var(--border)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <img
-                          src={`data:${cand.mime};base64,${cand.data}`}
-                          alt={cand.alt || 'Candidate'}
-                          className="w-full h-full object-cover block"
-                        />
-                        {isLoading && (
-                          <span className="absolute inset-0 bg-black/35 flex items-center justify-center text-white">
-                            <Loader2 size={14} className="animate-spin" />
+            {stagedPhotos.length > 0 ? (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mt-3">
+                {stagedPhotos.map((photo, idx) => {
+                  const isCover = idx === 0;
+                  const thumbSrc =
+                    photo.kind === 'existing'
+                      ? photo.thumbPath
+                      : photo.previewUrl;
+                  const metaText =
+                    photo.kind === 'existing'
+                      ? formatPhotoMeta({
+                          width: photo.width,
+                          height: photo.height,
+                          size_bytes: photo.sizeBytes,
+                        })
+                      : formatPhotoBytes(photo.file.size);
+                  const lowRes =
+                    photo.kind === 'existing' &&
+                    isLowResPhoto({
+                      width: photo.width,
+                      height: photo.height,
+                    });
+                  const isDownloadingThis =
+                    photo.kind === 'existing' &&
+                    downloadingPhotoId === photo.photoId;
+
+                  return (
+                    <div
+                      key={photo.key}
+                      draggable={!saving}
+                      onDragStart={() => setDragPhotoIdx(idx)}
+                      onDragEnd={() => {
+                        setDragPhotoIdx(null);
+                        setDragOverPhotoIdx(null);
+                      }}
+                      onDragOver={(e) => {
+                        if (dragPhotoIdx === null) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (dragOverPhotoIdx !== idx) {
+                          setDragOverPhotoIdx(idx);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (dragPhotoIdx === null) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleMoveStagedPhoto(dragPhotoIdx, idx);
+                        setDragPhotoIdx(null);
+                        setDragOverPhotoIdx(null);
+                      }}
+                      className={`rounded-xl border bg-white overflow-hidden flex flex-col transition-all ${
+                        dragOverPhotoIdx === idx && dragPhotoIdx !== idx
+                          ? 'ring-2 ring-[var(--accent)] border-[var(--accent)]'
+                          : isCover
+                          ? 'border-[var(--accent)]/60'
+                          : 'border-[var(--border)]'
+                      }`}
+                    >
+                      <div className="relative aspect-square bg-[var(--surface)] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setLightboxIndex(idx)}
+                          aria-label={`Zoom photo ${idx + 1}`}
+                          className="w-full h-full block p-0 border-0 bg-transparent cursor-zoom-in"
+                        >
+                          <img
+                            src={thumbSrc}
+                            alt={`Photo ${idx + 1}`}
+                            className="w-full h-full object-cover block"
+                          />
+                        </button>
+
+                        {isCover ? (
+                          <span className="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-[10px] font-semibold leading-tight shadow-xs">
+                            Cover
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleMoveStagedPhoto(idx, 0)}
+                            title="Set as cover photo"
+                            aria-label={`Set photo ${idx + 1} as cover`}
+                            className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-white/95 border border-[var(--border)] text-muted hover:text-[var(--accent)] hover:border-[var(--accent)] flex items-center justify-center cursor-pointer shadow-xs"
+                          >
+                            <Star size={11} />
+                          </button>
+                        )}
+
+                        {lowRes && (
+                          <span
+                            title="Low resolution (<800px)"
+                            className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100/95 border border-amber-300 text-amber-900 text-[10px] font-medium leading-tight"
+                          >
+                            <AlertTriangle size={10} />
+                            Low res
                           </span>
                         )}
-                      </button>
-                    );
-                  })}
-                </div>
+
+                        {photo.kind === 'pending' && (
+                          <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/65 text-white text-[10px] font-medium leading-tight">
+                            New
+                          </span>
+                        )}
+                      </div>
+
+                      {metaText && (
+                        <div className="px-1.5 pt-1 text-[10px] text-muted truncate tabular-nums">
+                          {metaText}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-0.5 px-1 py-1">
+                        <div className="flex items-center gap-0.5">
+                          {stagedPhotos.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={saving || idx === 0}
+                                onClick={() => handleMoveStagedPhoto(idx, idx - 1)}
+                                title="Move left"
+                                aria-label={`Move photo ${idx + 1} left`}
+                                className="w-6 h-6 rounded-md bg-transparent border-0 text-muted hover:text-[var(--ink)] hover:bg-[var(--bg)] flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                              >
+                                <ArrowLeft size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  saving || idx === stagedPhotos.length - 1
+                                }
+                                onClick={() => handleMoveStagedPhoto(idx, idx + 1)}
+                                title="Move right"
+                                aria-label={`Move photo ${idx + 1} right`}
+                                className="w-6 h-6 rounded-md bg-transparent border-0 text-muted hover:text-[var(--ink)] hover:bg-[var(--bg)] flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                              >
+                                <ArrowRight size={11} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-0.5">
+                          {photo.kind === 'existing' && activeGarment && (
+                            <button
+                              type="button"
+                              disabled={saving || Boolean(downloadingPhotoId)}
+                              onClick={() =>
+                                void handleDownloadSingleSavedPhoto(
+                                  photo.photoId
+                                )
+                              }
+                              title="Download as JPG"
+                              aria-label={`Download photo ${idx + 1} as JPG`}
+                              className="w-6 h-6 rounded-md bg-transparent border-0 text-muted hover:text-[var(--ink)] hover:bg-[var(--bg)] flex items-center justify-center cursor-pointer disabled:opacity-40"
+                            >
+                              {isDownloadingThis ? (
+                                <Loader2 size={11} className="animate-spin" />
+                              ) : (
+                                <Download size={11} />
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleRemoveStagedPhoto(photo.key)}
+                            title="Remove photo"
+                            aria-label={`Remove photo ${idx + 1}`}
+                            className="w-6 h-6 rounded-md bg-transparent border-0 text-muted hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-muted mt-2 mb-0">
+                Press {PASTE_SHORTCUT} anywhere to paste, drop photos here, or pick files (up to {MAX_GARMENT_PHOTOS} per piece, saved up to 2048px WebP).
+              </p>
+            )}
+
+            {pasteNotice ? (
+              <p className="text-xs text-amber-700 mt-2 mb-0">{pasteNotice}</p>
+            ) : justPasted ? (
+              <p className="text-xs text-[var(--accent)] font-medium mt-2 mb-0">
+                Pasted from clipboard — click Save to keep changes.
+              </p>
+            ) : null}
+
+            {/* Vinted / Resale Export Bar */}
+            {(savedExistingCount > 0 || name.trim().length > 0) && (
+              <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex flex-wrap items-center gap-2">
+                {activeGarment && savedExistingCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={saving || downloadingZip}
+                    onClick={() => void handleDownloadAllSavedPhotos()}
+                    className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full border border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink)] cursor-pointer hover:bg-[var(--surface)] transition-colors disabled:opacity-50"
+                  >
+                    {downloadingZip ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <FolderDown size={12} />
+                    )}
+                    Download all as JPG (.zip)
+                  </button>
+                )}
+                {name.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyListingDetails()}
+                    className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full border border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink)] cursor-pointer hover:bg-[var(--surface)] transition-colors"
+                  >
+                    {copiedListing ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedListing ? 'Copied listing info' : 'Copy listing info'}
+                  </button>
+                )}
               </div>
             )}
+          </div>
+
+          {candidateImages.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted m-0">
+                Scraped product photos ({candidateImages.length}) — click to add or remove
+              </p>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {candidateImages.map((cand) => {
+                  const isAdded = stagedPhotos.some(
+                    (p) => p.candidateUrl === cand.url
+                  );
+                  const isLoading = cand.url === loadingCandidateUrl;
+                  return (
+                    <button
+                      key={cand.url}
+                      type="button"
+                      onClick={() => void handleToggleCandidateImage(cand)}
+                      disabled={Boolean(loadingCandidateUrl) || saving}
+                      title={
+                        isAdded
+                          ? 'Click to remove from photos'
+                          : cand.alt || 'Click to add photo'
+                      }
+                      className={`relative w-14 h-16 shrink-0 rounded-xl overflow-hidden border-2 bg-white cursor-pointer p-0 transition-all ${
+                        isAdded
+                          ? 'border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
+                          : 'border-[var(--border)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <img
+                        src={`data:${cand.mime};base64,${cand.data}`}
+                        alt={cand.alt || 'Candidate'}
+                        className="w-full h-full object-cover block"
+                      />
+                      {isAdded && !isLoading && (
+                        <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] flex items-center justify-center shadow-xs">
+                          <Check size={10} strokeWidth={2.5} />
+                        </span>
+                      )}
+                      {isLoading && (
+                        <span className="absolute inset-0 bg-black/35 flex items-center justify-center text-white">
+                          <Loader2 size={14} className="animate-spin" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
               <div className="sm:col-span-3">
@@ -1397,7 +1956,8 @@ export function GarmentFormModal({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  disabled={saving}
+                  onClick={handleModalClose}
                   className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
                 >
                   Cancel
@@ -1407,12 +1967,30 @@ export function GarmentFormModal({
                   disabled={saving}
                   className="tansu-btn tansu-btn-primary px-5 py-2 text-xs"
                 >
-                  {saving ? 'Saving...' : isEdit ? 'Save changes' : 'Add piece'}
+                  {saving
+                    ? uploadStatus || 'Saving...'
+                    : isEdit
+                    ? 'Save changes'
+                    : 'Add piece'}
                 </button>
               </div>
             </div>
         </form>
       </div>
+
+      {lightboxIndex !== null && lightboxItems.length > 0 && (
+        <GarmentPhotoLightbox
+          garment={activeGarment}
+          photos={lightboxItems}
+          title={name.trim() || activeGarment?.name || 'Garment photos'}
+          subtitle={brand.trim() ? brand.trim() : null}
+          initialIndex={lightboxIndex}
+          listingText={buildLiveListingText()}
+          customCategories={settings?.custom_categories}
+          onClose={() => setLightboxIndex(null)}
+          onNotify={(msg) => showToast(msg)}
+        />
+      )}
     </div>
   );
 }

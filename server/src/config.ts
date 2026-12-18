@@ -41,6 +41,18 @@ function parseLlmProvider(raw: string | undefined): LlmProvider {
   return 'openai';
 }
 
+function parseClampedInt(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
 const dataDir = path.resolve(
   process.env.DATA_DIR || path.join(REPO_ROOT, 'data')
 );
@@ -52,6 +64,8 @@ export const config = {
   customValetsDir: path.join(dataDir, 'valets'),
   dbPath: path.join(dataDir, 'tansu.db'),
   trustProxy: process.env.TRUST_PROXY !== 'false',
+  imageMaxEdge: parseClampedInt(process.env.IMAGE_MAX_EDGE, 2048, 1024, 4096),
+  imageQuality: parseClampedInt(process.env.IMAGE_QUALITY, 88, 60, 95),
   authMode: parseAuthMode(process.env.AUTH_MODE),
   appPassword: process.env.APP_PASSWORD || '',
   sessionSecret: process.env.SESSION_SECRET || '',

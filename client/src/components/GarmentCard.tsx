@@ -7,6 +7,7 @@ import {
   Check,
   ExternalLink,
   Sparkles,
+  Images,
 } from 'lucide-react';
 import {
   getCategoryLabel,
@@ -29,6 +30,7 @@ interface GarmentCardProps {
   garment: Garment;
   onChangeCareStatus: (garment: Garment, nextStatus: GarmentCareStatus) => void;
   onEdit: (garment: Garment) => void;
+  onOpenPhotos?: (garment: Garment) => void;
   onAskValet?: (garment: Garment) => void;
   updatingCareStatus?: boolean;
   customCategories?: CustomCategory[];
@@ -43,6 +45,7 @@ export function GarmentCard({
   garment,
   onChangeCareStatus,
   onEdit,
+  onOpenPhotos,
   onAskValet,
   updatingCareStatus = false,
   customCategories,
@@ -62,6 +65,16 @@ export function GarmentCard({
   const primarySwatch = garment.colors[0]
     ? swatchHex(garment.colors[0])
     : '#EAE8E1';
+  const coverSrc =
+    garment.photos?.[0]?.thumb_path ||
+    garment.thumb_path ||
+    garment.image_path ||
+    '';
+  const photoCount = garment.photos?.length
+    ? garment.photos.length
+    : coverSrc
+    ? 1
+    : 0;
 
   return (
     <article
@@ -90,13 +103,31 @@ export function GarmentCard({
       <div>
         {/* Image or soft fabric & swatch tile */}
         <div className="relative aspect-[4/3] bg-[var(--surface)] overflow-hidden border-b border-[var(--border)]">
-          {garment.thumb_path || garment.image_path ? (
-            <img
-              src={garment.thumb_path || garment.image_path || ''}
-              alt={garment.name}
-              className="w-full h-full object-cover block"
-              loading="lazy"
-            />
+          {coverSrc ? (
+            !selectionMode && onOpenPhotos ? (
+              <button
+                type="button"
+                onClick={() => onOpenPhotos(garment)}
+                aria-label={`View ${photoCount} photo${
+                  photoCount === 1 ? '' : 's'
+                } of ${garment.name}`}
+                className="w-full h-full block p-0 border-0 bg-transparent cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+              >
+                <img
+                  src={coverSrc}
+                  alt={garment.name}
+                  className="w-full h-full object-cover block"
+                  loading="lazy"
+                />
+              </button>
+            ) : (
+              <img
+                src={coverSrc}
+                alt={garment.name}
+                className="w-full h-full object-cover block"
+                loading="lazy"
+              />
+            )
           ) : (
             <div className="w-full h-full p-3.5 pt-12 flex flex-col justify-end gap-2 bg-[var(--bg)]">
               {!hideCategoryBadge && (
@@ -134,7 +165,7 @@ export function GarmentCard({
           )}
 
           {/* Status badges */}
-          <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
+          <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
             {isInLaundry && (
               <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] inline-flex items-center gap-1 font-medium">
                 <Droplets size={11} /> In laundry
@@ -146,6 +177,16 @@ export function GarmentCard({
               </span>
             )}
           </div>
+
+          {photoCount > 1 && (
+            <span
+              aria-label={`${photoCount} photos`}
+              className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium tabular-nums shadow-xs"
+            >
+              <Images size={11} />
+              {photoCount}
+            </span>
+          )}
 
           {selectionMode ? (
             <button
@@ -184,7 +225,10 @@ export function GarmentCard({
               )}
               <button
                 type="button"
-                onClick={() => onEdit(garment)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit(garment);
+                }}
                 className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 border border-[var(--border)] flex items-center justify-center text-[var(--ink)] hover:bg-white cursor-pointer shadow-xs"
                 title="Edit garment"
               >

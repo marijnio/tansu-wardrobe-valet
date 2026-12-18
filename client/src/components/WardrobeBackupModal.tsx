@@ -4,6 +4,7 @@ import {
   Download,
   Upload,
   FileJson,
+  FileArchive,
   AlertTriangle,
 } from 'lucide-react';
 import {
@@ -13,6 +14,7 @@ import {
   type WardrobeImportResult,
 } from '@tansu/shared';
 import { api } from '../api/client';
+import { triggerBlobDownload } from '../utils/garmentDisplay';
 
 interface WardrobeBackupModalProps {
   initialTab?: 'export' | 'import';
@@ -21,15 +23,24 @@ interface WardrobeBackupModalProps {
   onExported?: (filename: string) => void;
 }
 
-interface ParsedBackupPreview {
-  payload: WardrobeImportRequest['backup'];
-  filename: string;
-  sizeBytes: number;
-  formatLabel: string;
-  exportedAt: string | null;
-  garmentCount: number;
-  photoCount: number;
-}
+type ParsedBackupPreview =
+  | {
+      kind: 'json';
+      payload: WardrobeImportRequest['backup'];
+      filename: string;
+      sizeBytes: number;
+      formatLabel: string;
+      exportedAt: string | null;
+      garmentCount: number;
+      photoCount: number;
+    }
+  | {
+      kind: 'zip';
+      file: File;
+      filename: string;
+      sizeBytes: number;
+      formatLabel: string;
+    };
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -63,6 +74,7 @@ function inspectBackupJson(
 ): ParsedBackupPreview {
   if (Array.isArray(raw)) {
     return {
+      kind: 'json',
       payload: raw as WardrobeImportRequest['backup'],
       filename,
       sizeBytes,
@@ -82,18 +94,32 @@ function inspectBackupJson(
     Array.isArray((raw as { garments?: unknown }).garments)
   ) {
     const obj = raw as {
+      version?: unknown;
       exported_at?: unknown;
-      garments: Array<{ image?: { data?: unknown } | null }>;
+      garments: Array<{
+        image?: { data?: unknown } | null;
+        photos?: Array<{ data?: unknown }>;
+      }>;
     };
-    const photoCount = obj.garments.filter(
-      (g) => g && typeof g === 'object' && g.image && typeof g.image.data === 'string'
-    ).length;
+    let photoCount = 0;
+    for (const g of obj.garments) {
+      if (!g || typeof g !== 'object') continue;
+      if (Array.isArray(g.photos) && g.photos.length > 0) {
+        photoCount += g.photos.filter(
+          (p) => p && typeof p === 'object' && typeof p.data === 'string'
+        ).length;
+      } else if (g.image && typeof g.image.data === 'string') {
+        photoCount += 1;
+      }
+    }
 
+    const versionLabel = obj.version === 2 ? 'Tansu Backup v2' : 'Tansu Backup v1';
     return {
+      kind: 'json',
       payload: raw as WardrobeImportRequest['backup'],
       filename,
       sizeBytes,
-      formatLabel: 'Tansu Backup v1',
+      formatLabel: versionLabel,
       exportedAt:
         typeof obj.exported_at === 'string' ? obj.exported_at : null,
       garmentCount: obj.garments.length,
@@ -102,7 +128,7 @@ function inspectBackupJson(
   }
 
   throw new Error(
-    'Unrecognized file format. Choose a Tansu wardrobe backup (.json) file.'
+    'Unrecognized file format. Choose a Tansu wardrobe backup (.zip or .json) file.'
   );
 }
 
@@ -129,12 +155,7 @@ export function WardrobeBackupModal({
     setExporting(true);
     try {
       const { blob, filename } = await api.exportWardrobe({ includePhotos });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, filename);
       onExported?.(filename);
     } catch (err) {
       setError(
@@ -148,8 +169,25 @@ export function WardrobeBackupModal({
   const loadBackupFile = async (file: File) => {
     setError(null);
     setPreview(null);
-    if (!file.name.toLowerCase().endsWith('.json') && file.type && !file.type.includes('json')) {
-      setError('Please select a .json wardrobe backup file.');
+    const lowerName = file.name.toLowerCase();
+    const isZip =
+      lowerName.endsWith('.zip') || file.type.toLowerCase().includes('zip');
+    const isJson =
+      lowerName.endsWith('.json') || file.type.toLowerCase().includes('json');
+
+    if (isZip) {
+      setPreview({
+        kind: 'zip',
+        file,
+        filename: file.name,
+        sizeBytes: file.size,
+        formatLabel: 'Tansu Backup Archive (.zip)',
+      });
+      return;
+    }
+
+    if (!isJson && file.type) {
+      setError('Please select a .zip or .json wardrobe backup file.');
       return;
     }
 
@@ -202,10 +240,13 @@ export function WardrobeBackupModal({
     setError(null);
     setImporting(true);
     try {
-      const result = await api.importWardrobe({
-        mode,
-        backup: preview.payload,
-      });
+      const result =
+        preview.kind === 'zip'
+          ? await api.importWardrobeZip(preview.file, mode)
+          : await api.importWardrobe({
+              mode,
+              backup: preview.payload,
+            });
       onImported(result);
     } catch (err) {
       setError(
@@ -221,7 +262,7 @@ export function WardrobeBackupModal({
         <div className="flex items-center justify-between pb-3.5 mb-4 soft-divider">
           <div>
             <p className="text-xs font-medium text-muted m-0">Wardrobe</p>
-            <h2 className="text-lg font-semibold m-0">Backup & restore</h2>
+            <h2 className="text-lg font-semibold m-0">Backup &amp; restore</h2>
           </div>
           <button
             type="button"
@@ -269,12 +310,14 @@ export function WardrobeBackupModal({
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-[var(--bg)] border border-[var(--border)] space-y-2">
               <p className="text-xs font-medium text-[var(--ink)] m-0">
-                Full wardrobe archive (.json)
+                {includePhotos
+                  ? 'Full wardrobe archive (.zip)'
+                  : 'Metadata-only backup (.json)'}
               </p>
               <p className="text-xs text-muted leading-relaxed m-0">
-                Includes every piece in your closet (including archived items),
-                care status, and optionally your WebP garment photos so you can
-                restore on another server or after a reset.
+                {includePhotos
+                  ? 'Streams a .zip archive containing every piece (including archived items), care status, and all WebP photos so you can restore on another server without large JSON memory overhead.'
+                  : 'Exports piece metadata, purchase history, and care status as a compact .json file without photos.'}
               </p>
             </div>
 
@@ -286,7 +329,7 @@ export function WardrobeBackupModal({
                 className="w-4 h-4 accent-[var(--accent)] rounded"
               />
               <span className="text-[var(--ink)]">
-                Include garment photos (recommended for full backups)
+                Include all garment photos as a streaming .zip archive (recommended)
               </span>
             </label>
 
@@ -311,7 +354,11 @@ export function WardrobeBackupModal({
                 className="tansu-btn tansu-btn-primary px-5 py-2 text-xs"
               >
                 <Download size={14} />
-                {exporting ? 'Preparing backup...' : 'Download backup (.json)'}
+                {exporting
+                  ? 'Preparing backup...'
+                  : includePhotos
+                  ? 'Download backup (.zip)'
+                  : 'Download backup (.json)'}
               </button>
             </div>
           </div>
@@ -320,7 +367,7 @@ export function WardrobeBackupModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/json,.json"
+              accept=".zip,application/zip,application/x-zip-compressed,application/json,.json"
               onChange={handleFileChange}
               className="sr-only"
             />
@@ -345,16 +392,20 @@ export function WardrobeBackupModal({
               }`}
             >
               <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white border border-[var(--border)]">
-                <FileJson size={16} className="text-muted" />
+                {preview?.kind === 'zip' ? (
+                  <FileArchive size={16} className="text-muted" />
+                ) : (
+                  <FileJson size={16} className="text-muted" />
+                )}
               </div>
               <p className="text-xs font-medium text-[var(--ink)] m-0">
                 {preview
                   ? preview.filename
-                  : 'Drop a Tansu backup (.json) here, or click to browse'}
+                  : 'Drop a Tansu backup (.zip or .json) here, or click to browse'}
               </p>
               <p className="text-[11px] text-muted m-0">
-                Supports Tansu Backup v1 (with photos &amp; care status) and
-                legacy JSON exports.
+                Supports Tansu .zip archives (v2 multi-photo) and .json backups
+                (v1 / v2 / legacy).
               </p>
             </div>
 
@@ -368,23 +419,32 @@ export function WardrobeBackupModal({
                     {formatBytes(preview.sizeBytes)}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-center pt-1">
-                  <div className="p-2 rounded-xl bg-white border border-[var(--border)]">
-                    <p className="text-sm font-semibold m-0 tabular-nums">
-                      {preview.garmentCount}
-                    </p>
-                    <p className="text-[11px] text-muted m-0">Pieces</p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-white border border-[var(--border)]">
-                    <p className="text-sm font-semibold m-0 tabular-nums">
-                      {preview.photoCount}
-                    </p>
-                    <p className="text-[11px] text-muted m-0">Photos</p>
-                  </div>
-                </div>
-                {preview.exportedAt && (
+                {preview.kind === 'json' ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2 text-center pt-1">
+                      <div className="p-2 rounded-xl bg-white border border-[var(--border)]">
+                        <p className="text-sm font-semibold m-0 tabular-nums">
+                          {preview.garmentCount}
+                        </p>
+                        <p className="text-[11px] text-muted m-0">Pieces</p>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white border border-[var(--border)]">
+                        <p className="text-sm font-semibold m-0 tabular-nums">
+                          {preview.photoCount}
+                        </p>
+                        <p className="text-[11px] text-muted m-0">Photos</p>
+                      </div>
+                    </div>
+                    {preview.exportedAt && (
+                      <p className="text-[11px] text-muted m-0">
+                        Exported {new Date(preview.exportedAt).toLocaleString()}
+                      </p>
+                    )}
+                  </>
+                ) : (
                   <p className="text-[11px] text-muted m-0">
-                    Exported {new Date(preview.exportedAt).toLocaleString()}
+                    Archive will stream directly to the server and restore all
+                    pieces and photos.
                   </p>
                 )}
               </div>

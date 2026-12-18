@@ -2,7 +2,11 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import * as cheerio from 'cheerio';
 import sharp from 'sharp';
-import type { ScrapedImageAsset } from '@tansu/shared';
+import {
+  MAX_GARMENT_IMAGE_BYTES,
+  type ScrapedImageAsset,
+} from '@tansu/shared';
+import { config } from '../config.js';
 import { SHARP_SCRAPE_INPUT_OPTIONS } from './sharpConfig.js';
 
 export type ProductScrapeErrorCode =
@@ -59,7 +63,7 @@ const DEFAULT_USER_AGENT =
 
 const MAX_REDIRECTS = 5;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = MAX_GARMENT_IMAGE_BYTES;
 
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.split('.');
@@ -449,7 +453,7 @@ function isLikelyProductImageUrl(url: string): boolean {
 
 export function pickBestSrcsetUrl(
   srcset: string,
-  targetWidth = 1600
+  targetWidth = config.imageMaxEdge
 ): string | null {
   const wEntries: Array<{ url: string; width: number }> = [];
   const xEntries: Array<{ url: string; density: number }> = [];
@@ -1303,12 +1307,12 @@ export async function processImageBuffer(
   if (variant === 'full') {
     const out = await pipeline
       .resize({
-        width: 1600,
-        height: 2000,
+        width: config.imageMaxEdge,
+        height: config.imageMaxEdge,
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .webp({ quality: 90 })
+      .webp({ quality: config.imageQuality })
       .toBuffer();
     return { mime: 'image/webp', data: out.toString('base64') };
   }

@@ -3,6 +3,7 @@ import {
   CURRENCY_CODES,
   GEMINI_NEON_THINKING_LEVELS,
   LLM_MODEL_MODES,
+  MAX_GARMENT_PHOTOS,
   normalizeCareStatus,
   normalizeGarmentCategory,
   type AppSettings,
@@ -22,6 +23,7 @@ import {
   type Garment,
   type GarmentCareStatus,
   type GarmentCondition,
+  type GarmentPhoto,
   type GeminiNeonThinkingLevel,
   type LlmModelMode,
   type OutfitRecommendation,
@@ -84,11 +86,110 @@ function mapSettingsRow(row: Row): AppSettings {
   };
 }
 
-export function mapGarmentRow(row: Row): Garment {
+export function mapGarmentPhotoRow(row: Row): GarmentPhoto {
+  const rawWidth =
+    row.width !== null && row.width !== undefined ? Number(row.width) : null;
+  const rawHeight =
+    row.height !== null && row.height !== undefined ? Number(row.height) : null;
+  const rawSize =
+    row.size_bytes !== null && row.size_bytes !== undefined
+      ? Number(row.size_bytes)
+      : null;
+
+  return {
+    id: String(row.id),
+    garment_id: String(row.garment_id),
+    image_path: String(row.image_path),
+    thumb_path: String(row.thumb_path),
+    position: Number(row.position ?? 0),
+    width:
+      rawWidth !== null && Number.isFinite(rawWidth) && rawWidth > 0
+        ? rawWidth
+        : null,
+    height:
+      rawHeight !== null && Number.isFinite(rawHeight) && rawHeight > 0
+        ? rawHeight
+        : null,
+    size_bytes:
+      rawSize !== null && Number.isFinite(rawSize) && rawSize >= 0
+        ? rawSize
+        : null,
+    created_at: String(row.created_at),
+  };
+}
+
+function getPhotosMapForGarmentIds(
+  garmentIds?: string[]
+): Map<string, GarmentPhoto[]> {
+  const map = new Map<string, GarmentPhoto[]>();
+  if (garmentIds && garmentIds.length === 0) return map;
+
+  const db = getDb();
+  let rows: Row[];
+  if (!garmentIds || garmentIds.length > 500) {
+    rows = db
+      .prepare(
+        'SELECT * FROM garment_photos ORDER BY position ASC, created_at ASC'
+      )
+      .all() as Row[];
+  } else {
+    const uniqueIds = Array.from(new Set(garmentIds));
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    rows = db
+      .prepare(
+        `SELECT * FROM garment_photos WHERE garment_id IN (${placeholders}) ORDER BY position ASC, created_at ASC`
+      )
+      .all(...uniqueIds) as Row[];
+  }
+
+  for (const row of rows) {
+    const photo = mapGarmentPhotoRow(row);
+    const list = map.get(photo.garment_id);
+    if (list) {
+      list.push(photo);
+    } else {
+      map.set(photo.garment_id, [photo]);
+    }
+  }
+  return map;
+}
+
+function syncGarmentCoverPhoto(
+  db: ReturnType<typeof getDb>,
+  garmentId: string,
+  updatedAt = new Date().toISOString()
+): void {
+  const cover = db
+    .prepare(
+      `SELECT image_path, thumb_path
+       FROM garment_photos
+       WHERE garment_id = ?
+       ORDER BY position ASC, created_at ASC
+       LIMIT 1`
+    )
+    .get(garmentId) as
+    | { image_path?: string; thumb_path?: string }
+    | undefined;
+
+  db.prepare(
+    'UPDATE garments SET image_path = ?, thumb_path = ?, updated_at = ? WHERE id = ?'
+  ).run(
+    cover?.image_path ?? null,
+    cover?.thumb_path ?? null,
+    updatedAt,
+    garmentId
+  );
+}
+
+export function mapGarmentRow(
+  row: Row,
+  photos: GarmentPhoto[] = []
+): Garment {
   const parsedPrice =
     row.purchase_price !== null && row.purchase_price !== undefined
       ? Number(row.purchase_price)
       : null;
+  const cover = photos[0];
 
   return {
     id: String(row.id),
@@ -106,8 +207,9 @@ export function mapGarmentRow(row: Row): Garment {
     purchase_price:
       parsedPrice !== null && Number.isFinite(parsedPrice) ? parsedPrice : null,
     condition: (row.condition as GarmentCondition | null) ?? null,
-    image_path: (row.image_path as string | null) ?? null,
-    thumb_path: (row.thumb_path as string | null) ?? null,
+    image_path: cover?.image_path ?? ((row.image_path as string | null) ?? null),
+    thumb_path: cover?.thumb_path ?? ((row.thumb_path as string | null) ?? null),
+    photos,
     care_status: normalizeCareStatus(
       row.care_status as string | null | undefined,
       row.laundry_status as string | null | undefined
@@ -178,7 +280,10 @@ export function listGarments(options?: { includeArchived?: boolean }): Garment[]
     ? 'SELECT * FROM garments ORDER BY created_at DESC'
     : 'SELECT * FROM garments WHERE archived = 0 ORDER BY created_at DESC';
   const rows = db.prepare(sql).all() as Row[];
-  return rows.map(mapGarmentRow);
+  const photosMap = getPhotosMapForGarmentIds();
+  return rows.map((row) =>
+    mapGarmentRow(row, photosMap.get(String(row.id)) ?? [])
+  );
 }
 
 export function getGarmentById(id: string): Garment | null {
@@ -186,7 +291,9 @@ export function getGarmentById(id: string): Garment | null {
   const row = db.prepare('SELECT * FROM garments WHERE id = ?').get(id) as
     | Row
     | undefined;
-  return row ? mapGarmentRow(row) : null;
+  if (!row) return null;
+  const photosMap = getPhotosMapForGarmentIds([id]);
+  return mapGarmentRow(row, photosMap.get(id) ?? []);
 }
 
 export function getGarmentsByIds(ids: string[]): Garment[] {
@@ -196,8 +303,24 @@ export function getGarmentsByIds(ids: string[]): Garment[] {
   const rows = db
     .prepare(`SELECT * FROM garments WHERE id IN (${placeholders})`)
     .all(...ids) as Row[];
-  const byId = new Map(rows.map((r) => [String(r.id), mapGarmentRow(r)]));
+  const photosMap = getPhotosMapForGarmentIds(ids);
+  const byId = new Map(
+    rows.map((r) => [
+      String(r.id),
+      mapGarmentRow(r, photosMap.get(String(r.id)) ?? []),
+    ])
+  );
   return ids.map((id) => byId.get(id)).filter((g): g is Garment => Boolean(g));
+}
+
+export interface NewGarmentPhotoInput {
+  id?: string;
+  image_path: string;
+  thumb_path: string;
+  width?: number | null;
+  height?: number | null;
+  size_bytes?: number | null;
+  created_at?: string;
 }
 
 export function createGarment(
@@ -206,6 +329,10 @@ export function createGarment(
     id?: string;
     image_path?: string | null;
     thumb_path?: string | null;
+    width?: number | null;
+    height?: number | null;
+    size_bytes?: number | null;
+    photos?: NewGarmentPhotoInput[];
     created_at?: string;
   }
 ): Garment {
@@ -214,38 +341,267 @@ export function createGarment(
   const now = extra?.created_at ?? new Date().toISOString();
   const careStatus = input.care_status ?? 'ready';
 
-  db.prepare(
-    `INSERT INTO garments (
-      id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
-      colors, size, store_url, purchase_date, purchase_price, condition,
-      image_path, thumb_path, care_status, notes, description, archived,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
-  ).run(
-    id,
-    input.name,
-    input.brand ?? null,
-    normalizeGarmentCategory(input.category),
-    input.silhouette,
-    input.fabric,
-    input.warmth,
-    input.weather_sensitive ? 1 : 0,
-    JSON.stringify(input.colors),
-    input.size ?? null,
-    input.store_url ?? null,
-    input.purchase_date ?? null,
-    input.purchase_price ?? null,
-    input.condition ?? null,
-    extra?.image_path ?? null,
-    extra?.thumb_path ?? null,
-    careStatus,
-    input.notes ?? null,
-    input.description ?? null,
-    now,
-    now
-  );
+  const photoInputs: NewGarmentPhotoInput[] =
+    extra?.photos && extra.photos.length > 0
+      ? extra.photos.slice(0, MAX_GARMENT_PHOTOS)
+      : extra?.image_path || extra?.thumb_path
+      ? [
+          {
+            image_path: (extra.image_path ?? extra.thumb_path)!,
+            thumb_path: (extra.thumb_path ?? extra.image_path)!,
+            width: extra.width ?? null,
+            height: extra.height ?? null,
+            size_bytes: extra.size_bytes ?? null,
+          },
+        ]
+      : [];
+
+  const coverImagePath = photoInputs[0]?.image_path ?? null;
+  const coverThumbPath = photoInputs[0]?.thumb_path ?? null;
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `INSERT INTO garments (
+        id, name, brand, category, silhouette, fabric, warmth, weather_sensitive,
+        colors, size, store_url, purchase_date, purchase_price, condition,
+        image_path, thumb_path, care_status, notes, description, archived,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    ).run(
+      id,
+      input.name,
+      input.brand ?? null,
+      normalizeGarmentCategory(input.category),
+      input.silhouette,
+      input.fabric,
+      input.warmth,
+      input.weather_sensitive ? 1 : 0,
+      JSON.stringify(input.colors),
+      input.size ?? null,
+      input.store_url ?? null,
+      input.purchase_date ?? null,
+      input.purchase_price ?? null,
+      input.condition ?? null,
+      coverImagePath,
+      coverThumbPath,
+      careStatus,
+      input.notes ?? null,
+      input.description ?? null,
+      now,
+      now
+    );
+
+    if (photoInputs.length > 0) {
+      const insertPhotoStmt = db.prepare(
+        `INSERT INTO garment_photos (
+          id, garment_id, image_path, thumb_path, position, width, height, size_bytes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      photoInputs.forEach((p, idx) => {
+        insertPhotoStmt.run(
+          p.id ?? crypto.randomUUID(),
+          id,
+          p.image_path,
+          p.thumb_path,
+          idx,
+          p.width ?? null,
+          p.height ?? null,
+          p.size_bytes ?? null,
+          p.created_at ?? now
+        );
+      });
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 
   return getGarmentById(id)!;
+}
+
+export function addGarmentPhotos(
+  garmentId: string,
+  savedPhotos: NewGarmentPhotoInput[]
+): { garment: Garment; added: GarmentPhoto[] } | null {
+  const existing = getGarmentById(garmentId);
+  if (!existing) return null;
+  if (savedPhotos.length === 0) {
+    return { garment: existing, added: [] };
+  }
+  if (existing.photos.length + savedPhotos.length > MAX_GARMENT_PHOTOS) {
+    throw new Error(`Garments can hold at most ${MAX_GARMENT_PHOTOS} photos`);
+  }
+
+  const db = getDb();
+  const now = new Date().toISOString();
+  const addedIds: string[] = [];
+
+  db.exec('BEGIN');
+  try {
+    const insertPhotoStmt = db.prepare(
+      `INSERT INTO garment_photos (
+        id, garment_id, image_path, thumb_path, position, width, height, size_bytes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    savedPhotos.forEach((p, idx) => {
+      const photoId = p.id ?? crypto.randomUUID();
+      addedIds.push(photoId);
+      insertPhotoStmt.run(
+        photoId,
+        garmentId,
+        p.image_path,
+        p.thumb_path,
+        existing.photos.length + idx,
+        p.width ?? null,
+        p.height ?? null,
+        p.size_bytes ?? null,
+        p.created_at ?? now
+      );
+    });
+    syncGarmentCoverPhoto(db, garmentId, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const updated = getGarmentById(garmentId)!;
+  const addedSet = new Set(addedIds);
+  return {
+    garment: updated,
+    added: updated.photos.filter((p) => addedSet.has(p.id)),
+  };
+}
+
+export function replaceCoverGarmentPhoto(
+  garmentId: string,
+  savedPhoto: NewGarmentPhotoInput
+): { garment: Garment; replacedPhoto: GarmentPhoto | null } | null {
+  const existing = getGarmentById(garmentId);
+  if (!existing) return null;
+
+  const db = getDb();
+  const now = new Date().toISOString();
+  const replacedPhoto = existing.photos[0] ?? null;
+
+  db.exec('BEGIN');
+  try {
+    if (replacedPhoto) {
+      db.prepare('DELETE FROM garment_photos WHERE id = ?').run(replacedPhoto.id);
+    }
+    db.prepare(
+      `INSERT INTO garment_photos (
+        id, garment_id, image_path, thumb_path, position, width, height, size_bytes, created_at
+      ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`
+    ).run(
+      savedPhoto.id ?? crypto.randomUUID(),
+      garmentId,
+      savedPhoto.image_path,
+      savedPhoto.thumb_path,
+      savedPhoto.width ?? null,
+      savedPhoto.height ?? null,
+      savedPhoto.size_bytes ?? null,
+      savedPhoto.created_at ?? now
+    );
+    syncGarmentCoverPhoto(db, garmentId, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return {
+    garment: getGarmentById(garmentId)!,
+    replacedPhoto,
+  };
+}
+
+export function reorderGarmentPhotos(
+  garmentId: string,
+  photoIds: string[]
+): Garment | null {
+  const existing = getGarmentById(garmentId);
+  if (!existing) return null;
+
+  const existingIds = new Set(existing.photos.map((p) => p.id));
+  const uniqueRequested = new Set(photoIds);
+  if (
+    photoIds.length !== existing.photos.length ||
+    uniqueRequested.size !== photoIds.length ||
+    photoIds.some((id) => !existingIds.has(id))
+  ) {
+    throw new Error(
+      'Photo order must include every photo on this garment exactly once'
+    );
+  }
+
+  if (existing.photos.length === 0) {
+    return existing;
+  }
+
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    const updateStmt = db.prepare(
+      'UPDATE garment_photos SET position = ? WHERE id = ? AND garment_id = ?'
+    );
+    photoIds.forEach((photoId, idx) => {
+      updateStmt.run(idx, photoId, garmentId);
+    });
+    syncGarmentCoverPhoto(db, garmentId, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return getGarmentById(garmentId)!;
+}
+
+export function deleteGarmentPhoto(
+  garmentId: string,
+  photoId: string
+): { garment: Garment; deletedPhoto: GarmentPhoto | null } | null {
+  const existing = getGarmentById(garmentId);
+  if (!existing) return null;
+
+  const target = existing.photos.find((p) => p.id === photoId) ?? null;
+  if (!target) {
+    return { garment: existing, deletedPhoto: null };
+  }
+
+  const remaining = existing.photos.filter((p) => p.id !== photoId);
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM garment_photos WHERE id = ? AND garment_id = ?').run(
+      photoId,
+      garmentId
+    );
+    const updatePosStmt = db.prepare(
+      'UPDATE garment_photos SET position = ? WHERE id = ? AND garment_id = ?'
+    );
+    remaining.forEach((p, idx) => {
+      updatePosStmt.run(idx, p.id, garmentId);
+    });
+    syncGarmentCoverPhoto(db, garmentId, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return {
+    garment: getGarmentById(garmentId)!,
+    deletedPhoto: target,
+  };
 }
 
 export function updateGarment(

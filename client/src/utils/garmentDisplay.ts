@@ -1,4 +1,13 @@
-import { CURRENCY_OPTIONS, type CurrencyCode } from '@tansu/shared';
+import {
+  CURRENCY_OPTIONS,
+  LOW_RES_PHOTO_THRESHOLD_PX,
+  getCategoryLabel,
+  getConditionLabel,
+  type CurrencyCode,
+  type CustomCategory,
+  type Garment,
+  type GarmentPhoto,
+} from '@tansu/shared';
 
 export const COLOR_MAP: Record<string, string> = {
   black: '#1A1A1A',
@@ -216,3 +225,95 @@ export function formatPrice(
   }
 }
 
+export function formatPhotoBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatPhotoMeta(
+  photo: Pick<GarmentPhoto, 'width' | 'height' | 'size_bytes'>
+): string | null {
+  const parts: string[] = [];
+  if (photo.width && photo.height) {
+    parts.push(`${photo.width} × ${photo.height}`);
+  }
+  if (photo.size_bytes !== null && photo.size_bytes !== undefined) {
+    parts.push(formatPhotoBytes(photo.size_bytes));
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+export function isLowResPhoto(
+  photo: Pick<GarmentPhoto, 'width' | 'height'>
+): boolean {
+  if (!photo.width || !photo.height) return false;
+  return Math.max(photo.width, photo.height) < LOW_RES_PHOTO_THRESHOLD_PX;
+}
+
+export function formatGarmentListingText(
+  garment: Pick<
+    Garment,
+    | 'name'
+    | 'brand'
+    | 'category'
+    | 'silhouette'
+    | 'fabric'
+    | 'colors'
+    | 'size'
+    | 'condition'
+    | 'description'
+    | 'notes'
+  >,
+  options?: { customCategories?: CustomCategory[] }
+): string {
+  const cleanName = garment.name.trim();
+  const cleanBrand = garment.brand?.trim() || '';
+  const headline =
+    cleanBrand && !cleanName.toLowerCase().includes(cleanBrand.toLowerCase())
+      ? `${cleanBrand} ${cleanName}`
+      : cleanName;
+
+  const lines: string[] = [];
+  if (headline) lines.push(headline);
+
+  const specs: string[] = [];
+  if (cleanBrand) specs.push(`Brand: ${cleanBrand}`);
+  if (garment.size?.trim()) specs.push(`Size: ${garment.size.trim()}`);
+  const conditionLabel = getConditionLabel(garment.condition);
+  if (conditionLabel) specs.push(`Condition: ${conditionLabel}`);
+  if (garment.fabric.trim()) specs.push(`Material: ${garment.fabric.trim()}`);
+  const cleanColors = garment.colors.map((c) => c.trim()).filter(Boolean);
+  if (cleanColors.length > 0) specs.push(`Color: ${cleanColors.join(', ')}`);
+  if (garment.category.trim()) {
+    specs.push(
+      `Category: ${getCategoryLabel(garment.category, options?.customCategories)}`
+    );
+  }
+  if (garment.silhouette) {
+    specs.push(`Fit: ${capitalize(garment.silhouette)}`);
+  }
+
+  if (specs.length > 0) {
+    if (lines.length > 0) lines.push('');
+    lines.push(...specs);
+  }
+
+  if (garment.description?.trim()) {
+    if (lines.length > 0) lines.push('');
+    lines.push(garment.description.trim());
+  }
+
+  return lines.join('\n');
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

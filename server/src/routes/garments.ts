@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
@@ -9,26 +10,38 @@ import {
   DraftGarmentDescriptionRequestSchema,
   FetchRemoteImageRequestSchema,
   GarmentCategorySchema,
+  IMPORT_MODES,
   ImportGarmentFromUrlRequestSchema,
+  MAX_GARMENT_PHOTOS,
+  ReorderGarmentPhotosRequestSchema,
   UpdateGarmentSchema,
   WardrobeImportRequestSchema,
   getConditionLabel,
   normalizeGarmentCategory,
+  type WardrobeImportMode,
 } from '@tansu/shared';
+import { config, ensureDataDirectories } from '../config.js';
 import {
+  addGarmentPhotos,
   bulkDeleteGarments,
   bulkUpdateGarments,
   clearDailyPullsForToday,
   createGarment,
   deleteGarment,
+  deleteGarmentPhoto,
   getGarmentById,
   listGarments,
   reassignGarmentCategory,
+  reorderGarmentPhotos,
+  replaceCoverGarmentPhoto,
   updateGarment,
 } from '../db/repositories.js';
 import {
+  BackupImportError,
+  createWardrobeZipExportStream,
   exportWardrobeBackup,
   importWardrobeBackup,
+  importWardrobeZipFile,
 } from '../services/backup.js';
 import {
   draftGarmentDescription,
@@ -41,12 +54,29 @@ import {
 import { enrichGarmentsWithCare } from '../services/rotation.js';
 import { seedSampleWardrobe } from '../services/sampleSeed.js';
 import {
+  removeAllGarmentPhotoFiles,
   removeGarmentImages,
+  renderPhotoForDownload,
   resolveUploadPath,
   saveGarmentImage,
+  type SavedGarmentImage,
 } from '../services/uploads.js';
+import { createZipStream, sanitizeDownloadSlug } from '../services/zip.js';
+
+const MAX_ZIP_IMPORT_BYTES = 1024 * 1024 * 1024; // 1 GB
 
 export const garmentRoutes = new Hono();
+
+function extractImageFiles(formData: FormData): File[] {
+  const raw = [...formData.getAll('images'), ...formData.getAll('image')];
+  const files: File[] = [];
+  for (const entry of raw) {
+    if (entry && typeof entry !== 'string' && entry.size > 0) {
+      files.push(entry);
+    }
+  }
+  return files;
+}
 
 garmentRoutes.get('/garments', (c) => {
   let garments = enrichGarmentsWithCare(listGarments());
@@ -166,7 +196,7 @@ garmentRoutes.post('/garments/bulk-delete', async (c) => {
 
   const deleted = bulkDeleteGarments(parsed.data.ids);
   for (const g of deleted) {
-    removeGarmentImages(g.image_path, g.thumb_path);
+    removeAllGarmentPhotoFiles(g);
   }
   if (deleted.length > 0) {
     clearDailyPullsForToday();
@@ -180,7 +210,7 @@ garmentRoutes.post('/garments/bulk-delete', async (c) => {
 garmentRoutes.post('/garments', async (c) => {
   const contentType = c.req.header('content-type') ?? '';
   let rawPayload: Record<string, unknown> = {};
-  let imageFile: File | null = null;
+  let imageFiles: File[] = [];
 
   if (contentType.includes('multipart/form-data')) {
     const formData = await c.req.formData();
@@ -242,10 +272,7 @@ garmentRoutes.post('/garments', async (c) => {
       };
     }
 
-    const fileEntry = formData.get('image');
-    if (fileEntry && typeof fileEntry !== 'string' && fileEntry.size > 0) {
-      imageFile = fileEntry;
-    }
+    imageFiles = extractImageFiles(formData);
   } else {
     rawPayload = (await c.req.json().catch(() => ({}))) as Record<
       string,
@@ -261,11 +288,24 @@ garmentRoutes.post('/garments', async (c) => {
     );
   }
 
-  let imagePaths: { image_path: string; thumb_path: string } | undefined;
-  if (imageFile) {
+  if (imageFiles.length > MAX_GARMENT_PHOTOS) {
+    return c.json(
+      { error: `Garments can hold at most ${MAX_GARMENT_PHOTOS} photos` },
+      400
+    );
+  }
+
+  const savedPhotos: SavedGarmentImage[] = [];
+  if (imageFiles.length > 0) {
     try {
-      imagePaths = await saveGarmentImage(imageFile);
+      for (const file of imageFiles) {
+        const saved = await saveGarmentImage(file);
+        savedPhotos.push(saved);
+      }
     } catch (err) {
+      for (const saved of savedPhotos) {
+        removeGarmentImages(saved.image_path, saved.thumb_path);
+      }
       return c.json(
         { error: err instanceof Error ? err.message : 'Image upload failed' },
         400
@@ -273,7 +313,19 @@ garmentRoutes.post('/garments', async (c) => {
     }
   }
 
-  const garment = createGarment(parsed.data, imagePaths);
+  let garment;
+  try {
+    garment = createGarment(
+      parsed.data,
+      savedPhotos.length > 0 ? { photos: savedPhotos } : undefined
+    );
+  } catch (err) {
+    for (const saved of savedPhotos) {
+      removeGarmentImages(saved.image_path, saved.thumb_path);
+    }
+    throw err;
+  }
+
   clearDailyPullsForToday();
   const [enriched] = enrichGarmentsWithCare([garment]);
   return c.json({ garment: enriched }, 201);
@@ -281,10 +333,24 @@ garmentRoutes.post('/garments', async (c) => {
 
 garmentRoutes.get('/wardrobe/export', (c) => {
   const includePhotos = c.req.query('photos') !== 'false';
+  const format = c.req.query('format');
+  const dateStr = new Date().toISOString().slice(0, 10);
+
+  if (includePhotos && format !== 'json') {
+    const filename = `tansu-wardrobe-backup-${dateStr}.zip`;
+    const stream = createWardrobeZipExportStream();
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
   const backup = exportWardrobeBackup({ includePhotos });
-  const filename = `tansu-wardrobe-backup-${new Date()
-    .toISOString()
-    .slice(0, 10)}.json`;
+  const filename = `tansu-wardrobe-backup-${dateStr}.json`;
   return new Response(JSON.stringify(backup, null, 2), {
     status: 200,
     headers: {
@@ -296,6 +362,64 @@ garmentRoutes.get('/wardrobe/export', (c) => {
 });
 
 garmentRoutes.post('/wardrobe/import', async (c) => {
+  const contentType = c.req.header('content-type') ?? '';
+
+  if (contentType.includes('multipart/form-data')) {
+    const formData = await c.req.formData().catch(() => null);
+    if (!formData) {
+      return c.json({ error: 'Invalid multipart upload' }, 400);
+    }
+
+    const rawMode = formData.get('mode');
+    const mode: WardrobeImportMode =
+      typeof rawMode === 'string' &&
+      (IMPORT_MODES as readonly string[]).includes(rawMode)
+        ? (rawMode as WardrobeImportMode)
+        : 'merge';
+
+    const fileEntry = formData.get('file');
+    if (!fileEntry || typeof fileEntry === 'string' || fileEntry.size === 0) {
+      return c.json({ error: 'Missing backup archive file' }, 400);
+    }
+
+    ensureDataDirectories();
+    const tmpPath = path.join(
+      config.dataDir,
+      `.tmp-import-${crypto.randomUUID()}.zip`
+    );
+
+    try {
+      const fh = await fs.promises.open(tmpPath, 'w');
+      const reader = fileEntry.stream().getReader();
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_ZIP_IMPORT_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            return c.json({ error: 'Backup archive exceeds 1 GB limit' }, 413);
+          }
+          await fh.write(value);
+        }
+      } finally {
+        await fh.close();
+      }
+
+      const result = await importWardrobeZipFile(tmpPath, mode);
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof BackupImportError) {
+        return c.json({ error: err.message }, err.status as 400);
+      }
+      throw err;
+    } finally {
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+    }
+  }
+
   const contentLength = Number(c.req.header('content-length') ?? 0);
   if (Number.isFinite(contentLength) && contentLength > 100 * 1024 * 1024) {
     return c.json({ error: 'Backup file exceeds 100 MB limit' }, 413);
@@ -418,6 +542,185 @@ garmentRoutes.patch('/garments/:id', async (c) => {
   return c.json({ garment: enriched });
 });
 
+garmentRoutes.post('/garments/:id/photos', async (c) => {
+  const id = c.req.param('id');
+  const existing = getGarmentById(id);
+  if (!existing) return c.json({ error: 'Garment not found' }, 404);
+
+  const formData = await c.req.formData().catch(() => null);
+  if (!formData) {
+    return c.json({ error: 'Invalid form data' }, 400);
+  }
+
+  const files = extractImageFiles(formData);
+  if (files.length === 0) {
+    return c.json({ error: 'Missing image file' }, 400);
+  }
+  if (existing.photos.length + files.length > MAX_GARMENT_PHOTOS) {
+    return c.json(
+      {
+        error: `Garments can hold at most ${MAX_GARMENT_PHOTOS} photos (currently ${existing.photos.length})`,
+      },
+      400
+    );
+  }
+
+  const savedPhotos: SavedGarmentImage[] = [];
+  try {
+    for (const file of files) {
+      const saved = await saveGarmentImage(file);
+      savedPhotos.push(saved);
+    }
+    const result = addGarmentPhotos(id, savedPhotos);
+    if (!result) {
+      for (const s of savedPhotos) {
+        removeGarmentImages(s.image_path, s.thumb_path);
+      }
+      return c.json({ error: 'Garment not found' }, 404);
+    }
+    clearDailyPullsForToday();
+    const [enriched] = enrichGarmentsWithCare([result.garment]);
+    return c.json(
+      { garment: enriched, added_photos: result.added },
+      201
+    );
+  } catch (err) {
+    for (const s of savedPhotos) {
+      removeGarmentImages(s.image_path, s.thumb_path);
+    }
+    return c.json(
+      { error: err instanceof Error ? err.message : 'Image upload failed' },
+      400
+    );
+  }
+});
+
+garmentRoutes.patch('/garments/:id/photos/reorder', async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => null);
+  const parsed = ReorderGarmentPhotosRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid photo reorder payload', details: parsed.error.flatten() },
+      400
+    );
+  }
+
+  try {
+    const updated = reorderGarmentPhotos(id, parsed.data.photo_ids);
+    if (!updated) return c.json({ error: 'Garment not found' }, 404);
+    clearDailyPullsForToday();
+    const [enriched] = enrichGarmentsWithCare([updated]);
+    return c.json({ garment: enriched });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : 'Invalid photo order' },
+      400
+    );
+  }
+});
+
+garmentRoutes.get('/garments/:id/photos/download-all', async (c) => {
+  const id = c.req.param('id');
+  const garment = getGarmentById(id);
+  if (!garment) return c.json({ error: 'Garment not found' }, 404);
+
+  const photoPaths =
+    garment.photos.length > 0
+      ? garment.photos.map((p) => p.image_path)
+      : garment.image_path
+      ? [garment.image_path]
+      : [];
+
+  if (photoPaths.length === 0) {
+    return c.json({ error: 'Garment has no photos to export' }, 400);
+  }
+
+  const resolvable = photoPaths.filter((p) =>
+    Boolean(resolveUploadPath(path.basename(p)))
+  );
+  if (resolvable.length === 0) {
+    return c.json({ error: 'Photo files not found on disk' }, 404);
+  }
+
+  const format = c.req.query('format') === 'webp' ? 'webp' : 'jpg';
+  const slug = sanitizeDownloadSlug([garment.brand, garment.name], 'garment');
+  const zipFilename = `${slug}-photos.zip`;
+
+  const stream = createZipStream(
+    (async function* () {
+      let idx = 0;
+      for (const apiPath of resolvable) {
+        const rendered = await renderPhotoForDownload(apiPath, format);
+        if (!rendered) continue;
+        idx += 1;
+        const entryName = `${slug}-${String(idx).padStart(2, '0')}.${rendered.ext}`;
+        yield {
+          name: entryName,
+          data: rendered.buffer,
+          compress: false,
+        };
+      }
+    })()
+  );
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${zipFilename}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+garmentRoutes.get('/garments/:id/photos/:photoId/download', async (c) => {
+  const id = c.req.param('id');
+  const photoId = c.req.param('photoId');
+  const garment = getGarmentById(id);
+  if (!garment) return c.json({ error: 'Garment not found' }, 404);
+
+  const photoIndex = garment.photos.findIndex((p) => p.id === photoId);
+  if (photoIndex === -1) {
+    return c.json({ error: 'Photo not found' }, 404);
+  }
+
+  const photo = garment.photos[photoIndex]!;
+  const format = c.req.query('format') === 'webp' ? 'webp' : 'jpg';
+  const rendered = await renderPhotoForDownload(photo.image_path, format);
+  if (!rendered) {
+    return c.json({ error: 'Photo file not found' }, 404);
+  }
+
+  const slug = sanitizeDownloadSlug([garment.brand, garment.name], 'garment');
+  const filename = `${slug}-${String(photoIndex + 1).padStart(2, '0')}.${rendered.ext}`;
+
+  return new Response(new Uint8Array(rendered.buffer), {
+    status: 200,
+    headers: {
+      'Content-Type': rendered.mime,
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+garmentRoutes.delete('/garments/:id/photos/:photoId', (c) => {
+  const id = c.req.param('id');
+  const photoId = c.req.param('photoId');
+  const result = deleteGarmentPhoto(id, photoId);
+  if (!result) return c.json({ error: 'Garment not found' }, 404);
+  if (!result.deletedPhoto) return c.json({ error: 'Photo not found' }, 404);
+
+  removeGarmentImages(
+    result.deletedPhoto.image_path,
+    result.deletedPhoto.thumb_path
+  );
+  clearDailyPullsForToday();
+  const [enriched] = enrichGarmentsWithCare([result.garment]);
+  return c.json({ garment: enriched });
+});
+
 garmentRoutes.post('/garments/:id/image', async (c) => {
   const id = c.req.param('id');
   const existing = getGarmentById(id);
@@ -431,9 +734,21 @@ garmentRoutes.post('/garments/:id/image', async (c) => {
 
   try {
     const saved = await saveGarmentImage(file);
-    removeGarmentImages(existing.image_path, existing.thumb_path);
-    const updated = updateGarment(id, saved);
-    const [enriched] = enrichGarmentsWithCare([updated!]);
+    const result = replaceCoverGarmentPhoto(id, saved);
+    if (!result) {
+      removeGarmentImages(saved.image_path, saved.thumb_path);
+      return c.json({ error: 'Garment not found' }, 404);
+    }
+    if (result.replacedPhoto) {
+      removeGarmentImages(
+        result.replacedPhoto.image_path,
+        result.replacedPhoto.thumb_path
+      );
+    } else if (existing.image_path || existing.thumb_path) {
+      removeGarmentImages(existing.image_path, existing.thumb_path);
+    }
+    clearDailyPullsForToday();
+    const [enriched] = enrichGarmentsWithCare([result.garment]);
     return c.json({ garment: enriched });
   } catch (err) {
     return c.json(
@@ -446,7 +761,7 @@ garmentRoutes.post('/garments/:id/image', async (c) => {
 garmentRoutes.delete('/garments/:id', (c) => {
   const deleted = deleteGarment(c.req.param('id'));
   if (!deleted) return c.json({ error: 'Garment not found' }, 404);
-  removeGarmentImages(deleted.image_path, deleted.thumb_path);
+  removeAllGarmentPhotoFiles(deleted);
   clearDailyPullsForToday();
   return c.json({ deleted: true, id: deleted.id });
 });

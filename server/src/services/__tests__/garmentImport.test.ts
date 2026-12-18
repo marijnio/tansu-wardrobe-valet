@@ -238,7 +238,7 @@ test('migrateGarmentCategories drops legacy CHECK constraint and maps legacy cat
   db.close();
 });
 
-test('processImageBuffer and saveGarmentImageFromBuffer preserve higher-res 1600x2000 full and 800x1000 thumb WebP', async () => {
+test('processImageBuffer and saveGarmentImageFromBuffer preserve higher-res 2048x2048 full and 640x800 thumb WebP', async () => {
   const os = await import('node:os');
   const fs = await import('node:fs');
   const path = await import('node:path');
@@ -252,10 +252,10 @@ test('processImageBuffer and saveGarmentImageFromBuffer preserve higher-res 1600
   );
 
   try {
-    const bigPng = await sharp({
+    const portraitPng = await sharp({
       create: {
-        width: 2000,
-        height: 2500,
+        width: 2400,
+        height: 3200,
         channels: 3,
         background: { r: 230, g: 225, b: 215 },
       },
@@ -263,26 +263,63 @@ test('processImageBuffer and saveGarmentImageFromBuffer preserve higher-res 1600
       .png()
       .toBuffer();
 
-    const fullScraped = await processImageBuffer(bigPng, 'full');
-    assert.equal(fullScraped.mime, 'image/webp');
-    const scrapedMeta = await sharp(
-      Buffer.from(fullScraped.data, 'base64')
+    const fullScrapedPortrait = await processImageBuffer(portraitPng, 'full');
+    assert.equal(fullScrapedPortrait.mime, 'image/webp');
+    const scrapedPortraitMeta = await sharp(
+      Buffer.from(fullScrapedPortrait.data, 'base64')
     ).metadata();
-    assert.equal(scrapedMeta.width, 1600);
-    assert.equal(scrapedMeta.height, 2000);
+    assert.equal(scrapedPortraitMeta.width, 1536);
+    assert.equal(scrapedPortraitMeta.height, 2048);
 
-    const saved = await saveGarmentImageFromBuffer(bigPng, 'image/png');
-    const mainFile = resolveUploadPath(path.basename(saved.image_path));
-    const thumbFile = resolveUploadPath(path.basename(saved.thumb_path));
-    assert.ok(mainFile);
-    assert.ok(thumbFile);
+    const savedPortrait = await saveGarmentImageFromBuffer(portraitPng, 'image/png');
+    assert.equal(savedPortrait.width, 1536);
+    assert.equal(savedPortrait.height, 2048);
+    assert.ok(savedPortrait.size_bytes > 0);
+    const portraitMainFile = resolveUploadPath(path.basename(savedPortrait.image_path));
+    const portraitThumbFile = resolveUploadPath(path.basename(savedPortrait.thumb_path));
+    assert.ok(portraitMainFile);
+    assert.ok(portraitThumbFile);
 
-    const mainMeta = await sharp(mainFile).metadata();
-    const thumbMeta = await sharp(thumbFile).metadata();
-    assert.equal(mainMeta.width, 1600);
-    assert.equal(mainMeta.height, 2000);
-    assert.equal(thumbMeta.width, 800);
-    assert.equal(thumbMeta.height, 1000);
+    const portraitMainMeta = await sharp(portraitMainFile).metadata();
+    const portraitThumbMeta = await sharp(portraitThumbFile).metadata();
+    assert.equal(portraitMainMeta.width, 1536);
+    assert.equal(portraitMainMeta.height, 2048);
+    assert.equal(portraitThumbMeta.width, 600);
+    assert.equal(portraitThumbMeta.height, 800);
+
+    const landscapePng = await sharp({
+      create: {
+        width: 3200,
+        height: 2400,
+        channels: 3,
+        background: { r: 215, g: 220, b: 225 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const fullScrapedLandscape = await processImageBuffer(landscapePng, 'full');
+    assert.equal(fullScrapedLandscape.mime, 'image/webp');
+    const scrapedLandscapeMeta = await sharp(
+      Buffer.from(fullScrapedLandscape.data, 'base64')
+    ).metadata();
+    assert.equal(scrapedLandscapeMeta.width, 2048);
+    assert.equal(scrapedLandscapeMeta.height, 1536);
+
+    const savedLandscape = await saveGarmentImageFromBuffer(landscapePng, 'image/png');
+    assert.equal(savedLandscape.width, 2048);
+    assert.equal(savedLandscape.height, 1536);
+    const landscapeMainFile = resolveUploadPath(path.basename(savedLandscape.image_path));
+    const landscapeThumbFile = resolveUploadPath(path.basename(savedLandscape.thumb_path));
+    assert.ok(landscapeMainFile);
+    assert.ok(landscapeThumbFile);
+
+    const landscapeMainMeta = await sharp(landscapeMainFile).metadata();
+    const landscapeThumbMeta = await sharp(landscapeThumbFile).metadata();
+    assert.equal(landscapeMainMeta.width, 2048);
+    assert.equal(landscapeMainMeta.height, 1536);
+    assert.equal(landscapeThumbMeta.width, 640);
+    assert.equal(landscapeThumbMeta.height, 480);
   } finally {
     fs.rmSync(tempDataDir, { recursive: true, force: true });
   }

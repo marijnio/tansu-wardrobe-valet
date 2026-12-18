@@ -33,6 +33,7 @@ import {
 import { SHARP_UPLOAD_INPUT_OPTIONS } from './sharpConfig.js';
 import {
   prepareChatLinkVisionImage,
+  prepareGarmentPhotoVisionImage,
   prepareGarmentVisionImage,
 } from './uploads.js';
 import { buildSystemPrompt, getValetById } from './valets.js';
@@ -647,21 +648,51 @@ export async function generateChatReply(params: {
     0,
     MAX_CHAT_VISION_IMAGES - linkVisionCandidates.length
   );
-  const garmentVisionCandidates = shouldIncludePhotos
-    ? activeFocusGarments
-        .filter((g) => Boolean(g.thumb_path || g.image_path))
-        .slice(0, remainingPhotoSlots)
-    : [];
+
+  const garmentVisionJobs: Array<() => Promise<LlmImageInput | null>> = [];
+  if (shouldIncludePhotos && remainingPhotoSlots > 0) {
+    if (activeFocusGarments.length === 1) {
+      const single = activeFocusGarments[0]!;
+      if (single.photos.length > 0) {
+        const slice = single.photos.slice(0, Math.min(3, remainingPhotoSlots));
+        slice.forEach((photo, idx) => {
+          const label =
+            slice.length === 1
+              ? `Garment photo: "${single.name}" (id: ${single.id})`
+              : `Garment photo ${idx + 1}${idx === 0 ? ' (cover)' : ''}: "${single.name}" (id: ${single.id})`;
+          garmentVisionJobs.push(() =>
+            prepareGarmentPhotoVisionImage(
+              photo.image_path,
+              photo.thumb_path,
+              label
+            )
+          );
+        });
+      } else if (single.thumb_path || single.image_path) {
+        garmentVisionJobs.push(() => prepareGarmentVisionImage(single));
+      }
+    } else {
+      const garmentVisionCandidates = activeFocusGarments
+        .filter((g) =>
+          Boolean(g.photos.length > 0 || g.thumb_path || g.image_path)
+        )
+        .slice(0, remainingPhotoSlots);
+      for (const g of garmentVisionCandidates) {
+        garmentVisionJobs.push(() => prepareGarmentVisionImage(g));
+      }
+    }
+  }
+
   const priorLinkVisionCandidate =
     shouldIncludePhotos &&
     linkVisionCandidates.length === 0 &&
-    garmentVisionCandidates.length < MAX_CHAT_VISION_IMAGES
+    garmentVisionJobs.length < MAX_CHAT_VISION_IMAGES
       ? priorLinked.find((p) => p.status === 'ok' && Boolean(p.image_path))
       : undefined;
 
   const totalVisionCandidates =
     linkVisionCandidates.length +
-    garmentVisionCandidates.length +
+    garmentVisionJobs.length +
     (priorLinkVisionCandidate ? 1 : 0);
 
   let visionImages: LlmImageInput[] = [];
@@ -669,7 +700,7 @@ export async function generateChatReply(params: {
   if (totalVisionCandidates > 0) {
     const linkPhotoCount =
       linkVisionCandidates.length + (priorLinkVisionCandidate ? 1 : 0);
-    const garmentPhotoCount = garmentVisionCandidates.length;
+    const garmentPhotoCount = garmentVisionJobs.length;
     const imgMsg =
       linkPhotoCount > 0 && garmentPhotoCount > 0
         ? `Preparing ${linkPhotoCount} product & ${garmentPhotoCount} garment photos...`
@@ -690,9 +721,7 @@ export async function generateChatReply(params: {
       Promise.all(
         linkVisionCandidates.map((p) => prepareChatLinkVisionImage(p))
       ),
-      Promise.all(
-        garmentVisionCandidates.map((g) => prepareGarmentVisionImage(g))
-      ),
+      Promise.all(garmentVisionJobs.map((fn) => fn())),
       priorLinkVisionCandidate
         ? prepareChatLinkVisionImage(priorLinkVisionCandidate)
         : Promise.resolve(null),

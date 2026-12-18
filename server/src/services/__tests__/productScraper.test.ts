@@ -243,16 +243,16 @@ test('extractProductFromHtml extracts price from JSON-LD offers, AggregateOffer,
 test('pickBestSrcsetUrl avoids oversized zoom masters while keeping target resolution', () => {
   assert.equal(
     pickBestSrcsetUrl(
-      'https://cdn.example.com/400.jpg 400w, https://cdn.example.com/800.jpg 800w, https://cdn.example.com/1600.jpg 1600w, https://cdn.example.com/3200.jpg 3200w, https://cdn.example.com/4800.jpg 4800w'
+      'https://cdn.example.com/400.jpg 400w, https://cdn.example.com/800.jpg 800w, https://cdn.example.com/1600.jpg 1600w, https://cdn.example.com/2048.jpg 2048w, https://cdn.example.com/4096.jpg 4096w'
     ),
-    'https://cdn.example.com/1600.jpg'
+    'https://cdn.example.com/2048.jpg'
   );
 
   assert.equal(
     pickBestSrcsetUrl(
-      'https://cdn.example.com/600.jpg 600w, https://cdn.example.com/1200.jpg 1200w, https://cdn.example.com/1800.jpg 1800w, https://cdn.example.com/3600.jpg 3600w'
+      'https://cdn.example.com/600.jpg 600w, https://cdn.example.com/1200.jpg 1200w, https://cdn.example.com/2400.jpg 2400w, https://cdn.example.com/4800.jpg 4800w'
     ),
-    'https://cdn.example.com/1800.jpg'
+    'https://cdn.example.com/2400.jpg'
   );
 
   assert.equal(

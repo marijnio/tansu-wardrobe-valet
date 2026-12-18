@@ -18,6 +18,7 @@ import type {
   FetchRemoteImageRequest,
   Garment,
   GarmentCareStatus,
+  GarmentPhoto,
   GeocodingResult,
   ImportGarmentFromUrlRequest,
   ImportGarmentFromUrlResponse,
@@ -33,6 +34,7 @@ import type {
   ValetPreference,
   ValetPreferenceDetail,
   ValetPublicConfig,
+  WardrobeImportMode,
   WardrobeImportRequest,
   WardrobeImportResult,
   WeatherSnapshot,
@@ -136,6 +138,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function downloadBinary(
+  path: string,
+  fallbackFilename: string
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(path, { credentials: 'same-origin' });
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try {
+      const errBody = (await res.json()) as {
+        error?: string;
+        message?: string;
+      };
+      msg = errBody.error || errBody.message || msg;
+    } catch {
+      // Ignore parse error
+    }
+    throw new ApiError(msg, res.status);
+  }
+
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const filename = match?.[1] || fallbackFilename;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
 export const api = {
   getAuthStatus: () => request<AuthStatus>('/api/auth/status'),
   login: (password: string) =>
@@ -214,11 +242,21 @@ export const api = {
     );
   },
 
-  createGarment: (input: CreateGarmentInput, imageFile?: File | null) => {
-    if (imageFile) {
+  createGarment: (
+    input: CreateGarmentInput,
+    imageFiles?: File | File[] | null
+  ) => {
+    const files = Array.isArray(imageFiles)
+      ? imageFiles
+      : imageFiles
+      ? [imageFiles]
+      : [];
+    if (files.length > 0) {
       const fd = new FormData();
       fd.set('data', JSON.stringify(input));
-      fd.set('image', imageFile);
+      for (const file of files) {
+        fd.append('images', file);
+      }
       return request<{ garment: Garment }>('/api/garments', {
         method: 'POST',
         body: fd,
@@ -250,6 +288,57 @@ export const api = {
       body: fd,
     });
   },
+
+  addGarmentPhotos: (id: string, files: File[]) => {
+    const fd = new FormData();
+    for (const file of files) {
+      fd.append('images', file);
+    }
+    return request<{ garment: Garment; added_photos: GarmentPhoto[] }>(
+      `/api/garments/${encodeURIComponent(id)}/photos`,
+      {
+        method: 'POST',
+        body: fd,
+      }
+    );
+  },
+
+  reorderGarmentPhotos: (id: string, photoIds: string[]) =>
+    request<{ garment: Garment }>(
+      `/api/garments/${encodeURIComponent(id)}/photos/reorder`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ photo_ids: photoIds }),
+      }
+    ),
+
+  deleteGarmentPhoto: (id: string, photoId: string) =>
+    request<{ garment: Garment }>(
+      `/api/garments/${encodeURIComponent(id)}/photos/${encodeURIComponent(
+        photoId
+      )}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
+  downloadGarmentPhoto: (
+    id: string,
+    photoId: string,
+    format: 'jpg' | 'webp' = 'jpg'
+  ) =>
+    downloadBinary(
+      `/api/garments/${encodeURIComponent(id)}/photos/${encodeURIComponent(
+        photoId
+      )}/download?format=${format}`,
+      `garment-photo.${format}`
+    ),
+
+  downloadAllGarmentPhotos: (id: string, format: 'jpg' | 'webp' = 'jpg') =>
+    downloadBinary(
+      `/api/garments/${encodeURIComponent(id)}/photos/download-all?format=${format}`,
+      'garment-photos.zip'
+    ),
 
   deleteGarment: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/api/garments/${id}`, {
@@ -296,33 +385,11 @@ export const api = {
     includePhotos?: boolean;
   }): Promise<{ blob: Blob; filename: string }> => {
     const includePhotos = options?.includePhotos ?? true;
-    const res = await fetch(
+    const ext = includePhotos ? 'zip' : 'json';
+    return downloadBinary(
       `/api/wardrobe/export?photos=${includePhotos ? 'true' : 'false'}`,
-      {
-        credentials: 'same-origin',
-      }
+      `tansu-wardrobe-backup-${new Date().toISOString().slice(0, 10)}.${ext}`
     );
-    if (!res.ok) {
-      let msg = `Export failed (${res.status})`;
-      try {
-        const errBody = (await res.json()) as {
-          error?: string;
-          message?: string;
-        };
-        msg = errBody.error || errBody.message || msg;
-      } catch {
-        // Ignore parse error
-      }
-      throw new ApiError(msg, res.status);
-    }
-
-    const disposition = res.headers.get('content-disposition') ?? '';
-    const match = /filename="([^"]+)"/.exec(disposition);
-    const filename =
-      match?.[1] ||
-      `tansu-wardrobe-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    const blob = await res.blob();
-    return { blob, filename };
   },
 
   importWardrobe: (body: WardrobeImportRequest) =>
@@ -330,6 +397,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  importWardrobeZip: (file: File, mode: WardrobeImportMode) => {
+    const fd = new FormData();
+    fd.set('mode', mode);
+    fd.set('file', file);
+    return request<WardrobeImportResult>('/api/wardrobe/import', {
+      method: 'POST',
+      body: fd,
+    });
+  },
 
   getDailyPull: (params?: { valetId?: string; occasion?: string }) => {
     const sp = new URLSearchParams();

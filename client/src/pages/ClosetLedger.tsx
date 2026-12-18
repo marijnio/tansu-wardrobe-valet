@@ -33,6 +33,7 @@ import { BulkEditGarmentsModal } from '../components/BulkEditGarmentsModal';
 import { GarmentCard } from '../components/GarmentCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
 import { GarmentListRow } from '../components/GarmentListRow';
+import { GarmentPhotoLightbox } from '../components/GarmentPhotoLightbox';
 import {
   WardrobeBackupModal,
   formatImportSummary,
@@ -103,6 +104,7 @@ export function ClosetLedger() {
   const [modalGarment, setModalGarment] = useState<Garment | null | undefined>(
     undefined
   );
+  const [lightboxGarment, setLightboxGarment] = useState<Garment | null>(null);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
 
@@ -429,6 +431,7 @@ export function ClosetLedger() {
       if (
         chatOpen ||
         modalGarment !== undefined ||
+        lightboxGarment !== null ||
         backupModalOpen ||
         bulkEditOpen ||
         bulkDeleteOpen
@@ -464,6 +467,7 @@ export function ClosetLedger() {
     chatOpen,
     exitSelectionMode,
     handleSelectAllVisible,
+    lightboxGarment,
     modalGarment,
     selectionMode,
   ]);
@@ -645,6 +649,7 @@ export function ClosetLedger() {
               garment={g}
               onChangeCareStatus={handleChangeCareStatus}
               onEdit={(item) => setModalGarment(item)}
+              onOpenPhotos={(item) => setLightboxGarment(item)}
               onAskValet={(item) => openChatWithGarments([item])}
               updatingCareStatus={togglingIds.has(g.id)}
               customCategories={settings?.custom_categories}
@@ -667,6 +672,7 @@ export function ClosetLedger() {
             garment={g}
             onChangeCareStatus={handleChangeCareStatus}
             onEdit={(item) => setModalGarment(item)}
+            onOpenPhotos={(item) => setLightboxGarment(item)}
             onAskValet={(item) => openChatWithGarments([item])}
             updatingCareStatus={togglingIds.has(g.id)}
             customCategories={settings?.custom_categories}
@@ -1019,6 +1025,19 @@ export function ClosetLedger() {
             setModalGarment(undefined);
             void reloadPreservingScroll();
           }}
+        />
+      )}
+
+      {lightboxGarment && (
+        <GarmentPhotoLightbox
+          garment={lightboxGarment}
+          customCategories={settings?.custom_categories}
+          onClose={() => setLightboxGarment(null)}
+          onEdit={(item) => {
+            setLightboxGarment(null);
+            setModalGarment(item);
+          }}
+          onNotify={(msg) => showToast(msg)}
         />
       )}
 

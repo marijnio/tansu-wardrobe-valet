@@ -11,7 +11,7 @@ export const SHARP_SCRAPE_INPUT_OPTIONS = {
 } as const;
 
 export const SHARP_UPLOAD_INPUT_OPTIONS = {
-  limitInputPixels: 50_000_000,
+  limitInputPixels: 64_000_000,
   sequentialRead: true,
   pages: 1,
 } as const;
