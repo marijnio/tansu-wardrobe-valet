@@ -127,6 +127,22 @@ function isRainCode(code: number): boolean {
   return (code >= 51 && code <= 67) || (code >= 80 && code <= 86) || code >= 95;
 }
 
+function isMeaningfulRain(params: {
+  sumMm: number;
+  prob: number;
+  currentMm?: number;
+  code: number;
+}): boolean {
+  if (params.sumMm >= 0.5 || params.prob >= 45 || (params.currentMm ?? 0) >= 0.5) {
+    return true;
+  }
+  // Treat severe weather (snow / thunderstorms) as notable even at lower totals
+  if (params.code >= 71 && isRainCode(params.code) && (params.prob >= 30 || params.sumMm >= 0.2)) {
+    return true;
+  }
+  return false;
+}
+
 export async function searchLocations(
   query: string
 ): Promise<GeocodingResult[]> {
@@ -296,7 +312,7 @@ async function fetchWeatherEntry(params: {
         ...(Number.isFinite(windMax) ? { wind_speed_max: Math.round(windMax) } : {}),
         weather_code: code,
         condition: wmoToCondition(code),
-        is_rainy: isRainCode(code) || prob >= 45 || sumMm >= 0.5,
+        is_rainy: isMeaningfulRain({ sumMm, prob, code }),
       };
     });
 
@@ -363,8 +379,12 @@ async function fetchWeatherEntry(params: {
       wind_speed: windSpeed,
       weather_code: code,
       condition: wmoToCondition(code),
-      is_rainy:
-        isRainCode(code) || precipMm > 0.2 || precipSumMm >= 0.5 || precipProb >= 45,
+      is_rainy: isMeaningfulRain({
+        sumMm: precipSumMm,
+        prob: precipProb,
+        currentMm: precipMm,
+        code,
+      }),
       is_cold: temp <= coldThreshold || tempMin <= coldThreshold - 3,
       is_hot: temp >= hotThreshold,
       is_windy: windSpeed >= windThreshold,

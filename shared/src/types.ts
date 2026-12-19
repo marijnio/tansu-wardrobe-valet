@@ -916,11 +916,11 @@ export function summarizeWeatherWindow(
   }
   flushWindow();
 
-  const hasRain = totalMm >= 0.2 || maxProb >= 40;
+  const hasRain = totalMm >= 0.5 || maxProb >= 45;
   const suggestedExposure: RainExposureLevel =
     peakMm >= 2.0 || totalMm >= 5.0
       ? 'heavy'
-      : totalMm >= 0.3 || maxProb >= 40
+      : totalMm >= 0.5 || maxProb >= 45
       ? 'light'
       : 'avoid';
 
