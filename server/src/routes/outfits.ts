@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   GARMENT_CARE_STATUSES,
   LlmModelModeSchema,
+  filterGarmentsForAi,
   isGarmentWearable,
 } from '@tansu/shared';
 import {
@@ -166,12 +167,30 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     parsed.data.llm_mode
   );
 
+  const {
+    included: aiGarments,
+    excludedCount,
+    excludedCategoriesUsed,
+  } = filterGarmentsForAi(enriched, {
+    excludedCategories: settings.ai_excluded_categories,
+    occasion: parsed.data.occasion,
+    alwaysIncludeIds: parsed.data.focusGarmentId
+      ? new Set([parsed.data.focusGarmentId])
+      : undefined,
+  });
+
+  const excludedSummary =
+    excludedCount > 0
+      ? `${excludedCount} excluded: ${excludedCategoriesUsed.join(', ')}`
+      : undefined;
+
   const pull = await generateDailyPull({
     valetId,
     occasion: parsed.data.occasion,
     weather,
-    garments: enriched,
+    garments: aiGarments,
     focusGarmentId: parsed.data.focusGarmentId,
+    excludedSummary,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   AiRequestTraceSchema,
   CURRENCY_CODES,
+  DEFAULT_AI_EXCLUDED_CATEGORIES,
   GEMINI_NEON_THINKING_LEVELS,
   LLM_MODEL_MODES,
   MAX_GARMENT_PHOTOS,
@@ -82,6 +83,10 @@ function mapSettingsRow(row: Row): AppSettings {
     custom_occasions: safeJsonParse<string[]>(row.custom_occasions, []),
     custom_categories: safeJsonParse<CustomCategory[]>(row.custom_categories, []),
     hidden_categories: safeJsonParse<string[]>(row.hidden_categories, []),
+    ai_excluded_categories: safeJsonParse<string[]>(
+      row.ai_excluded_categories,
+      [...DEFAULT_AI_EXCLUDED_CATEGORIES]
+    ),
     llm_default_mode,
     gemini_neon_thinking_level,
     updated_at: String(row.updated_at),
@@ -253,6 +258,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       custom_occasions = ?,
       custom_categories = ?,
       hidden_categories = ?,
+      ai_excluded_categories = ?,
       llm_default_mode = ?,
       gemini_neon_thinking_level = ?,
       updated_at = ?
@@ -268,6 +274,9 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
     JSON.stringify(next.custom_occasions ?? []),
     JSON.stringify(next.custom_categories ?? []),
     JSON.stringify(next.hidden_categories ?? []),
+    JSON.stringify(
+      next.ai_excluded_categories ?? [...DEFAULT_AI_EXCLUDED_CATEGORIES]
+    ),
     next.llm_default_mode ?? 'default',
     next.gemini_neon_thinking_level ?? 'medium',
     now

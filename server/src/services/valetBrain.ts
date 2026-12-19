@@ -155,6 +155,7 @@ export async function generateDailyPull(params: {
   weather: WeatherSnapshot;
   garments: Garment[];
   focusGarmentId?: string;
+  excludedSummary?: string;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   fetchImpl?: typeof fetch;
@@ -257,7 +258,9 @@ ${focusNote}`
     {
       key: 'inventory',
       label: 'Wearable closet inventory',
-      summary: `${availableGarments.length} wearable items (text metadata, no photos)`,
+      summary: `${availableGarments.length} wearable items (text metadata, no photos${
+        params.excludedSummary ? `; ${params.excludedSummary}` : ''
+      })`,
       char_count: JSON.stringify(inventorySummary).length,
     },
     {
@@ -369,6 +372,7 @@ export async function generatePackingPlan(params: {
   days: number;
   occasion: string;
   garments: Garment[];
+  excludedSummary?: string;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   fetchImpl?: typeof fetch;
@@ -479,7 +483,9 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
           {
             key: 'inventory',
             label: 'Wearable closet inventory',
-            summary: `${availableGarments.length} wearable items (text metadata, no photos)`,
+            summary: `${availableGarments.length} wearable items (text metadata, no photos${
+              params.excludedSummary ? `; ${params.excludedSummary}` : ''
+            })`,
             char_count: JSON.stringify(inventorySummary).length,
           },
         ],
@@ -516,6 +522,7 @@ export async function analyzePurchase(params: {
   valetId: string;
   candidate: PurchaseCheckRequest;
   garments: Garment[];
+  excludedSummary?: string;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   fetchImpl?: typeof fetch;
@@ -678,7 +685,9 @@ Rules:
           {
             key: 'inventory',
             label: 'Closet inventory',
-            summary: `${params.garments.length} items (text metadata, no closet photos)`,
+            summary: `${params.garments.length} items (text metadata, no closet photos${
+              params.excludedSummary ? `; ${params.excludedSummary}` : ''
+            })`,
             char_count: JSON.stringify(inventorySummary).length,
           },
         ],
@@ -749,6 +758,7 @@ export async function generateChatReply(params: {
   focusGarmentIds?: string[];
   linkedProducts?: ChatLinkedProduct[];
   includePhotos?: boolean;
+  excludedSummary?: string;
   totalTimeoutMs?: number;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
@@ -1256,7 +1266,7 @@ ${JSON.stringify(compactInventory)}`
       label: 'Closet inventory',
       summary: `${params.garments.length} items (${
         params.garments.length > 20 ? 'compact text' : 'text metadata'
-      })`,
+      }${params.excludedSummary ? `; ${params.excludedSummary}` : ''})`,
       char_count: compactInventory.length,
     },
     {

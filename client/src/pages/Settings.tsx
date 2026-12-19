@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   CURRENCY_OPTIONS,
+  DEFAULT_AI_EXCLUDED_CATEGORIES,
   DEFAULT_GARMENT_CATEGORIES,
   GEMINI_NEON_MODEL_ID,
   GEMINI_NEON_THINKING_LEVELS,
@@ -242,6 +243,14 @@ export function Settings() {
     [settings?.hidden_categories]
   );
 
+  const aiExcludedCategoriesSet = useMemo(
+    () =>
+      new Set(
+        settings?.ai_excluded_categories ?? DEFAULT_AI_EXCLUDED_CATEGORIES
+      ),
+    [settings?.ai_excluded_categories]
+  );
+
   const customCategories = useMemo(
     () => settings?.custom_categories ?? [],
     [settings?.custom_categories]
@@ -251,6 +260,29 @@ export function Settings() {
     () => getActiveCategories(settings),
     [settings]
   );
+
+  const handleToggleAiExcludedCategory = async (categoryId: string) => {
+    if (!settings || savingCategories) return;
+    const isExcluded = aiExcludedCategoriesSet.has(categoryId);
+    const current =
+      settings.ai_excluded_categories ?? [...DEFAULT_AI_EXCLUDED_CATEGORIES];
+    const next = isExcluded
+      ? current.filter((id) => id !== categoryId)
+      : [...current, categoryId];
+
+    setSavingCategories(true);
+    try {
+      await updateAppSettings({ ai_excluded_categories: next });
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Failed to update AI excluded categories'
+      );
+    } finally {
+      setSavingCategories(false);
+    }
+  };
 
   const handleToggleBuiltInCategory = async (categoryId: string) => {
     if (!settings || savingCategories) return;
@@ -894,6 +926,54 @@ export function Settings() {
               })}
             </div>
           )}
+        </div>
+
+        {/* AI-excluded categories */}
+        <div className="pt-3 border-t border-[var(--border)] space-y-2">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-muted m-0">
+              Excluded from AI analyses by default (click to toggle)
+            </p>
+            <p className="text-[11px] text-muted m-0 leading-relaxed">
+              Excluded categories stay in your closet and are still auto-included when relevant — sporty occasions (like Gym / Errands), matching Purchase Checks, or pieces you attach in Chat.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {activeCategoryOptions.map((cat) => {
+              const isExcluded = aiExcludedCategoriesSet.has(cat.id);
+              const count = categoryCounts.get(cat.id) ?? 0;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  disabled={savingCategories}
+                  onClick={() => void handleToggleAiExcludedCategory(cat.id)}
+                  aria-pressed={isExcluded}
+                  title={
+                    isExcluded
+                      ? `Include ${cat.label} in everyday AI analyses`
+                      : `Exclude ${cat.label} from everyday AI analyses by default`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors border ${
+                    isExcluded
+                      ? 'bg-[var(--bg)] border-[var(--border)] text-muted'
+                      : 'bg-white border-[var(--border-strong)] text-[var(--ink)] hover:bg-[var(--surface)]'
+                  }`}
+                >
+                  {isExcluded ? <EyeOff size={12} /> : <Sparkles size={12} />}
+                  <span>{cat.label}</span>
+                  <span className="text-[10px] opacity-70">
+                    {isExcluded ? 'Excluded' : 'Included'}
+                  </span>
+                  {count > 0 && (
+                    <span className="text-[11px] opacity-60 tabular-nums">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

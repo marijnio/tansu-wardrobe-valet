@@ -208,6 +208,78 @@ export function isGarmentWearable(
   return !garment.archived && garment.care_status !== 'in_laundry';
 }
 
+export const DEFAULT_AI_EXCLUDED_CATEGORIES = [
+  'activewear',
+  'underwear',
+] as const;
+
+const ACTIVE_OCCASION_REGEX =
+  /\b(gym|workout|sport|sports|run|running|jog|jogging|training|hike|hiking|cycling|bike|biking|yoga|pilates|climb|climbing|tennis|padel|swim|swimming|active|activewear|fitness|exercise)\b/i;
+
+export function isActiveOccasion(occasion: string | null | undefined): boolean {
+  if (!occasion) return false;
+  return ACTIVE_OCCASION_REGEX.test(occasion);
+}
+
+export function filterGarmentsForAi<
+  T extends Pick<Garment, 'id' | 'category'>,
+>(
+  garments: readonly T[],
+  options: {
+    excludedCategories?: readonly string[];
+    includeExcluded?: boolean;
+    occasion?: string;
+    alwaysIncludeIds?: ReadonlySet<string>;
+    matchCategory?: string;
+  } = {}
+): { included: T[]; excludedCount: number; excludedCategoriesUsed: string[] } {
+  const excluded = new Set(
+    (options.excludedCategories ?? []).map((c) => normalizeGarmentCategory(c))
+  );
+  if (excluded.size === 0 || options.includeExcluded) {
+    return {
+      included: [...garments],
+      excludedCount: 0,
+      excludedCategoriesUsed: [],
+    };
+  }
+
+  const allowActivewear = isActiveOccasion(options.occasion);
+  const normalizedMatchCategory = options.matchCategory
+    ? normalizeGarmentCategory(options.matchCategory)
+    : null;
+
+  const included: T[] = [];
+  const hitCategories = new Set<string>();
+  let excludedCount = 0;
+
+  for (const g of garments) {
+    const normCat = normalizeGarmentCategory(g.category);
+    const isFocused = options.alwaysIncludeIds?.has(g.id) ?? false;
+    const isActiveMatch = allowActivewear && normCat === 'activewear';
+    const isPurchaseMatch =
+      normalizedMatchCategory !== null && normCat === normalizedMatchCategory;
+
+    if (
+      isFocused ||
+      isActiveMatch ||
+      isPurchaseMatch ||
+      !excluded.has(normCat)
+    ) {
+      included.push(g);
+    } else {
+      excludedCount += 1;
+      hitCategories.add(normCat);
+    }
+  }
+
+  return {
+    included,
+    excludedCount,
+    excludedCategoriesUsed: Array.from(hitCategories),
+  };
+}
+
 export function normalizeCareStatus(
   careStatus?: string | null,
   legacyLaundryStatus?: string | null
@@ -670,6 +742,10 @@ export const AppSettingsSchema = z.object({
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
   custom_categories: z.array(CustomCategorySchema).max(24).default([]),
   hidden_categories: z.array(z.string().trim().min(1).max(60)).max(24).default([]),
+  ai_excluded_categories: z
+    .array(z.string().trim().min(1).max(60))
+    .max(24)
+    .default([...DEFAULT_AI_EXCLUDED_CATEGORIES]),
   llm_default_mode: LlmModelModeSchema.default('default'),
   gemini_neon_thinking_level: GeminiNeonThinkingLevelSchema.default('medium'),
   llm_configured: z.boolean().optional(),
@@ -694,6 +770,10 @@ export const UpdateSettingsSchema = z.object({
   custom_occasions: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
   custom_categories: z.array(CustomCategorySchema).max(24).optional(),
   hidden_categories: z.array(z.string().trim().min(1).max(60)).max(24).optional(),
+  ai_excluded_categories: z
+    .array(z.string().trim().min(1).max(60))
+    .max(24)
+    .optional(),
   llm_default_mode: LlmModelModeSchema.optional(),
   gemini_neon_thinking_level: GeminiNeonThinkingLevelSchema.optional(),
 });

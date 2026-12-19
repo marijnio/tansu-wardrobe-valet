@@ -9,6 +9,7 @@ import {
   SendChatMessageRequestSchema,
   UpdateChatSessionSchema,
   extractUrlsFromText,
+  filterGarmentsForAi,
   type ChatLinkedProduct,
   type ChatMessage,
   type ChatProgressEvent,
@@ -380,17 +381,35 @@ async function runChatTurn(params: {
     unit: settings.temp_unit,
   });
 
+  const alwaysIncludeIds = new Set<string>([
+    ...effectiveAttachedIds,
+    ...nextFocusIds,
+  ]);
+  const {
+    included: aiGarments,
+    excludedCount,
+    excludedCategoriesUsed,
+  } = filterGarmentsForAi(garments, {
+    excludedCategories: settings.ai_excluded_categories,
+    alwaysIncludeIds,
+  });
+  const excludedSummary =
+    excludedCount > 0
+      ? `${excludedCount} excluded: ${excludedCategoriesUsed.join(', ')}`
+      : undefined;
+
   const reply = await generateChatReply({
     valetId,
     history,
     userMessage: effectiveContent,
-    garments,
+    garments: aiGarments,
     weather,
     needsTitle: shouldAutoTitle,
     attachedGarmentIds: effectiveAttachedIds,
     focusGarmentIds: nextFocusIds,
     linkedProducts,
     includePhotos: payload.include_photos,
+    excludedSummary,
     totalTimeoutMs: params.totalTimeoutMs,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,
@@ -608,6 +627,18 @@ valetChatRoutes.post('/valet/packing', async (c) => {
   });
 
   const garments = enrichGarmentsWithCare(listGarments());
+  const {
+    included: aiGarments,
+    excludedCount,
+    excludedCategoriesUsed,
+  } = filterGarmentsForAi(garments, {
+    excludedCategories: settings.ai_excluded_categories,
+    occasion: parsed.data.occasion,
+  });
+  const excludedSummary =
+    excludedCount > 0
+      ? `${excludedCount} excluded: ${excludedCategoriesUsed.join(', ')}`
+      : undefined;
   const effectiveLlmMode = resolveEffectiveLlmMode(
     settings,
     parsed.data.llm_mode
@@ -618,7 +649,8 @@ valetChatRoutes.post('/valet/packing', async (c) => {
     weather,
     days: parsed.data.days,
     occasion: parsed.data.occasion,
-    garments,
+    garments: aiGarments,
+    excludedSummary,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });
@@ -643,6 +675,18 @@ valetChatRoutes.post('/valet/purchase-check', async (c) => {
       : settings.primary_valet_id ?? getDefaultValetId();
 
   const garments = enrichGarmentsWithCare(listGarments());
+  const {
+    included: aiGarments,
+    excludedCount,
+    excludedCategoriesUsed,
+  } = filterGarmentsForAi(garments, {
+    excludedCategories: settings.ai_excluded_categories,
+    matchCategory: parsed.data.category,
+  });
+  const excludedSummary =
+    excludedCount > 0
+      ? `${excludedCount} excluded: ${excludedCategoriesUsed.join(', ')}`
+      : undefined;
   const effectiveLlmMode = resolveEffectiveLlmMode(
     settings,
     parsed.data.llm_mode
@@ -650,7 +694,8 @@ valetChatRoutes.post('/valet/purchase-check', async (c) => {
   const result = await analyzePurchase({
     valetId,
     candidate: parsed.data,
-    garments,
+    garments: aiGarments,
+    excludedSummary,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });

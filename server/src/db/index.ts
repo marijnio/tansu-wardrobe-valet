@@ -135,6 +135,11 @@ export function runMigrations(db: DatabaseSync): void {
       "ALTER TABLE settings ADD COLUMN hidden_categories TEXT NOT NULL DEFAULT '[]';"
     );
   }
+  if (!settingsCols.some((c) => c.name === 'ai_excluded_categories')) {
+    db.exec(
+      'ALTER TABLE settings ADD COLUMN ai_excluded_categories TEXT NOT NULL DEFAULT \'["activewear","underwear"]\';'
+    );
+  }
   if (!settingsCols.some((c) => c.name === 'currency')) {
     db.exec(
       "ALTER TABLE settings ADD COLUMN currency TEXT NOT NULL DEFAULT 'EUR';"

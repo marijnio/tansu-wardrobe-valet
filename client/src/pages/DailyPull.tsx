@@ -11,7 +11,12 @@ import {
   Bookmark,
   X,
 } from 'lucide-react';
-import type { DailyPullResponse, LlmModelMode } from '@tansu/shared';
+import {
+  DEFAULT_AI_EXCLUDED_CATEGORIES,
+  isActiveOccasion,
+  type DailyPullResponse,
+  type LlmModelMode,
+} from '@tansu/shared';
 import { api } from '../api/client';
 import { AiRequestInspector } from '../components/AiRequestInspector';
 import { DailyPullCard } from '../components/DailyPullCard';
@@ -233,6 +238,16 @@ export function DailyPull() {
       ? `${occasion} · ${pull.llm_model} (cached)`
       : `${occasion} · AI (cached)`
     : `${occasion} · Local`;
+
+  const excludedCats =
+    settings?.ai_excluded_categories ?? [...DEFAULT_AI_EXCLUDED_CATEGORIES];
+  const effectiveExcludedCats = isActiveOccasion(occasion)
+    ? excludedCats.filter((c) => c !== 'activewear')
+    : excludedCats;
+  const aiExclusionNote =
+    effectiveExcludedCats.length > 0
+      ? ` (excl. ${effectiveExcludedCats.join(', ')})`
+      : '';
 
   return (
     <div className="space-y-6">
@@ -483,7 +498,7 @@ export function DailyPull() {
             {canGenerateWithSelectedModel && (
               <p className="text-[11px] text-muted m-0 pt-1">
                 Will send: {pull?.available_count ?? 'wearable'} wearable items
-                (text) · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
+                (text){aiExclusionNote} · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
               </p>
             )}
           </div>
@@ -537,7 +552,7 @@ export function DailyPull() {
             </p>
             {canGenerateWithSelectedModel && (
               <p className="text-[11px] text-muted m-0 pt-1">
-                Will send: {pull.available_count} wearable items (text) ·{' '}
+                Will send: {pull.available_count} wearable items (text){aiExclusionNote} ·{' '}
                 {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
               </p>
             )}
@@ -585,7 +600,7 @@ export function DailyPull() {
                 {canGenerateWithSelectedModel && (
                   <p className="text-[11px] text-muted m-0">
                     Will send: {pull.available_count ?? 'wearable'} wearable items
-                    (text) · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
+                    (text){aiExclusionNote} · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
                   </p>
                 )}
                 <LlmModelToggle

@@ -30,9 +30,11 @@ import {
   GARMENT_SILHOUETTES,
   MAX_CHAT_ATTACHED_GARMENTS,
   MAX_CHAT_PRODUCT_URLS,
+  DEFAULT_AI_EXCLUDED_CATEGORIES,
   buildContextualChatPrompts,
   extractUrlsFromText,
   getActiveCategories,
+  isActiveOccasion,
   type BackupImage,
   type ChatLinkedProduct,
   type ChatMessage,
@@ -2429,8 +2431,14 @@ export function ChatDrawer() {
                   ).length;
                 }
                 const urlCount = activeComposerUrls.length;
+                const excludedCats =
+                  settings?.ai_excluded_categories ?? [
+                    ...DEFAULT_AI_EXCLUDED_CATEGORIES,
+                  ];
                 const parts: string[] = [
-                  'Closet (text)',
+                  excludedCats.length > 0
+                    ? `Closet (text, excl. ${excludedCats.join(', ')})`
+                    : 'Closet (text)',
                   'weather',
                   ...(focusPhotoCount > 0
                     ? [
@@ -2907,7 +2915,20 @@ export function ChatDrawer() {
                 {packingBusy ? activeValet.microcopy.loading : 'Build capsule list'}
               </button>
               <p className="text-[11px] text-muted text-center m-0">
-                Will send: wearable closet items (text) · destination forecast · no photos
+                {(() => {
+                  const excluded =
+                    settings?.ai_excluded_categories ?? [
+                      ...DEFAULT_AI_EXCLUDED_CATEGORIES,
+                    ];
+                  const effective = isActiveOccasion(tripOccasion)
+                    ? excluded.filter((c) => c !== 'activewear')
+                    : excluded;
+                  const note =
+                    effective.length > 0
+                      ? ` (excl. ${effective.join(', ')})`
+                      : '';
+                  return `Will send: wearable closet items (text)${note} · destination forecast · no photos`;
+                })()}
               </p>
             </form>
 
@@ -3270,7 +3291,18 @@ export function ChatDrawer() {
                   : 'Check against my closet'}
               </button>
               <p className="text-[11px] text-muted text-center m-0">
-                Will send: item details{purchaseImage ? ' + 1 product photo' : ''} · full closet (text, no closet photos)
+                {(() => {
+                  const excluded =
+                    settings?.ai_excluded_categories ?? [
+                      ...DEFAULT_AI_EXCLUDED_CATEGORIES,
+                    ];
+                  const effective = excluded.filter((c) => c !== itemCategory);
+                  const note =
+                    effective.length > 0
+                      ? `, excl. ${effective.join(', ')}`
+                      : '';
+                  return `Will send: item details${purchaseImage ? ' + 1 product photo' : ''} · closet (text${note}, no closet photos)`;
+                })()}
               </p>
             </form>
 
