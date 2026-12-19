@@ -9,6 +9,7 @@ import {
   Sparkles,
   Droplets,
   Bookmark,
+  Eye,
   X,
 } from 'lucide-react';
 import type { DailyPullResponse, LlmModelMode } from '@tansu/shared';
@@ -52,6 +53,7 @@ export function DailyPull() {
   const [generating, setGenerating] = useState(false);
   const [confirmingRefresh, setConfirmingRefresh] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [visualCheck, setVisualCheck] = useState(false);
   const [pullLlmMode, setPullLlmMode] = useState<LlmModelMode>(
     settings?.llm_default_mode ?? 'default'
   );
@@ -105,6 +107,7 @@ export function DailyPull() {
         valetId: activeValet.id,
         occasion,
         focusGarmentId,
+        visual_check: visualCheck,
         llm_mode: pullLlmMode,
       });
       setPull(res);
@@ -223,14 +226,15 @@ export function DailyPull() {
       pull.recommendations.length > 0
   );
 
+  const visualSuffix = pull?.visual_check_used ? ' · Visual check' : '';
   const panelTag = focusGarmentId
     ? `${occasion} · Confirm piece`
     : pull?.needs_generation
     ? `${occasion} · Ready`
     : pull?.source === 'llm'
     ? pull?.llm_model
-      ? `${occasion} · ${pull.llm_model} (cached)`
-      : `${occasion} · AI (cached)`
+      ? `${occasion} · ${pull.llm_model}${visualSuffix} (cached)`
+      : `${occasion} · AI${visualSuffix} (cached)`
     : `${occasion} · Local`;
 
   return (
@@ -475,7 +479,7 @@ export function DailyPull() {
                 : 'Configure an LLM provider and API key in .env to generate outfits.'}
             </p>
           </div>
-          <div className="flex justify-center">
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <LlmModelToggle
               value={pullLlmMode}
               onChange={setPullLlmMode}
@@ -483,6 +487,17 @@ export function DailyPull() {
               size="sm"
               showThinkingHint
             />
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-[var(--ink)] cursor-pointer select-none px-2.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)]">
+              <input
+                type="checkbox"
+                checked={visualCheck}
+                disabled={generating}
+                onChange={(e) => setVisualCheck(e.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              <Eye size={13} />
+              <span>Visual check (step 2)</span>
+            </label>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -524,7 +539,7 @@ export function DailyPull() {
                 : `Configure an LLM provider and API key in .env to generate ${occasion} outfits.`}
             </p>
           </div>
-          <div className="flex justify-center">
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <LlmModelToggle
               value={pullLlmMode}
               onChange={setPullLlmMode}
@@ -532,6 +547,17 @@ export function DailyPull() {
               size="sm"
               showThinkingHint
             />
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-[var(--ink)] cursor-pointer select-none px-2.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)]">
+              <input
+                type="checkbox"
+                checked={visualCheck}
+                disabled={generating}
+                onChange={(e) => setVisualCheck(e.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              <Eye size={13} />
+              <span>Visual check (step 2)</span>
+            </label>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -564,13 +590,26 @@ export function DailyPull() {
                     'Configure an LLM key in .env to refresh with AI.'
                   )}
                 </p>
-                <LlmModelToggle
-                  value={pullLlmMode}
-                  onChange={setPullLlmMode}
-                  disabled={generating}
-                  size="sm"
-                  showThinkingHint
-                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <LlmModelToggle
+                    value={pullLlmMode}
+                    onChange={setPullLlmMode}
+                    disabled={generating}
+                    size="sm"
+                    showThinkingHint
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-[var(--ink)] cursor-pointer select-none px-2.5 py-1 rounded-full border border-[var(--border)] bg-white">
+                    <input
+                      type="checkbox"
+                      checked={visualCheck}
+                      disabled={generating}
+                      onChange={(e) => setVisualCheck(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <Eye size={13} />
+                    <span>Visual check (step 2)</span>
+                  </label>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button

@@ -592,6 +592,8 @@ export const DailyPullResponseSchema = z.object({
   total_count: z.number().int().nonnegative().optional(),
   cached_occasions: z.array(z.string()).optional(),
   llm_model: z.string().nullable().optional(),
+  visual_check_used: z.boolean().optional(),
+  visual_check_image_count: z.number().int().nonnegative().optional(),
 });
 export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
 
@@ -877,6 +879,7 @@ export const SendChatMessageRequestSchema = z.object({
     .optional(),
   ignored_urls: z.array(z.string().trim().min(1).max(2000)).max(10).optional(),
   include_photos: z.boolean().optional(),
+  visual_check: z.boolean().optional(),
   reuse_user_message_id: z.string().trim().min(1).max(120).optional(),
 });
 export type SendChatMessageRequest = z.infer<
@@ -906,6 +909,7 @@ export type ChatProgressStage =
   | 'weather'
   | 'images'
   | 'llm'
+  | 'visual_check'
   | 'retry'
   | 'fallback';
 
@@ -924,6 +928,8 @@ export interface ChatReplyMeta {
   fell_back_to_text: boolean;
   inventory_count: number;
   linked_product_count?: number;
+  visual_check_used?: boolean;
+  visual_check_image_count?: number;
 }
 
 export interface ChatStreamDonePayload {
