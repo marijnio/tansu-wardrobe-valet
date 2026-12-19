@@ -88,6 +88,7 @@ function mapSettingsRow(row: Row): AppSettings {
       [...DEFAULT_AI_EXCLUDED_CATEGORIES]
     ),
     llm_default_mode,
+    llm_default_model: (row.llm_default_model as string | null) ?? null,
     gemini_neon_thinking_level,
     updated_at: String(row.updated_at),
   };
@@ -260,6 +261,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       hidden_categories = ?,
       ai_excluded_categories = ?,
       llm_default_mode = ?,
+      llm_default_model = ?,
       gemini_neon_thinking_level = ?,
       updated_at = ?
     WHERE id = 1`
@@ -278,6 +280,7 @@ export function updateSettings(patch: UpdateSettingsInput): AppSettings {
       next.ai_excluded_categories ?? [...DEFAULT_AI_EXCLUDED_CATEGORIES]
     ),
     next.llm_default_mode ?? 'default',
+    next.llm_default_model ?? null,
     next.gemini_neon_thinking_level ?? 'medium',
     now
   );

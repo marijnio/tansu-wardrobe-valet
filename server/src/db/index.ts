@@ -35,6 +35,7 @@ export function runMigrations(db: DatabaseSync): void {
       currency TEXT NOT NULL DEFAULT 'EUR',
       onboarding_completed INTEGER NOT NULL DEFAULT 0,
       llm_default_mode TEXT NOT NULL DEFAULT 'default',
+      llm_default_model TEXT,
       gemini_neon_thinking_level TEXT NOT NULL DEFAULT 'medium',
       updated_at TEXT NOT NULL
     );
@@ -149,6 +150,9 @@ export function runMigrations(db: DatabaseSync): void {
     db.exec(
       "ALTER TABLE settings ADD COLUMN llm_default_mode TEXT NOT NULL DEFAULT 'default';"
     );
+  }
+  if (!settingsCols.some((c) => c.name === 'llm_default_model')) {
+    db.exec('ALTER TABLE settings ADD COLUMN llm_default_model TEXT;');
   }
   if (!settingsCols.some((c) => c.name === 'gemini_neon_thinking_level')) {
     db.exec(

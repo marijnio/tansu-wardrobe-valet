@@ -7,6 +7,7 @@ import {
   GEMINI_THINKING_MIN_MAX_TOKENS,
   LlmError,
   callLlmChat,
+  getAvailableLlmModelOptions,
   resolveGeminiRequestOptions,
 } from '../llm.js';
 
@@ -17,6 +18,7 @@ async function withLlmConfig(
       | 'llmProvider'
       | 'llmApiKey'
       | 'llmModel'
+      | 'llmModels'
       | 'llmBaseUrl'
       | 'geminiApiKey'
       | 'geminiBaseUrl'
@@ -28,6 +30,7 @@ async function withLlmConfig(
     llmProvider: config.llmProvider,
     llmApiKey: config.llmApiKey,
     llmModel: config.llmModel,
+    llmModels: config.llmModels,
     llmBaseUrl: config.llmBaseUrl,
     geminiApiKey: config.geminiApiKey,
     geminiBaseUrl: config.geminiBaseUrl,
@@ -570,4 +573,108 @@ test('callLlmChat rejects gemini_neon with 503 LlmError when no Gemini key is co
     }
   );
 });
+
+test('getAvailableLlmModelOptions returns Gemini 4 Helium default, Neon, and custom LLM_MODELS without duplicates', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'gemini',
+      llmApiKey: 'gemini-key',
+      llmModel: '',
+      llmModels: ['gemini-2.5-flash', 'gemini-4-helium'],
+      llmBaseUrl: '',
+      geminiApiKey: '',
+      geminiBaseUrl: '',
+    },
+    async () => {
+      const options = getAvailableLlmModelOptions();
+      assert.deepEqual(
+        options.map((o) => ({
+          id: o.id,
+          label: o.label,
+          provider: o.provider,
+          mode: o.mode,
+          supports_thinking: o.supports_thinking,
+          is_env_default: Boolean(o.is_env_default),
+          available: o.available,
+        })),
+        [
+          {
+            id: 'gemini-4-helium',
+            label: 'Gemini 4 Helium',
+            provider: 'gemini',
+            mode: 'default',
+            supports_thinking: true,
+            is_env_default: true,
+            available: true,
+          },
+          {
+            id: 'gemini-4-neon',
+            label: 'Gemini 4 Neon',
+            provider: 'gemini',
+            mode: 'gemini_neon',
+            supports_thinking: true,
+            is_env_default: false,
+            available: true,
+          },
+          {
+            id: 'gemini-2.5-flash',
+            label: 'Gemini 2.5 Flash',
+            provider: 'gemini',
+            mode: 'default',
+            supports_thinking: false,
+            is_env_default: false,
+            available: true,
+          },
+        ]
+      );
+    }
+  );
+});
+
+test('callLlmChat routes explicit llmModel override to Gemini endpoint when selecting a Gemini model from an OpenAI primary config', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'openai',
+      llmApiKey: 'sk-openai',
+      llmModel: 'gpt-4o-mini',
+      llmModels: [],
+      llmBaseUrl: 'https://openai.example.invalid/v1',
+      geminiApiKey: 'gem-key',
+      geminiBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+    },
+    async () => {
+      let seenUrl = '';
+      let seenAuth = '';
+      let seenBody: Record<string, unknown> = {};
+      const fetchMock: typeof fetch = async (input, init) => {
+        seenUrl = String(input);
+        seenAuth = String(
+          (init?.headers as Record<string, string>)?.authorization ?? ''
+        );
+        seenBody = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        return makeJsonResponse({
+          choices: [{ finish_reason: 'stop', message: { content: 'ok' } }],
+        });
+      };
+
+      const res = await callLlmChat({
+        systemPrompt: 'Sys',
+        messages: [{ role: 'user', content: 'Hi' }],
+        llmModel: 'gemini-4-helium',
+        maxRetries: 0,
+        fetchImpl: fetchMock,
+      });
+
+      assert.equal(res, 'ok');
+      assert.equal(seenUrl, 'https://gemini.example.invalid/v1beta/openai/chat/completions');
+      assert.equal(seenAuth, 'Bearer gem-key');
+      assert.equal(seenBody.model, 'gemini-4-helium');
+      assert.equal('temperature' in seenBody, false);
+    }
+  );
+});
+
 

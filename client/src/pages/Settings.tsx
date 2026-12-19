@@ -29,11 +29,16 @@ import {
   type GeminiNeonThinkingLevel,
   type GeocodingResult,
   type LlmModelMode,
+  type LlmModelOption,
   type TempUnit,
   type ValetPublicConfig,
 } from '@tansu/shared';
 import { api } from '../api/client';
-import { isEnvModelAlreadyNeon } from '../components/LlmModelToggle';
+import {
+  getAvailableModelOptions,
+  isEnvModelAlreadyNeon,
+  isGeminiNeonModelName,
+} from '../components/LlmModelToggle';
 import { ValetDirectionModal } from '../components/ValetDirectionModal';
 import { ValetPortrait } from '../components/ValetPortrait';
 import {
@@ -74,9 +79,7 @@ export function Settings() {
     model?: string;
     message: string;
   } | null>(null);
-  const [testingLlmMode, setTestingLlmMode] = useState<
-    'active' | LlmModelMode | null
-  >(null);
+  const [testingLlmMode, setTestingLlmMode] = useState<string | null>(null);
   const [savingLlmPrefs, setSavingLlmPrefs] = useState(false);
 
   // Wardrobe categories state
@@ -153,10 +156,10 @@ export function Settings() {
     showToast('Settings saved.');
   };
 
-  const handleTestLlm = async (mode?: LlmModelMode) => {
-    setTestingLlmMode(mode ?? 'active');
+  const handleTestLlm = async (mode?: LlmModelMode, modelId?: string) => {
+    setTestingLlmMode(modelId ?? mode ?? 'active');
     try {
-      const res = await api.testLlm(mode);
+      const res = await api.testLlm(mode, modelId);
       setLlmTestResult({
         ok: res.ok,
         model: res.model,
@@ -172,18 +175,18 @@ export function Settings() {
     }
   };
 
-  const handleChangeDefaultLlmMode = async (nextMode: LlmModelMode) => {
-    if (savingLlmPrefs || settings?.llm_default_mode === nextMode) return;
+  const handleChangeDefaultLlmModel = async (option: LlmModelOption) => {
+    const currentModel = settings?.llm_default_model || settings?.llm_model;
+    if (savingLlmPrefs || currentModel?.toLowerCase() === option.id.toLowerCase()) {
+      return;
+    }
     setSavingLlmPrefs(true);
     try {
-      await updateAppSettings({ llm_default_mode: nextMode });
-      showToast(
-        nextMode === 'gemini_neon'
-          ? `Default AI model set to Gemini 4 Neon (${GEMINI_NEON_MODEL_ID}).`
-          : `Default AI model set to ${
-              settings?.llm_env_model || 'environment default'
-            }.`
-      );
+      await updateAppSettings({
+        llm_default_model: option.id,
+        llm_default_mode: option.mode,
+      });
+      showToast(`Default AI model set to ${option.label} (${option.id}).`);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to update default AI model'
@@ -985,9 +988,15 @@ export function Settings() {
           </h2>
           {(() => {
             const envAlreadyNeon = isEnvModelAlreadyNeon(settings);
-            const neonSelected =
-              envAlreadyNeon || settings.llm_default_mode === 'gemini_neon';
-            const neonEnabled = settings.gemini_neon_available || envAlreadyNeon;
+            const modelOptions = getAvailableModelOptions(settings);
+            const activeModelId =
+              settings.llm_default_model || settings.llm_model || '';
+            const activeIsNeon =
+              envAlreadyNeon || isGeminiNeonModelName(activeModelId);
+            const hasThinkingModel =
+              envAlreadyNeon ||
+              modelOptions.some((opt) => opt.supports_thinking) ||
+              settings.gemini_neon_available;
             const envSummary = settings.llm_env_configured
               ? `${settings.llm_env_model || settings.llm_model} (${settings.llm_env_provider || settings.llm_provider})`
               : settings.gemini_neon_available
@@ -998,6 +1007,9 @@ export function Settings() {
               medium: 'Medium',
               high: 'High',
             };
+            const alternateOption = modelOptions.find(
+              (opt) => opt.id.toLowerCase() !== activeModelId.toLowerCase()
+            );
 
             return (
               <>
@@ -1007,27 +1019,25 @@ export function Settings() {
                     <strong>{settings.llm_model}</strong>{' '}
                     <span className="text-muted">({settings.llm_provider})</span>
                   </p>
-                  {!envAlreadyNeon && (
-                    <p className="m-0">
-                      <span className="text-muted">Environment (.env):</span>{' '}
-                      <strong>{envSummary}</strong>
-                    </p>
-                  )}
+                  <p className="m-0">
+                    <span className="text-muted">Environment (.env):</span>{' '}
+                    <strong>{envSummary}</strong>
+                  </p>
                   <p className="m-0">
                     <span className="text-muted">Mode:</span>{' '}
                     <strong>
                       {settings.llm_configured
-                        ? neonSelected
+                        ? activeIsNeon
                           ? `Live LLM · Gemini 4 Neon (${settings.gemini_neon_thinking_level} thinking)`
                           : 'Live LLM connected'
                         : settings.gemini_neon_available
-                        ? 'Local fallback by default (Gemini 4 Neon ready per request)'
+                        ? 'Local fallback by default (Gemini ready per request)'
                         : 'Local rule fallback (no API key set)'}
                     </strong>
                   </p>
                 </div>
 
-                {/* Default model mode */}
+                {/* Default model selector */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[var(--ink)]">
@@ -1037,62 +1047,59 @@ export function Settings() {
                       Overrideable per chat & request
                     </span>
                   </div>
-                  {envAlreadyNeon ? (
-                    <p className="text-xs text-muted m-0 p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)]">
-                      <strong className="text-[var(--ink)]">.env</strong> already targets{' '}
-                      <code>{GEMINI_NEON_MODEL_ID}</code>, so all requests use Gemini 4 Neon by
-                      default.
-                    </p>
-                  ) : (
+                  {modelOptions.length > 0 ? (
                     <div
-                      className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg)] border border-[var(--border)]"
+                      className={`grid gap-1.5 p-1 rounded-xl bg-[var(--bg)] border border-[var(--border)] ${
+                        modelOptions.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                      }`}
                       role="group"
                       aria-label="Default AI model"
                     >
-                      <button
-                        type="button"
-                        disabled={savingLlmPrefs}
-                        onClick={() => void handleChangeDefaultLlmMode('default')}
-                        aria-pressed={settings.llm_default_mode === 'default'}
-                        className={`px-3 py-2 rounded-lg text-xs text-left transition-colors cursor-pointer border-0 ${
-                          settings.llm_default_mode === 'default'
-                            ? 'bg-white text-[var(--ink)] font-semibold shadow-sm'
-                            : 'bg-transparent text-muted hover:text-[var(--ink)]'
-                        } disabled:opacity-60`}
-                      >
-                        <span className="block">Environment default</span>
-                        <span className="block text-[11px] font-normal text-muted truncate">
-                          {settings.llm_env_configured
-                            ? settings.llm_env_model
-                            : 'Local fallback'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingLlmPrefs || !settings.gemini_neon_available}
-                        onClick={() =>
-                          void handleChangeDefaultLlmMode('gemini_neon')
-                        }
-                        aria-pressed={settings.llm_default_mode === 'gemini_neon'}
-                        className={`px-3 py-2 rounded-lg text-xs text-left transition-colors cursor-pointer border-0 ${
-                          settings.llm_default_mode === 'gemini_neon'
-                            ? 'bg-white text-[var(--ink)] font-semibold shadow-sm'
-                            : 'bg-transparent text-muted hover:text-[var(--ink)]'
-                        } disabled:opacity-50 disabled:cursor-not-allowed`}
-                      >
-                        <span className="block">✦ Gemini 4 Neon</span>
-                        <span className="block text-[11px] font-normal text-muted truncate">
-                          {settings.gemini_neon_available
-                            ? GEMINI_NEON_MODEL_ID
-                            : 'Needs Gemini API key'}
-                        </span>
-                      </button>
+                      {modelOptions.map((option) => {
+                        const selected =
+                          option.id.toLowerCase() === activeModelId.toLowerCase();
+                        const isNeon = isGeminiNeonModelName(option.id);
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            disabled={savingLlmPrefs || !option.available}
+                            onClick={() => void handleChangeDefaultLlmModel(option)}
+                            aria-pressed={selected}
+                            className={`px-3 py-2 rounded-lg text-xs text-left transition-colors cursor-pointer border-0 ${
+                              selected
+                                ? 'bg-white text-[var(--ink)] font-semibold shadow-sm'
+                                : 'bg-transparent text-muted hover:text-[var(--ink)]'
+                            } disabled:opacity-50 disabled:cursor-not-allowed`}
+                          >
+                            <span className="flex items-center justify-between gap-1.5">
+                              <span className="truncate">
+                                {isNeon ? '✦ ' : ''}
+                                {option.label}
+                              </span>
+                              {option.is_env_default && (
+                                <span className="text-[10px] font-normal text-muted shrink-0">
+                                  .env
+                                </span>
+                              )}
+                            </span>
+                            <span className="block text-[11px] font-normal text-muted truncate">
+                              {option.id}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
+                  ) : (
+                    <p className="text-xs text-muted m-0 p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border)]">
+                      No live AI models configured yet. Add an API key in{' '}
+                      <code>.env</code> or your container config.
+                    </p>
                   )}
                 </div>
 
-                {/* Gemini 4 Neon Thinking Depth */}
-                {neonEnabled ? (
+                {/* Gemini 4 Thinking Depth */}
+                {hasThinkingModel ? (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[var(--ink)]">
@@ -1131,16 +1138,16 @@ export function Settings() {
                       })}
                     </div>
                     <p className="text-[11px] text-muted m-0">
-                      Maps to Gemini 4 reasoning depth (<code>medium</code> balanced
-                      default). Temperature is omitted automatically per Gemini 4 API
-                      rules.
+                      Maps to Gemini 4 Neon reasoning depth (<code>medium</code>{' '}
+                      balanced default). Temperature is omitted automatically on
+                      all Gemini 4 models.
                     </p>
                   </div>
                 ) : (
                   <p className="text-xs text-muted m-0 p-3 rounded-xl bg-[var(--bg)] border border-[var(--border)] leading-relaxed">
-                    To enable <strong className="text-[var(--ink)]">✦ Gemini 4 Neon</strong>{' '}
-                    (<code>{GEMINI_NEON_MODEL_ID}</code>), set{' '}
-                    <code>LLM_PROVIDER=gemini</code> with your paid-tier{' '}
+                    To enable <strong className="text-[var(--ink)]">Gemini 4 models</strong>{' '}
+                    (e.g. <code>{GEMINI_NEON_MODEL_ID}</code>), set{' '}
+                    <code>LLM_PROVIDER=gemini</code> with your{' '}
                     <code>LLM_API_KEY</code>, or add <code>GEMINI_API_KEY</code> alongside
                     your existing provider in <code>.env</code>.
                   </p>
@@ -1157,20 +1164,20 @@ export function Settings() {
                       ? 'Testing...'
                       : 'Test LLM connection'}
                   </button>
-                  {settings.gemini_neon_available &&
-                    !envAlreadyNeon &&
-                    settings.llm_default_mode !== 'gemini_neon' && (
-                      <button
-                        type="button"
-                        disabled={testingLlmMode !== null}
-                        onClick={() => void handleTestLlm('gemini_neon')}
-                        className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
-                      >
-                        {testingLlmMode === 'gemini_neon'
-                          ? 'Testing Neon...'
-                          : 'Test Gemini 4 Neon'}
-                      </button>
-                    )}
+                  {alternateOption && (
+                    <button
+                      type="button"
+                      disabled={testingLlmMode !== null}
+                      onClick={() =>
+                        void handleTestLlm(alternateOption.mode, alternateOption.id)
+                      }
+                      className="tansu-btn tansu-btn-secondary px-4 py-2 text-xs"
+                    >
+                      {testingLlmMode === alternateOption.id
+                        ? `Testing ${alternateOption.label}...`
+                        : `Test ${alternateOption.label}`}
+                    </button>
+                  )}
                 </div>
 
                 {llmTestResult && (

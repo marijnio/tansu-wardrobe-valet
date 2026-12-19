@@ -4,6 +4,7 @@ import {
   GEMINI_NEON_MODEL_ID,
   type AppSettings,
   type LlmModelMode,
+  type LlmModelOption,
 } from '@tansu/shared';
 import { useValet } from '../context/ValetContext';
 
@@ -20,6 +21,14 @@ export function isEnvModelAlreadyNeon(
   );
 }
 
+export function getAvailableModelOptions(
+  settings: AppSettings | null | undefined
+): LlmModelOption[] {
+  const catalog = settings?.llm_model_options?.filter((opt) => opt.available) ?? [];
+  if (catalog.length > 0) return catalog;
+  return [];
+}
+
 export function getModelLabelForMode(
   settings: AppSettings | null | undefined,
   mode: LlmModelMode
@@ -30,11 +39,22 @@ export function getModelLabelForMode(
   return settings?.llm_env_model || settings?.llm_model || 'default model';
 }
 
-function compactEnvLabel(settings: AppSettings | null | undefined): string {
-  const model = settings?.llm_env_model?.trim();
-  if (!model) return 'Standard';
-  if (model.length <= 18) return model;
-  return 'Standard';
+function compactModelLabel(
+  option: LlmModelOption | undefined,
+  fallback: string,
+  size: 'xs' | 'sm'
+): string {
+  if (!option) return fallback;
+  if (isGeminiNeonModelName(option.id)) {
+    return size === 'sm' ? 'Gemini 4 Neon' : 'Neon';
+  }
+  if (/^gemini-4-helium/i.test(option.id)) {
+    return size === 'sm' ? 'Gemini 4 Helium' : 'Helium';
+  }
+  if (size === 'sm') {
+    return option.id.length <= 18 ? option.id : option.label;
+  }
+  return option.label.length <= 14 ? option.label : option.id.slice(0, 12);
 }
 
 interface LlmModelToggleProps {
@@ -58,14 +78,19 @@ export function LlmModelToggle({
 }: LlmModelToggleProps) {
   const { settings } = useValet();
 
-  if (!settings?.gemini_neon_available) {
+  const options = getAvailableModelOptions(settings);
+  const hasNeon =
+    Boolean(settings?.gemini_neon_available) ||
+    options.some((opt) => isGeminiNeonModelName(opt.id));
+
+  if (!hasNeon && options.length <= 1) {
     return null;
   }
 
-  const thinkingLevel = settings.gemini_neon_thinking_level ?? 'medium';
-  const envConfigured = settings.llm_env_configured ?? true;
+  const thinkingLevel = settings?.gemini_neon_thinking_level ?? 'medium';
+  const envConfigured = settings?.llm_env_configured ?? true;
 
-  if (isEnvModelAlreadyNeon(settings)) {
+  if (isEnvModelAlreadyNeon(settings) && options.length <= 1) {
     return (
       <div
         className={`inline-flex items-center gap-1.5 text-[11px] text-muted ${className}`}
@@ -82,15 +107,20 @@ export function LlmModelToggle({
     );
   }
 
+  const standardOption = options.find((opt) => opt.mode === 'default');
+  const neonOption = options.find((opt) => opt.mode === 'gemini_neon');
+
   const btnSizeClass =
     size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-2 py-0.5 text-[11px]';
 
   const standardLabel = !envConfigured
     ? 'Local'
-    : size === 'sm'
-    ? compactEnvLabel(settings)
-    : 'Standard';
-  const neonLabel = size === 'sm' ? 'Gemini 4 Neon' : 'Neon';
+    : compactModelLabel(standardOption, 'Standard', size);
+  const neonLabel = compactModelLabel(
+    neonOption,
+    size === 'sm' ? 'Gemini 4 Neon' : 'Neon',
+    size
+  );
 
   return (
     <div className={`inline-flex flex-wrap items-center gap-1.5 ${className}`}>
@@ -107,8 +137,8 @@ export function LlmModelToggle({
           aria-pressed={value === 'default'}
           title={
             envConfigured
-              ? `Use standard model (${
-                  settings.llm_env_model || settings.llm_env_provider || '.env'
+              ? `Use ${standardOption?.label || settings?.llm_env_model || 'default'} (${
+                  standardOption?.id || settings?.llm_env_model || settings?.llm_env_provider || '.env'
                 })`
               : 'Local fallback (no primary .env API key configured)'
           }
@@ -125,7 +155,9 @@ export function LlmModelToggle({
           disabled={disabled}
           onClick={() => onChange('gemini_neon')}
           aria-pressed={value === 'gemini_neon'}
-          title={`Use Gemini 4 Neon (${GEMINI_NEON_MODEL_ID} · ${thinkingLevel} thinking)`}
+          title={`Use ${neonOption?.label || 'Gemini 4 Neon'} (${
+            neonOption?.id || GEMINI_NEON_MODEL_ID
+          } · ${thinkingLevel} thinking)`}
           className={`${btnSizeClass} rounded-full font-medium inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
             value === 'gemini_neon'
               ? 'bg-[var(--accent)] text-[var(--accent-ink)] border border-transparent'

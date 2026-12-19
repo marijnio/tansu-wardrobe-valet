@@ -53,6 +53,14 @@ function parseClampedInt(
   return Math.min(max, Math.max(min, parsed));
 }
 
+function parseCommaSeparatedList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 const dataDir = path.resolve(
   process.env.DATA_DIR || path.join(REPO_ROOT, 'data')
 );
@@ -72,6 +80,7 @@ export const config = {
   llmProvider: parseLlmProvider(process.env.LLM_PROVIDER),
   llmApiKey: (process.env.LLM_API_KEY || '').trim(),
   llmModel: (process.env.LLM_MODEL || '').trim(),
+  llmModels: parseCommaSeparatedList(process.env.LLM_MODELS),
   llmBaseUrl: (process.env.LLM_BASE_URL || '').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiBaseUrl: (process.env.GEMINI_BASE_URL || '').trim(),

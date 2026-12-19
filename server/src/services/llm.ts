@@ -1,7 +1,10 @@
 import {
+  GEMINI_HELIUM_MODEL_ID,
   GEMINI_NEON_MODEL_ID,
   type GeminiNeonThinkingLevel,
   type LlmModelMode,
+  type LlmModelOption,
+  type LlmProviderId,
 } from '@tansu/shared';
 import { config } from '../config.js';
 
@@ -68,6 +71,89 @@ function resolveGeminiBaseUrl(): string {
 
 export function isGeminiNeonAvailable(): boolean {
   return Boolean(resolveGeminiApiKey());
+}
+
+const KNOWN_MODEL_LABELS: Record<string, string> = {
+  [GEMINI_HELIUM_MODEL_ID]: 'Gemini 4 Helium',
+  [GEMINI_NEON_MODEL_ID]: 'Gemini 4 Neon',
+  'gemini-2.5-flash': 'Gemini 2.5 Flash',
+  'gemini-2.5-flash-lite': 'Gemini 2.5 Flash Lite',
+  'gemini-2.5-pro': 'Gemini 2.5 Pro',
+};
+
+export function formatLlmModelLabel(modelId: string): string {
+  const trimmed = modelId.trim();
+  const known = KNOWN_MODEL_LABELS[trimmed.toLowerCase()];
+  if (known) return known;
+  return trimmed;
+}
+
+export function inferProviderForModel(modelId: string): LlmProviderId {
+  const trimmed = modelId.trim().toLowerCase();
+  if (/^gemini-/i.test(trimmed)) return 'gemini';
+  if (/^claude-/i.test(trimmed)) return 'anthropic';
+  return config.llmProvider;
+}
+
+export function getAvailableLlmModelOptions(): LlmModelOption[] {
+  const envProvider = config.llmProvider;
+  const envModel = config.llmModel || DEFAULT_MODELS[envProvider] || 'gpt-4o-mini';
+  const envConfigured =
+    envProvider === 'gemini'
+      ? Boolean(resolveGeminiApiKey())
+      : envProvider === 'ollama'
+      ? Boolean(envModel)
+      : envProvider === 'openai-compatible'
+      ? Boolean(config.llmBaseUrl)
+      : Boolean(config.llmApiKey);
+  const geminiAvailable = isGeminiNeonAvailable();
+
+  const options: LlmModelOption[] = [];
+  const seen = new Set<string>();
+
+  const pushOption = (
+    rawId: string,
+    opts?: { isEnvDefault?: boolean; provider?: LlmProviderId }
+  ) => {
+    const id = rawId.trim();
+    if (!id) return;
+    const key = id.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const provider = opts?.provider ?? inferProviderForModel(id);
+    const available =
+      provider === 'gemini' ? geminiAvailable : envConfigured;
+    const mode: LlmModelMode =
+      isGeminiNeonModel(id) && !isGeminiNeonModel(envModel)
+        ? 'gemini_neon'
+        : 'default';
+
+    options.push({
+      id,
+      label: formatLlmModelLabel(id),
+      provider,
+      mode,
+      supports_thinking: provider === 'gemini' && isGemini4Model(id),
+      ...(opts?.isEnvDefault ? { is_env_default: true } : {}),
+      available,
+    });
+  };
+
+  if (envConfigured) {
+    pushOption(envModel, { isEnvDefault: true, provider: envProvider });
+  }
+
+  if (geminiAvailable) {
+    pushOption(GEMINI_HELIUM_MODEL_ID, { provider: 'gemini' });
+    pushOption(GEMINI_NEON_MODEL_ID, { provider: 'gemini' });
+  }
+
+  for (const extraModel of config.llmModels ?? []) {
+    pushOption(extraModel);
+  }
+
+  return options;
 }
 
 export function resolveGeminiRequestOptions(
@@ -184,13 +270,53 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function resolveLlmConnection(options?: { llmMode?: LlmModelMode }): {
+function resolveLlmConnection(options?: {
+  llmMode?: LlmModelMode;
+  llmModel?: string | null;
+}): {
   provider: string;
   model: string;
   baseUrl: string;
   configured: boolean;
   apiKey: string;
 } {
+  const requestedModel = options?.llmModel?.trim();
+  if (requestedModel) {
+    const provider = inferProviderForModel(requestedModel);
+    if (provider === 'gemini') {
+      const apiKey = resolveGeminiApiKey();
+      return {
+        provider: 'gemini',
+        model: requestedModel,
+        baseUrl: resolveGeminiBaseUrl(),
+        configured: Boolean(apiKey),
+        apiKey,
+      };
+    }
+
+    let baseUrl = config.llmBaseUrl.replace(/\/+$/, '');
+    if (!baseUrl) {
+      if (provider === 'openai') baseUrl = 'https://api.openai.com/v1';
+      else if (provider === 'anthropic') baseUrl = 'https://api.anthropic.com/v1';
+      else if (provider === 'ollama') baseUrl = 'http://localhost:11434/v1';
+      else baseUrl = 'http://localhost:11434/v1';
+    }
+    const configured =
+      provider === 'ollama'
+        ? Boolean(requestedModel)
+        : provider === 'openai-compatible'
+        ? Boolean(config.llmBaseUrl)
+        : Boolean(config.llmApiKey);
+
+    return {
+      provider,
+      model: requestedModel,
+      baseUrl,
+      configured,
+      apiKey: config.llmApiKey,
+    };
+  }
+
   if (options?.llmMode === 'gemini_neon') {
     const apiKey = resolveGeminiApiKey();
     return {
@@ -242,6 +368,7 @@ function resolveLlmConnection(options?: { llmMode?: LlmModelMode }): {
 
 export function getResolvedLlmSettings(options?: {
   llmMode?: LlmModelMode;
+  llmModel?: string | null;
 }): {
   provider: string;
   model: string;
@@ -252,7 +379,10 @@ export function getResolvedLlmSettings(options?: {
   return { provider, model, baseUrl, configured };
 }
 
-export function isLlmConfigured(options?: { llmMode?: LlmModelMode }): boolean {
+export function isLlmConfigured(options?: {
+  llmMode?: LlmModelMode;
+  llmModel?: string | null;
+}): boolean {
   return getResolvedLlmSettings(options).configured;
 }
 
@@ -276,6 +406,7 @@ export async function callLlmChat(params: {
     images?: LlmImageInput[];
   }>;
   llmMode?: LlmModelMode;
+  llmModel?: string | null;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   jsonMode?: boolean;
   maxTokens?: number;
@@ -287,7 +418,7 @@ export async function callLlmChat(params: {
   fetchImpl?: typeof fetch;
 }): Promise<string> {
   const { provider, model, baseUrl, configured, apiKey } = resolveLlmConnection(
-    { llmMode: params.llmMode }
+    { llmMode: params.llmMode, llmModel: params.llmModel }
   );
   if (!configured) {
     throw new LlmError(

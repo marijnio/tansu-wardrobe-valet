@@ -205,12 +205,19 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
-  testLlm: (llmMode?: LlmModelMode) =>
+  testLlm: (llmMode?: LlmModelMode, llmModel?: string) =>
     request<{ ok: boolean; provider: string; model: string; message: string }>(
       '/api/settings/test-llm',
       {
         method: 'POST',
-        ...(llmMode ? { body: JSON.stringify({ llm_mode: llmMode }) } : {}),
+        ...(llmMode || llmModel
+          ? {
+              body: JSON.stringify({
+                ...(llmMode ? { llm_mode: llmMode } : {}),
+                ...(llmModel ? { llm_model: llmModel } : {}),
+              }),
+            }
+          : {}),
       }
     ),
 

@@ -312,11 +312,34 @@ export type TempUnit = (typeof TEMP_UNITS)[number];
 export const CHAT_MODES = ['chat', 'packing', 'purchase_check'] as const;
 export type ChatMode = (typeof CHAT_MODES)[number];
 
+export const GEMINI_HELIUM_MODEL_ID = 'gemini-4-helium' as const;
 export const GEMINI_NEON_MODEL_ID = 'gemini-4-neon' as const;
+
+export const LLM_PROVIDERS = [
+  'openai',
+  'gemini',
+  'anthropic',
+  'ollama',
+  'openai-compatible',
+] as const;
+export type LlmProviderId = (typeof LLM_PROVIDERS)[number];
 
 export const LLM_MODEL_MODES = ['default', 'gemini_neon'] as const;
 export type LlmModelMode = (typeof LLM_MODEL_MODES)[number];
 export const LlmModelModeSchema = z.enum(LLM_MODEL_MODES);
+
+export const LlmModelIdSchema = z.string().trim().min(1).max(120);
+
+export const LlmModelOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  provider: z.enum(LLM_PROVIDERS),
+  mode: LlmModelModeSchema,
+  supports_thinking: z.boolean().default(false),
+  is_env_default: z.boolean().optional(),
+  available: z.boolean().default(true),
+});
+export type LlmModelOption = z.infer<typeof LlmModelOptionSchema>;
 
 export const GEMINI_NEON_THINKING_LEVELS = ['low', 'medium', 'high'] as const;
 export type GeminiNeonThinkingLevel =
@@ -747,6 +770,7 @@ export const AppSettingsSchema = z.object({
     .max(24)
     .default([...DEFAULT_AI_EXCLUDED_CATEGORIES]),
   llm_default_mode: LlmModelModeSchema.default('default'),
+  llm_default_model: LlmModelIdSchema.nullable().optional(),
   gemini_neon_thinking_level: GeminiNeonThinkingLevelSchema.default('medium'),
   llm_configured: z.boolean().optional(),
   llm_provider: z.string().optional(),
@@ -754,6 +778,7 @@ export const AppSettingsSchema = z.object({
   llm_env_provider: z.string().optional(),
   llm_env_model: z.string().optional(),
   llm_env_configured: z.boolean().optional(),
+  llm_model_options: z.array(LlmModelOptionSchema).optional(),
   gemini_neon_available: z.boolean().optional(),
   updated_at: z.string(),
 });
@@ -775,6 +800,7 @@ export const UpdateSettingsSchema = z.object({
     .max(24)
     .optional(),
   llm_default_mode: LlmModelModeSchema.optional(),
+  llm_default_model: LlmModelIdSchema.nullable().optional(),
   gemini_neon_thinking_level: GeminiNeonThinkingLevelSchema.optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;

@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  GEMINI_NEON_MODEL_ID,
+  LlmModelIdSchema,
   LlmModelModeSchema,
   UpdateSettingsSchema,
   type AppSettings,
@@ -19,8 +21,10 @@ import {
 } from '../middleware/auth.js';
 import {
   callLlmChat,
+  getAvailableLlmModelOptions,
   getResolvedLlmSettings,
   isGeminiNeonAvailable,
+  isGeminiNeonModel,
   resolveEffectiveLlmMode,
 } from '../services/llm.js';
 import {
@@ -35,18 +39,31 @@ export const systemRoutes = new Hono();
 function buildSettingsResponse(settings: AppSettings) {
   const envLlm = getResolvedLlmSettings({ llmMode: 'default' });
   const neonAvailable = isGeminiNeonAvailable();
-  const effectiveDefaultMode = resolveEffectiveLlmMode(settings);
-  const activeLlm = getResolvedLlmSettings({ llmMode: effectiveDefaultMode });
+  const modelOptions = getAvailableLlmModelOptions();
+  const selectedModel = settings.llm_default_model?.trim() || null;
+  const selectedOption = selectedModel
+    ? modelOptions.find(
+        (opt) => opt.id.toLowerCase() === selectedModel.toLowerCase() && opt.available
+      )
+    : undefined;
+  const effectiveDefaultMode = selectedOption
+    ? selectedOption.mode
+    : resolveEffectiveLlmMode(settings);
+  const activeLlm = selectedOption
+    ? getResolvedLlmSettings({ llmModel: selectedOption.id })
+    : getResolvedLlmSettings({ llmMode: effectiveDefaultMode });
 
   return {
     ...settings,
     llm_default_mode: effectiveDefaultMode,
+    llm_default_model: selectedOption?.id ?? (activeLlm.configured ? activeLlm.model : null),
     llm_configured: activeLlm.configured,
     llm_provider: activeLlm.provider,
     llm_model: activeLlm.model,
     llm_env_provider: envLlm.provider,
     llm_env_model: envLlm.model,
     llm_env_configured: envLlm.configured,
+    llm_model_options: modelOptions,
     gemini_neon_available: neonAvailable,
   };
 }
@@ -104,22 +121,64 @@ systemRoutes.patch('/settings', async (c) => {
     }
   }
 
-  if (
-    parsed.data.llm_default_mode === 'gemini_neon' &&
-    !isGeminiNeonAvailable()
-  ) {
-    return c.json(
-      {
-        error:
-          'Gemini 4 Neon requires LLM_PROVIDER=gemini with LLM_API_KEY (or GEMINI_API_KEY) in .env.',
-      },
-      400
-    );
+  const modelOptions = getAvailableLlmModelOptions();
+  let nextLlmDefaultMode = parsed.data.llm_default_mode;
+  let nextLlmDefaultModel = parsed.data.llm_default_model;
+
+  if (parsed.data.llm_default_model !== undefined) {
+    if (parsed.data.llm_default_model === null) {
+      nextLlmDefaultModel = null;
+      if (nextLlmDefaultMode === undefined) {
+        nextLlmDefaultMode = 'default';
+      }
+    } else {
+      const requestedId = parsed.data.llm_default_model.trim();
+      const matched = modelOptions.find(
+        (opt) => opt.id.toLowerCase() === requestedId.toLowerCase()
+      );
+      if (!matched || !matched.available) {
+        return c.json(
+          {
+            error: `Model "${requestedId}" is not available with the current environment configuration.`,
+          },
+          400
+        );
+      }
+      nextLlmDefaultModel = matched.id;
+      const envLlm = getResolvedLlmSettings({ llmMode: 'default' });
+      nextLlmDefaultMode =
+        isGeminiNeonModel(matched.id) && !isGeminiNeonModel(envLlm.model)
+          ? 'gemini_neon'
+          : 'default';
+    }
+  } else if (parsed.data.llm_default_mode !== undefined) {
+    if (
+      parsed.data.llm_default_mode === 'gemini_neon' &&
+      !isGeminiNeonAvailable()
+    ) {
+      return c.json(
+        {
+          error:
+            'Gemini 4 Neon requires LLM_PROVIDER=gemini with LLM_API_KEY (or GEMINI_API_KEY) in .env.',
+        },
+        400
+      );
+    }
+    nextLlmDefaultModel =
+      parsed.data.llm_default_mode === 'gemini_neon'
+        ? GEMINI_NEON_MODEL_ID
+        : null;
   }
 
   const prev = getSettings();
   const next = updateSettings({
     ...parsed.data,
+    ...(nextLlmDefaultMode !== undefined
+      ? { llm_default_mode: nextLlmDefaultMode }
+      : {}),
+    ...(nextLlmDefaultModel !== undefined
+      ? { llm_default_model: nextLlmDefaultModel }
+      : {}),
     primary_valet_id:
       parsed.data.primary_valet_id ??
       prev.primary_valet_id ??
@@ -140,13 +199,23 @@ systemRoutes.patch('/settings', async (c) => {
 systemRoutes.post('/settings/test-llm', async (c) => {
   const rawBody = await c.req.json().catch(() => ({}));
   const parsed = z
-    .object({ llm_mode: LlmModelModeSchema.optional() })
+    .object({
+      llm_mode: LlmModelModeSchema.optional(),
+      llm_model: LlmModelIdSchema.optional(),
+    })
     .safeParse(rawBody ?? {});
   const requestedMode = parsed.success ? parsed.data.llm_mode : undefined;
+  const requestedModel = parsed.success ? parsed.data.llm_model : undefined;
 
   const settings = getSettings();
   const effectiveMode = resolveEffectiveLlmMode(settings, requestedMode);
-  const llm = getResolvedLlmSettings({ llmMode: effectiveMode });
+  const modelToUse =
+    requestedModel ??
+    (requestedMode ? undefined : settings.llm_default_model?.trim() || undefined);
+  const llm = getResolvedLlmSettings({
+    llmMode: effectiveMode,
+    llmModel: modelToUse,
+  });
 
   if (!llm.configured) {
     return c.json({
@@ -166,6 +235,7 @@ systemRoutes.post('/settings/test-llm', async (c) => {
       maxTokens: 128,
       temperature: 0,
       llmMode: effectiveMode,
+      llmModel: modelToUse,
       geminiThinkingLevel: 'low',
     });
     return c.json({
