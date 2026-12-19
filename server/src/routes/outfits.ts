@@ -136,7 +136,6 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
       valetId: z.string().optional(),
       occasion: z.string().trim().min(1).max(200).default('Everyday'),
       focusGarmentId: z.string().optional(),
-      visual_check: z.boolean().optional(),
       llm_mode: LlmModelModeSchema.optional(),
     })
     .safeParse(body);
@@ -173,7 +172,6 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     weather,
     garments: enriched,
     focusGarmentId: parsed.data.focusGarmentId,
-    visualCheck: parsed.data.visual_check,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,
   });

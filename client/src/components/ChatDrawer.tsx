@@ -24,7 +24,6 @@ import {
   Wind,
   Link2,
   ExternalLink,
-  Eye,
   FileText,
 } from 'lucide-react';
 import {
@@ -438,7 +437,6 @@ export function ChatDrawer() {
   const defaultLlmModeRef = useRef<LlmModelMode>(defaultLlmMode);
   defaultLlmModeRef.current = defaultLlmMode;
   const [chatLlmMode, setChatLlmMode] = useState<LlmModelMode>(defaultLlmMode);
-  const [visualCheck, setVisualCheck] = useState(false);
   const [packingLlmMode, setPackingLlmMode] =
     useState<LlmModelMode>(defaultLlmMode);
   const [purchaseLlmMode, setPurchaseLlmMode] =
@@ -1029,7 +1027,6 @@ export function ChatDrawer() {
           attachedGarmentIds: attachedIds,
           ignoredUrls: effectiveIgnoredUrls,
           includePhotos: opts.includePhotos,
-          visualCheck: visualCheck || undefined,
           reuseUserMessageId: opts.reuseUserMessageId,
           llmMode: chatLlmMode,
         },
@@ -2445,7 +2442,6 @@ export function ChatDrawer() {
                   ...(urlCount > 0
                     ? [`${urlCount} product ${urlCount === 1 ? 'link' : 'links'}`]
                     : []),
-                  ...(visualCheck ? ['Step 2 visual check ON'] : []),
                 ];
                 return (
                   <div className="px-3.5 pt-1.5 text-[10px] text-muted truncate">
@@ -2476,25 +2472,6 @@ export function ChatDrawer() {
                       {pendingAttachedGarments.length}
                     </span>
                   )}
-                </button>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => setVisualCheck((prev) => !prev)}
-                  title={
-                    visualCheck
-                      ? 'Visual check ON — inspects candidate garment photos as a second step'
-                      : 'Visual check OFF — click to inspect candidate garment photos as a second step'
-                  }
-                  aria-label="Toggle candidate photo visual check"
-                  aria-pressed={visualCheck}
-                  className={`tansu-btn px-2.5 py-2 text-xs shrink-0 ${
-                    visualCheck
-                      ? 'bg-[var(--accent-soft)] text-[var(--ink)] border border-[var(--accent)]/40'
-                      : 'tansu-btn-secondary bg-[var(--bg)]'
-                  }`}
-                >
-                  <Eye size={15} />
                 </button>
                 <input
                   ref={inputRef}

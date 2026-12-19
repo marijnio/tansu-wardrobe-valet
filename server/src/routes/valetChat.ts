@@ -391,7 +391,6 @@ async function runChatTurn(params: {
     focusGarmentIds: nextFocusIds,
     linkedProducts,
     includePhotos: payload.include_photos,
-    visualCheck: payload.visual_check,
     totalTimeoutMs: params.totalTimeoutMs,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,

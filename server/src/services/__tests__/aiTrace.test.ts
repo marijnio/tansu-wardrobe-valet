@@ -170,18 +170,15 @@ test('Daily Pull, Packing, Purchase Check, and Chat produce and persist AiReques
   });
   const garments = [g1, g2];
 
-  // 1. Daily Pull with Step 2 visual check + SQLite persistence round-trip
-  let pullCall = 0;
+  // 1. Daily Pull single text-only step + SQLite persistence round-trip
   const pull = await generateDailyPull({
     valetId: 'chino',
     occasion: 'Everyday',
     weather: WEATHER,
     garments,
-    visualCheck: true,
-    fetchImpl: async () => {
-      pullCall += 1;
-      return openaiJson({
-        summary_line: pullCall === 1 ? 'Draft' : 'Verified',
+    fetchImpl: async () =>
+      openaiJson({
+        summary_line: 'Clean pairing.',
         avatar_state: 'approved',
         outfits: [
           {
@@ -191,23 +188,20 @@ test('Daily Pull, Packing, Purchase Check, and Chat produce and persist AiReques
             avatar_state: 'approved',
           },
         ],
-      });
-    },
+      }),
   });
   assert.ok(pull.ai_trace);
   assert.equal(pull.ai_trace.feature, 'daily_pull');
-  assert.equal(pull.ai_trace.steps.length, 2);
+  assert.equal(pull.ai_trace.steps.length, 1);
   assert.equal(pull.ai_trace.steps[0]!.images.length, 0);
-  assert.equal(pull.ai_trace.steps[1]!.images.length, 2);
-  assert.ok(pull.ai_trace.steps[1]!.images[0]!.preview_url?.startsWith('/api/uploads/'));
+  assert.equal(pull.ai_trace.total_images, 0);
   assert.ok(pull.ai_trace.steps[0]!.system_prompt?.includes('AVAILABLE_INVENTORY'));
 
   saveDailyPull(pull);
   const cached = getCachedDailyPull(pull.date_key, 'chino', 'Everyday');
   assert.ok(cached?.ai_trace);
-  assert.equal(cached.ai_trace.steps.length, 2);
-  assert.equal(cached.ai_trace.total_images, 2);
-  assert.equal(cached.visual_check_used, true);
+  assert.equal(cached.ai_trace.steps.length, 1);
+  assert.equal(cached.ai_trace.total_images, 0);
 
   // 2. Packing plan trace
   const packing = await generatePackingPlan({
@@ -275,7 +269,6 @@ test('Daily Pull, Packing, Purchase Check, and Chat produce and persist AiReques
   assert.equal(purchase.ai_trace.total_images, 0);
 
   // 4. Chat reply trace + SQLite persistence round-trip
-  let chatCall = 0;
   const chatReply = await generateChatReply({
     valetId: 'chino',
     history: [],
@@ -283,11 +276,9 @@ test('Daily Pull, Packing, Purchase Check, and Chat produce and persist AiReques
     garments,
     weather: WEATHER,
     attachedGarmentIds: [g1.id],
-    visualCheck: true,
-    fetchImpl: async () => {
-      chatCall += 1;
-      return openaiJson({
-        reply: chatCall === 1 ? 'Try Ecru Fatigue Pants.' : 'Visually confirmed.',
+    fetchImpl: async () =>
+      openaiJson({
+        reply: 'Try Ecru Fatigue Pants.',
         avatar_state: 'approved',
         referenced_garment_ids: [g1.id, g2.id],
         suggested_outfit: {
@@ -296,13 +287,12 @@ test('Daily Pull, Packing, Purchase Check, and Chat produce and persist AiReques
           garment_ids: [g1.id, g2.id],
           briefing: 'Works well.',
         },
-      });
-    },
+      }),
   });
   assert.ok(chatReply.meta.ai_trace);
   assert.equal(chatReply.meta.ai_trace.feature, 'chat');
-  assert.equal(chatReply.meta.ai_trace.steps.length, 2);
-  assert.equal(chatReply.meta.ai_trace.total_images, 2);
+  assert.equal(chatReply.meta.ai_trace.steps.length, 1);
+  assert.equal(chatReply.meta.ai_trace.total_images, 1);
 
   const session = createChatSession({ valet_id: 'chino', title: 'Trace test' });
   addChatMessage({
@@ -317,6 +307,6 @@ test('Daily Pull, Packing, Purchase Check, and Chat produce and persist AiReques
   const storedMsgs = listChatMessages(session.id);
   assert.equal(storedMsgs.length, 1);
   assert.ok(storedMsgs[0]!.ai_trace);
-  assert.equal(storedMsgs[0]!.ai_trace.steps.length, 2);
-  assert.equal(storedMsgs[0]!.ai_trace.total_images, 2);
+  assert.equal(storedMsgs[0]!.ai_trace.steps.length, 1);
+  assert.equal(storedMsgs[0]!.ai_trace.total_images, 1);
 });

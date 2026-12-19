@@ -149,65 +149,12 @@ function parseLlmPayload<TSchema extends z.ZodTypeAny>(
   return result.data;
 }
 
-async function prepareCandidateCoverImages(
-  garments: Garment[],
-  excludeIds: Set<string>,
-  limit: number
-): Promise<{
-  images: LlmImageInput[];
-  ids: string[];
-  imageTraces: AiRequestImageTrace[];
-}> {
-  const candidates: Garment[] = [];
-  const seen = new Set<string>(excludeIds);
-  for (const g of garments) {
-    if (seen.has(g.id)) continue;
-    if (g.photos.length === 0 && !g.thumb_path && !g.image_path) continue;
-    seen.add(g.id);
-    candidates.push(g);
-    if (candidates.length >= limit) break;
-  }
-  if (candidates.length === 0) {
-    return { images: [], ids: [], imageTraces: [] };
-  }
-  const results = await Promise.all(
-    candidates.map(async (g) => {
-      const img = await prepareGarmentVisionImage(g);
-      if (!img) return null;
-      const previewUrl =
-        g.photos[0]?.thumb_path ??
-        g.photos[0]?.image_path ??
-        g.thumb_path ??
-        g.image_path ??
-        undefined;
-      const trace: AiRequestImageTrace = {
-        label: img.label || g.name,
-        source: 'garment_photo',
-        garment_id: g.id,
-        ...(previewUrl ? { preview_url: previewUrl } : {}),
-        mime: img.mime,
-        approx_kb: estimateBase64Kb(img.data),
-      };
-      return { id: g.id, img, trace };
-    })
-  );
-  const loaded = results.filter(
-    (entry): entry is NonNullable<typeof entry> => entry !== null
-  );
-  return {
-    images: loaded.map((l) => l.img),
-    ids: loaded.map((l) => l.id),
-    imageTraces: loaded.map((l) => l.trace),
-  };
-}
-
 export async function generateDailyPull(params: {
   valetId: string;
   occasion: string;
   weather: WeatherSnapshot;
   garments: Garment[];
   focusGarmentId?: string;
-  visualCheck?: boolean;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   fetchImpl?: typeof fetch;
@@ -375,142 +322,6 @@ ${focusNote}`
     );
   }
 
-  let visualCheckUsed = false;
-  let visualCheckImageCount = 0;
-
-  if (params.visualCheck) {
-    const candidateGarments = recommendations
-      .flatMap((r) => r.garment_ids)
-      .map((id) => availableById.get(id))
-      .filter((g): g is Garment => Boolean(g));
-    const { images: candidateImages, imageTraces: candidateImageTraces } =
-      await prepareCandidateCoverImages(
-        candidateGarments,
-        new Set(),
-        MAX_CHAT_VISION_IMAGES
-      );
-
-    if (candidateImages.length > 0) {
-      const reviewSystemPrompt = buildSystemPrompt(
-        valet.id,
-        `TASK: Visual second-pass review of the candidate outfits selected for today's weather and occasion.
-Examine the attached garment photos carefully for color harmony, undertones, pattern clashing, silhouette/proportion balance, fabric weight/sheen, and footwear pairing.
-If everything works visually, keep the outfits and enrich each briefing with concrete visual notes.
-If you spot a visual clash or awkward pairing, swap the offending piece for a better option from AVAILABLE_INVENTORY ONLY (never use in_laundry or invented IDs) and briefly explain the visual adjustment.
-Output strictly valid JSON matching:
-{
-  "summary_line": "1-2 short in-character sentences summarizing the visually verified outfits.",
-  "avatar_state": "default | weather_rain | laundry_alert | approved | judging",
-  "outfits": [
-    {
-      "title": "Short editorial title (2-4 words)",
-      "garment_ids": ["exact-uuid-from-AVAILABLE_INVENTORY", ...],
-      "briefing": "2-3 concise in-character sentences including visual fit/color notes.",
-      "avatar_state": "default | weather_rain | laundry_alert | approved | judging"
-    }
-  ]
-}`
-      );
-
-      const reviewPayload = JSON.stringify({
-        occasion: params.occasion,
-        weather: {
-          location: params.weather.location_name,
-          temp: `${params.weather.temperature}°${params.weather.unit}`,
-          condition: params.weather.condition,
-          is_rainy: params.weather.is_rainy,
-        },
-        DRAFT_OUTFITS: recommendations.map((r) => ({
-          title: r.title,
-          garment_ids: r.garment_ids,
-          briefing: r.briefing,
-          avatar_state: r.avatar_state,
-        })),
-        AVAILABLE_INVENTORY: inventorySummary,
-      });
-
-      const step2StartedAt = Date.now();
-      try {
-        const reviewRaw = await callLlmChat({
-          systemPrompt: reviewSystemPrompt,
-          messages: [
-            {
-              role: 'user',
-              content: reviewPayload,
-              images: candidateImages,
-            },
-          ],
-          llmMode: params.llmMode,
-          geminiThinkingLevel: params.geminiThinkingLevel,
-          jsonMode: true,
-          maxTokens: 1100,
-          timeoutMs: isNeon ? 55_000 : 40_000,
-          maxRetries: 1,
-          fetchImpl: params.fetchImpl,
-        });
-
-        const reviewed = parseLlmPayload(
-          reviewRaw,
-          DailyPullLlmSchema,
-          'daily pull visual check'
-        );
-        const reviewedRecs: OutfitRecommendation[] = [];
-        for (const o of reviewed.outfits) {
-          const validIds = Array.from(
-            new Set(o.garment_ids.filter((id) => availableById.has(id)))
-          );
-          if (validIds.length < 2) continue;
-          reviewedRecs.push({
-            id: crypto.randomUUID(),
-            title: o.title,
-            occasion: params.occasion,
-            garment_ids: validIds,
-            garments: validIds.map((id) => availableById.get(id)!),
-            briefing: o.briefing,
-            avatar_state: o.avatar_state,
-          });
-        }
-        if (reviewedRecs.length > 0) {
-          parsed = reviewed;
-          recommendations = reviewedRecs;
-          visualCheckUsed = true;
-          visualCheckImageCount = candidateImages.length;
-          steps.push(
-            buildStepTrace({
-              step: 2,
-              name: 'Candidate visual check',
-              provider: llm.provider,
-              model: llm.model,
-              elapsedMs: Date.now() - step2StartedAt,
-              images: candidateImageTraces,
-              contextSections: [
-                {
-                  key: 'draft_outfits',
-                  label: 'Draft outfits reviewed',
-                  summary: `${reviewedRecs.length} candidate ${reviewedRecs.length === 1 ? 'outfit' : 'outfits'}`,
-                },
-                {
-                  key: 'inventory',
-                  label: 'Swap pool',
-                  summary: `${availableGarments.length} wearable items (text metadata)`,
-                  char_count: JSON.stringify(inventorySummary).length,
-                },
-              ],
-              systemPrompt: reviewSystemPrompt,
-              userPayload: reviewPayload,
-            })
-          );
-        }
-      } catch (err) {
-        console.warn(
-          `[valetBrain] Daily pull visual check failed (${
-            err instanceof Error ? err.message : String(err)
-          }); keeping Step 1 outfits`
-        );
-      }
-    }
-  }
-
   const aiTrace: AiRequestTrace = buildAiTrace({
     feature: 'daily_pull',
     totalElapsedMs: Date.now() - startedAt,
@@ -528,12 +339,6 @@ Output strictly valid JSON matching:
     summary_line: parsed.summary_line,
     llm_model: llm.model,
     created_at: new Date().toISOString(),
-    ...(params.visualCheck
-      ? {
-          visual_check_used: visualCheckUsed,
-          visual_check_image_count: visualCheckImageCount,
-        }
-      : {}),
     ai_trace: aiTrace,
   };
 }
@@ -944,7 +749,6 @@ export async function generateChatReply(params: {
   focusGarmentIds?: string[];
   linkedProducts?: ChatLinkedProduct[];
   includePhotos?: boolean;
-  visualCheck?: boolean;
   totalTimeoutMs?: number;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
@@ -1020,12 +824,10 @@ export async function generateChatReply(params: {
     trace: AiRequestImageTrace;
   };
   const garmentVisionJobs: Array<() => Promise<PreparedVisionItem | null>> = [];
-  const sentGarmentPhotoIds = new Set<string>();
   if (shouldIncludePhotos && remainingPhotoSlots > 0) {
     if (activeFocusGarments.length === 1) {
       const single = activeFocusGarments[0]!;
       if (single.photos.length > 0) {
-        sentGarmentPhotoIds.add(single.id);
         const slice = single.photos.slice(0, Math.min(3, remainingPhotoSlots));
         slice.forEach((photo, idx) => {
           const label =
@@ -1056,7 +858,6 @@ export async function generateChatReply(params: {
           });
         });
       } else if (single.thumb_path || single.image_path) {
-        sentGarmentPhotoIds.add(single.id);
         garmentVisionJobs.push(async () => {
           const img = await prepareGarmentVisionImage(single);
           if (!img) return null;
@@ -1081,7 +882,6 @@ export async function generateChatReply(params: {
         )
         .slice(0, remainingPhotoSlots);
       for (const g of garmentVisionCandidates) {
-        sentGarmentPhotoIds.add(g.id);
         garmentVisionJobs.push(async () => {
           const img = await prepareGarmentVisionImage(g);
           if (!img) return null;
@@ -1525,184 +1325,6 @@ ${JSON.stringify(compactInventory)}`
     }),
   ];
 
-  let finalReply = parsed.reply;
-  let finalRefs = validRefs;
-  let finalSuggestedOutfit = suggestedOutfit;
-  let finalAvatarState = parsed.avatar_state;
-  let finalSessionTitle = parsed.session_title;
-  let visualCheckUsed = false;
-  let visualCheckImageCount = 0;
-
-  if (params.visualCheck && shouldIncludePhotos && !fellBackToText) {
-    const candidateGarments: Garment[] = [];
-    for (const id of [
-      ...(suggestedOutfit?.garment_ids ?? []),
-      ...validRefs,
-    ]) {
-      const g = byId.get(id);
-      if (g && !g.archived) candidateGarments.push(g);
-    }
-
-    const { images: candidateImages, imageTraces: candidateImageTraces } =
-      await prepareCandidateCoverImages(
-        candidateGarments,
-        sentGarmentPhotoIds,
-        MAX_CHAT_VISION_IMAGES
-      );
-
-    const remainingMs = totalDeadline - Date.now();
-    if (candidateImages.length > 0 && remainingMs > 8_000) {
-      const candidateNames = candidateImageTraces
-        .map((t) => t.label)
-        .slice(0, 3)
-        .join(', ');
-      params.onProgress?.({
-        stage: 'visual_check',
-        message: `Visually checking ${candidateImages.length} candidate ${
-          candidateImages.length === 1 ? 'photo' : 'photos'
-        }...`,
-        detail: `${candidateNames}${
-          candidateImageTraces.length > 3
-            ? ` +${candidateImageTraces.length - 3} more`
-            : ''
-        } · ${llm.model} · step 2`,
-      });
-
-      const reviewSystemPrompt = buildSystemPrompt(
-        valet.id,
-        `TASK: Visual second-pass check on the candidate closet pieces from your draft reply.
-Examine the attached garment photos carefully for color harmony, undertones, pattern clashing, silhouette balance, collar/hem proportions, fabric texture/sheen, and footwear pairing.
-If the combination works visually, refine the reply with brief visual observations.
-If any piece visually clashes with the rest, swap it for a better option from CURRENT_INVENTORY ONLY (never invent IDs) and explain the visual change concisely.
-Output strictly valid JSON matching:
-{
-  "reply": "Your refined concise in-character reply (markdown allowed).",
-  "avatar_state": "default | weather_rain | laundry_alert | approved | judging",
-  "referenced_garment_ids": ["exact-owned-uuid-from-CURRENT_INVENTORY", ...],
-  "suggested_outfit": null | {
-    "title": "Short title (2-4 words)",
-    "occasion": "Everyday | Work | Dinner | etc.",
-    "garment_ids": ["exact-owned-uuid-from-CURRENT_INVENTORY", ...],
-    "briefing": "1-2 sentences explaining the visually verified pairing."
-  }${titleFieldInstruction}
-}
-CURRENT_INVENTORY (owned closet items):
-${compactInventory}`
-      );
-
-      const reviewPayload = JSON.stringify({
-        user_question: params.userMessage,
-        draft_reply: finalReply,
-        draft_referenced_garment_ids: finalRefs,
-        draft_suggested_outfit: finalSuggestedOutfit,
-      });
-
-      const step2StartedAt = Date.now();
-      try {
-        const reviewRaw = await callLlmChat({
-          systemPrompt: reviewSystemPrompt,
-          messages: [
-            {
-              role: 'user',
-              content: reviewPayload,
-              images: candidateImages,
-            },
-          ],
-          llmMode: params.llmMode,
-          geminiThinkingLevel: params.geminiThinkingLevel,
-          jsonMode: true,
-          maxTokens: 1200,
-          timeoutMs: Math.max(
-            8_000,
-            Math.min(isNeon ? 50_000 : 35_000, remainingMs)
-          ),
-          maxRetries: 1,
-          onProgress: params.onProgress,
-          fetchImpl: params.fetchImpl,
-        });
-
-        const reviewed = parseLlmPayload(
-          reviewRaw,
-          ChatLlmSchema,
-          'chat visual check'
-        );
-        finalReply = reviewed.reply;
-        finalRefs = Array.from(
-          new Set(
-            reviewed.referenced_garment_ids.filter((id) => {
-              const g = byId.get(id);
-              return Boolean(g && !g.archived);
-            })
-          )
-        );
-        if (reviewed.suggested_outfit) {
-          const validReviewedIds = Array.from(
-            new Set(
-              reviewed.suggested_outfit.garment_ids.filter((id) => {
-                const g = byId.get(id);
-                return Boolean(g && !g.archived);
-              })
-            )
-          );
-          finalSuggestedOutfit =
-            validReviewedIds.length >= 2
-              ? {
-                  title: reviewed.suggested_outfit.title,
-                  occasion: reviewed.suggested_outfit.occasion || 'Everyday',
-                  garment_ids: validReviewedIds,
-                  ...(reviewed.suggested_outfit.briefing
-                    ? { briefing: reviewed.suggested_outfit.briefing }
-                    : {}),
-                }
-              : finalSuggestedOutfit;
-        } else if (finalSuggestedOutfit !== null) {
-          // Keep draft suggested_outfit if step 2 returned null accidentally
-          finalSuggestedOutfit = finalSuggestedOutfit;
-        }
-        finalAvatarState = reviewed.avatar_state;
-        if (reviewed.session_title) {
-          finalSessionTitle = reviewed.session_title;
-        }
-        visualCheckUsed = true;
-        visualCheckImageCount = candidateImages.length;
-        steps.push(
-          buildStepTrace({
-            step: 2,
-            name: 'Candidate visual check',
-            provider: llm.provider,
-            model: llm.model,
-            elapsedMs: Date.now() - step2StartedAt,
-            images: candidateImageTraces,
-            contextSections: [
-              {
-                key: 'draft_reply',
-                label: 'Draft reply reviewed',
-                summary: finalSuggestedOutfit
-                  ? `Draft reply + "${finalSuggestedOutfit.title}" (${finalSuggestedOutfit.garment_ids.length} pieces)`
-                  : `Draft reply + ${finalRefs.length} referenced pieces`,
-                char_count: reviewPayload.length,
-              },
-              {
-                key: 'inventory',
-                label: 'Swap pool',
-                summary: `${params.garments.length} closet items (text metadata)`,
-                char_count: compactInventory.length,
-              },
-            ],
-            systemPrompt: reviewSystemPrompt,
-            userPayload: reviewPayload,
-          })
-        );
-      } catch (err) {
-        console.warn(
-          `[valetBrain] Chat visual check failed (${
-            err instanceof Error ? err.message : String(err)
-          }); keeping Step 1 reply`
-        );
-      }
-    }
-  }
-
   const aiTrace = buildAiTrace({
     feature: 'chat',
     totalElapsedMs: Date.now() - replyStartedAt,
@@ -1713,31 +1335,25 @@ ${compactInventory}`
     elapsed_ms: Date.now() - replyStartedAt,
     provider: llm.provider,
     model: llm.model,
-    image_count: (fellBackToText ? 0 : visionImages.length) + visualCheckImageCount,
+    image_count: fellBackToText ? 0 : visionImages.length,
     fell_back_to_text: fellBackToText,
     inventory_count: params.garments.length,
     ...(currentLinked.length > 0
       ? { linked_product_count: currentLinked.length }
       : {}),
-    ...(params.visualCheck
-      ? {
-          visual_check_used: visualCheckUsed,
-          visual_check_image_count: visualCheckImageCount,
-        }
-      : {}),
     ai_trace: aiTrace,
   };
 
   console.log(
-    `[tansu-chat] valet=${valet.id} model=${llm.provider}/${llm.model} total=${meta.elapsed_ms}ms images=${imagesMs}ms(${visionImages.length}) visualCheck=${visualCheckUsed}(${visualCheckImageCount}) fallback=${fellBackToText} closet=${params.garments.length} focused=${activeFocusGarments.length} linked=${currentLinked.length} promptChars=${systemPrompt.length}`
+    `[tansu-chat] valet=${valet.id} model=${llm.provider}/${llm.model} total=${meta.elapsed_ms}ms images=${imagesMs}ms(${visionImages.length}) fallback=${fellBackToText} closet=${params.garments.length} focused=${activeFocusGarments.length} linked=${currentLinked.length} promptChars=${systemPrompt.length}`
   );
 
   return {
-    content: finalReply,
-    referencedGarmentIds: finalRefs,
-    suggestedOutfit: finalSuggestedOutfit,
-    avatarState: finalAvatarState,
-    sessionTitle: finalSessionTitle,
+    content: parsed.reply,
+    referencedGarmentIds: validRefs,
+    suggestedOutfit,
+    avatarState: parsed.avatar_state,
+    sessionTitle: parsed.session_title,
     meta,
   };
 }

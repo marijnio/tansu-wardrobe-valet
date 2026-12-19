@@ -422,7 +422,6 @@ export const api = {
     valetId?: string;
     occasion?: string;
     focusGarmentId?: string;
-    visual_check?: boolean;
     llm_mode?: LlmModelMode;
   }) =>
     request<DailyPullResponse>('/api/daily-pull/generate', {
@@ -519,7 +518,6 @@ export const api = {
       attachedGarmentIds?: string[];
       ignoredUrls?: string[];
       includePhotos?: boolean;
-      visualCheck?: boolean;
       reuseUserMessageId?: string;
     },
     options?: {
@@ -548,9 +546,6 @@ export const api = {
           : {}),
         ...(body.includePhotos !== undefined
           ? { include_photos: body.includePhotos }
-          : {}),
-        ...(body.visualCheck !== undefined
-          ? { visual_check: body.visualCheck }
           : {}),
         ...(body.reuseUserMessageId
           ? { reuse_user_message_id: body.reuseUserMessageId }

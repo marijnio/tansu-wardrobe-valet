@@ -894,7 +894,6 @@ export function getCachedDailyPull(
     ? AiRequestTraceSchema.safeParse(parsedTraceRaw)
     : null;
   const aiTrace = parsedTrace?.success ? parsedTrace.data : null;
-  const step2 = aiTrace?.steps.find((s) => s.step === 2);
 
   return {
     date_key: String(row.date_key),
@@ -910,12 +909,6 @@ export function getCachedDailyPull(
     avatar_state: (row.avatar_state as AvatarState) || 'default',
     summary_line: String(row.summary_line ?? ''),
     llm_model: (row.llm_model as string | null) ?? null,
-    ...(step2
-      ? {
-          visual_check_used: true,
-          visual_check_image_count: step2.images.length,
-        }
-      : {}),
     ...(aiTrace ? { ai_trace: aiTrace } : {}),
     created_at: String(row.created_at),
   };
