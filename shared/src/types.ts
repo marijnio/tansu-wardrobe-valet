@@ -214,7 +214,7 @@ export const DEFAULT_AI_EXCLUDED_CATEGORIES = [
 ] as const;
 
 const ACTIVE_OCCASION_REGEX =
-  /\b(gym|workout|sport|sports|run|running|jog|jogging|training|hike|hiking|cycling|bike|biking|yoga|pilates|climb|climbing|tennis|padel|swim|swimming|active|activewear|fitness|exercise)\b/i;
+  /\b(gym|workout|sport|sports|run|running|jog|jogging|training|hike|hiking|cycling|bike|biking|yoga|pilates|climb|climbing|tennis|padel|swim|swimming|active|activewear|athleisure|fitness|exercise|outdoors|outdoor|lounge|lounging)\b/i;
 
 export function isActiveOccasion(occasion: string | null | undefined): boolean {
   if (!occasion) return false;
@@ -616,15 +616,108 @@ export const UpdateGarmentSchema = CreateGarmentSchema.partial().extend({
 });
 export type UpdateGarmentInput = z.infer<typeof UpdateGarmentSchema>;
 
+export const OCCASION_GROUPS = [
+  'Daily & Active',
+  'Casual & Work',
+  'Evening & Dressy',
+] as const;
+export type OccasionGroup = (typeof OCCASION_GROUPS)[number];
+
+export interface OccasionOption {
+  readonly name: DefaultOccasion;
+  readonly description: string;
+  readonly group: OccasionGroup;
+}
+
 export const DEFAULT_OCCASIONS = [
   'Everyday',
-  'Work / Office',
-  'Dinner / Date',
-  'Formal / Event',
-  'Workout / Gym',
-  'Travel / Outdoors',
+  'Lounge',
+  'Gym',
+  'Outdoors',
+  'Traveling',
+  'Casual',
+  'Smart Casual',
+  'Office',
+  'Business Formal',
+  'Date Night',
+  'Cocktail',
+  'Formal',
 ] as const;
 export type DefaultOccasion = (typeof DEFAULT_OCCASIONS)[number];
+
+export const DEFAULT_OCCASION_OPTIONS: readonly OccasionOption[] = [
+  {
+    name: 'Everyday',
+    description: 'Errands, casual routines & WFH',
+    group: 'Daily & Active',
+  },
+  {
+    name: 'Lounge',
+    description: 'Sleepwear & relaxing at home',
+    group: 'Daily & Active',
+  },
+  {
+    name: 'Gym',
+    description: 'Workouts, activewear & athleisure',
+    group: 'Daily & Active',
+  },
+  {
+    name: 'Outdoors',
+    description: 'Hiking, utility & rainy/cold days',
+    group: 'Daily & Active',
+  },
+  {
+    name: 'Traveling',
+    description: 'Flights, road trips & comfort-first layers',
+    group: 'Daily & Active',
+  },
+  {
+    name: 'Casual',
+    description: 'Weekend hangs & casual dining',
+    group: 'Casual & Work',
+  },
+  {
+    name: 'Smart Casual',
+    description: 'Brunch, nice dinners & polished casual',
+    group: 'Casual & Work',
+  },
+  {
+    name: 'Office',
+    description: 'Business casual & everyday workwear',
+    group: 'Casual & Work',
+  },
+  {
+    name: 'Business Formal',
+    description: 'Suits, interviews & presentations',
+    group: 'Casual & Work',
+  },
+  {
+    name: 'Date Night',
+    description: 'Going out, bars & evening plans',
+    group: 'Evening & Dressy',
+  },
+  {
+    name: 'Cocktail',
+    description: 'Semi-formal parties & receptions',
+    group: 'Evening & Dressy',
+  },
+  {
+    name: 'Formal',
+    description: 'Black tie, galas & formal weddings',
+    group: 'Evening & Dressy',
+  },
+];
+
+export function getOccasionDescription(
+  occasion: string | null | undefined
+): string | undefined {
+  if (!occasion) return undefined;
+  const trimmed = occasion.trim().toLowerCase();
+  const match = DEFAULT_OCCASION_OPTIONS.find(
+    (o) => o.name.toLowerCase() === trimmed
+  );
+  return match?.description;
+}
 
 export const RAIN_EXPOSURE_LEVELS = ['avoid', 'light', 'heavy'] as const;
 export type RainExposureLevel = (typeof RAIN_EXPOSURE_LEVELS)[number];

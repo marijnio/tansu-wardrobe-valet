@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { DEFAULT_OCCASIONS } from '@tansu/shared';
+import { DEFAULT_OCCASIONS, getOccasionDescription } from '@tansu/shared';
 import { useValet } from '../context/ValetContext';
 import { ValetPortrait } from './ValetPortrait';
 
@@ -21,7 +21,7 @@ export function ValetCallInModal() {
     showToast,
   } = useValet();
 
-  const [occasion, setOccasion] = useState('Dinner / Date');
+  const [occasion, setOccasion] = useState('Date Night');
 
   if (!callInModalOpen) return null;
 
@@ -74,6 +74,7 @@ export function ValetCallInModal() {
               <button
                 key={preset}
                 type="button"
+                title={getOccasionDescription(preset)}
                 onClick={() => setOccasion(preset)}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                   occasion === preset
@@ -85,6 +86,11 @@ export function ValetCallInModal() {
               </button>
             ))}
           </div>
+          {getOccasionDescription(occasion) && (
+            <p className="text-[11px] text-muted m-0">
+              {getOccasionDescription(occasion)}
+            </p>
+          )}
           <input
             type="text"
             value={occasion}

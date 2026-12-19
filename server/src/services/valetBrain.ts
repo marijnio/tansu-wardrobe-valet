@@ -7,6 +7,7 @@ import {
   MAX_CHAT_ATTACHED_GARMENTS,
   MAX_CHAT_PRODUCT_URLS,
   MAX_CHAT_VISION_IMAGES,
+  getOccasionDescription,
   isGarmentWearable,
   summarizeWeatherWindow,
   type AiRequestContextSection,
@@ -281,10 +282,12 @@ ${focusNote}`
   );
 
   const inventorySummary = summarizeInventoryForLlm(availableGarments);
+  const occasionDescription = getOccasionDescription(params.occasion);
   const userPayload = JSON.stringify({
     target_date: dateKey,
     target_date_label: targetDateLabel,
     occasion: params.occasion,
+    ...(occasionDescription ? { occasion_guidance: occasionDescription } : {}),
     requested_outfit_count: outfitCount,
     time_window: `${windowInfo.label} (${windowInfo.shortRange})`,
     user_rain_exposure: rainExposure,

@@ -99,8 +99,11 @@ test('DEFAULT_AI_EXCLUDED_CATEGORIES defaults to activewear and underwear', () =
   ]);
 });
 
-test('isActiveOccasion detects sporty occasions accurately', () => {
+test('isActiveOccasion detects sporty, outdoors, and lounge occasions accurately', () => {
   for (const occ of [
+    'Gym',
+    'Outdoors',
+    'Lounge',
     'Workout / Gym',
     'Gym / Errands',
     'Morning run',
@@ -115,10 +118,14 @@ test('isActiveOccasion detects sporty occasions accurately', () => {
 
   for (const occ of [
     'Everyday',
-    'Work / Office',
-    'Dinner / Date',
-    'Formal / Event',
-    'Travel / Outdoors',
+    'Traveling',
+    'Casual',
+    'Smart Casual',
+    'Office',
+    'Business Formal',
+    'Date Night',
+    'Cocktail',
+    'Formal',
     'Meeting / Office',
     'City walking & dinners',
     'Rainy Commute',

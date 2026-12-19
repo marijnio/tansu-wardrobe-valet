@@ -166,17 +166,23 @@ function openaiJson(contentObj: unknown): Response {
   );
 }
 
-test('DEFAULT_OCCASIONS is MECE and only Workout / Gym triggers activewear', () => {
+test('DEFAULT_OCCASIONS has the 12 occasions and Lounge, Gym, Outdoors trigger activewear', () => {
   assert.deepEqual([...DEFAULT_OCCASIONS], [
     'Everyday',
-    'Work / Office',
-    'Dinner / Date',
-    'Formal / Event',
-    'Workout / Gym',
-    'Travel / Outdoors',
+    'Lounge',
+    'Gym',
+    'Outdoors',
+    'Traveling',
+    'Casual',
+    'Smart Casual',
+    'Office',
+    'Business Formal',
+    'Date Night',
+    'Cocktail',
+    'Formal',
   ]);
   const activeMatches = DEFAULT_OCCASIONS.filter((o) => isActiveOccasion(o));
-  assert.deepEqual(activeMatches, ['Workout / Gym']);
+  assert.deepEqual(activeMatches, ['Lounge', 'Gym', 'Outdoors']);
 });
 
 test('summarizeWeatherWindow isolates morning rain from dry evening and suggests appropriate rain exposure', () => {
@@ -226,7 +232,7 @@ test('generateDailyPull passes outfitCount, rainExposure, dayWindow, and extraNo
 
   const pull = await generateDailyPull({
     valetId: 'chino',
-    occasion: 'Work / Office',
+    occasion: 'Office',
     weather: makeWeather(hourly),
     garments: GARMENTS,
     outfitCount: 1,
@@ -268,6 +274,7 @@ test('generateDailyPull passes outfitCount, rainExposure, dayWindow, and extraNo
   assert.ok(systemMsg.includes('Curate exactly 1 complete, distinct outfit'));
   assert.ok(systemMsg.includes('Rain exposure is "avoid"'));
   assert.equal(userMsg.requested_outfit_count, 1);
+  assert.equal(userMsg.occasion_guidance, 'Business casual & everyday workwear');
   assert.equal(userMsg.user_rain_exposure, 'avoid');
   assert.equal(userMsg.user_extra_note, 'Cold office AC, wearing loafers');
   assert.equal(userMsg.weather.precipitation_total_mm, 0);
@@ -283,21 +290,21 @@ test('generateDailyPull passes outfitCount, rainExposure, dayWindow, and extraNo
   const updated = setDailyPullSelectedRecommendation(
     pull.date_key,
     'chino',
-    'Work / Office',
+    'Office',
     chosenId
   );
   assert.equal(updated, true);
 
-  const cached = getCachedDailyPull(pull.date_key, 'chino', 'Work / Office');
+  const cached = getCachedDailyPull(pull.date_key, 'chino', 'Office');
   assert.equal(cached?.selected_recommendation_id, chosenId);
 
   setDailyPullSelectedRecommendation(
     pull.date_key,
     'chino',
-    'Work / Office',
+    'Office',
     null
   );
-  const cleared = getCachedDailyPull(pull.date_key, 'chino', 'Work / Office');
+  const cleared = getCachedDailyPull(pull.date_key, 'chino', 'Office');
   assert.equal(cleared?.selected_recommendation_id, null);
 });
 

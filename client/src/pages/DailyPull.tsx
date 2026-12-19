@@ -8,8 +8,6 @@ import {
   Plus,
   Sparkles,
   Droplets,
-  Bookmark,
-  X,
   BarChart3,
   Umbrella,
 } from 'lucide-react';
@@ -35,6 +33,7 @@ import {
   LlmModelToggle,
   getModelLabelForMode,
 } from '../components/LlmModelToggle';
+import { OccasionSelector } from '../components/OccasionSelector';
 import { ValetAvatarPanel } from '../components/ValetAvatarPanel';
 import { WeatherForecastChart } from '../components/WeatherForecastChart';
 import { useValet } from '../context/ValetContext';
@@ -281,8 +280,6 @@ export function DailyPull() {
   } = useValet();
 
   const [occasion, setOccasion] = useState(calledInOccasion || 'Everyday');
-  const [customInputOpen, setCustomInputOpen] = useState(false);
-  const [customNote, setCustomNote] = useState('');
   const [savingPreset, setSavingPreset] = useState(false);
   const [pull, setPull] = useState<DailyPullResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -452,7 +449,6 @@ export function DailyPull() {
 
   const savedOccasions = settings?.custom_occasions ?? [];
   const allPresets = [...OCCASIONS, ...savedOccasions];
-  const isCustomActive = !allPresets.includes(occasion);
 
   const clearFocusParam = () => {
     if (!focusGarmentId) return;
@@ -485,17 +481,6 @@ export function DailyPull() {
       nextParams.set('date', nextDate);
     }
     setSearchParams(nextParams, { replace: false });
-  };
-
-  const handleApplyCustom = () => {
-    const trimmed = customNote.trim();
-    if (!trimmed) return;
-    if (trimmed.length > 200) {
-      showToast('Keep your day description under 200 characters.');
-      return;
-    }
-    selectOccasion(trimmed);
-    setCustomInputOpen(false);
   };
 
   const handleSavePreset = async () => {
@@ -668,129 +653,26 @@ export function DailyPull() {
           )}
         </div>
 
-        {/* Occasion Pill Strip */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-white border border-[var(--border)]">
-            {OCCASIONS.map((occ) => {
-              const isCached = pull?.cached_occasions?.includes(occ) ?? false;
-              return (
-                <button
-                  key={occ}
-                  type="button"
-                  onClick={() => selectOccasion(occ)}
-                  title={
-                    isCached
-                      ? `Cached for ${isToday ? 'today' : shortActiveDate} — no tokens needed`
-                      : 'Not generated yet — will ask to confirm'
-                  }
-                  className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                    occasion === occ
-                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                      : 'text-muted hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <span>{occ}</span>
-                    {isCached && (
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          occasion === occ
-                            ? 'bg-[var(--accent-ink)]'
-                            : 'bg-[var(--accent)]'
-                        }`}
-                      />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-
-            {savedOccasions.map((occ) => {
-              const isCached = pull?.cached_occasions?.includes(occ) ?? false;
-              const isSelected = occasion === occ;
-              return (
-                <span
-                  key={occ}
-                  className={`inline-flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full text-xs font-medium transition-colors ${
-                    isSelected
-                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                      : 'bg-[var(--surface)] text-[var(--ink)]'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => selectOccasion(occ)}
-                    title={
-                      isCached
-                        ? `Cached for ${isToday ? 'today' : shortActiveDate} — no tokens needed`
-                        : 'Saved custom day — click to select'
-                    }
-                    className="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit font-inherit"
-                  >
-                    <span className="max-w-[160px] truncate">{occ}</span>
-                    {isCached && (
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          isSelected
-                            ? 'bg-[var(--accent-ink)]'
-                            : 'bg-[var(--accent)]'
-                        }`}
-                      />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleRemovePreset(occ)}
-                    aria-label={`Remove ${occ}`}
-                    title="Remove saved preset"
-                    className="p-0.5 rounded-full hover:bg-black/10 cursor-pointer bg-transparent border-0 text-inherit opacity-70 hover:opacity-100"
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              );
-            })}
-
-            {isCustomActive && (
-              <span className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 rounded-full text-xs font-medium bg-[var(--accent)] text-[var(--accent-ink)]">
-                <span className="max-w-[180px] truncate" title={occasion}>
-                  {occasion}
-                </span>
-                {occasion.length <= 120 && (
-                  <button
-                    type="button"
-                    disabled={savingPreset}
-                    onClick={() => void handleSavePreset()}
-                    title="Save as preset"
-                    aria-label="Save as preset"
-                    className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer bg-transparent border-0 text-inherit opacity-85 hover:opacity-100"
-                  >
-                    <Bookmark size={11} />
-                  </button>
-                )}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setCustomInputOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
-                customInputOpen
-                  ? 'bg-[var(--ink)] text-white'
-                  : 'text-muted hover:text-[var(--ink)]'
-              }`}
-            >
-              <Plus size={12} />
-              <span>Custom</span>
-            </button>
-          </div>
+        {/* Occasion Selector & Refresh */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <OccasionSelector
+            occasion={occasion}
+            cachedOccasions={pull?.cached_occasions ?? []}
+            savedOccasions={savedOccasions}
+            dateHint={isToday ? 'today' : shortActiveDate}
+            savingPreset={savingPreset}
+            onSelect={selectOccasion}
+            onSavePreset={handleSavePreset}
+            onRemovePreset={handleRemovePreset}
+            onInvalidCustom={showToast}
+          />
 
           {hasPull && (
             <button
               type="button"
               disabled={generating || loading}
               onClick={() => setConfirmingRefresh((prev) => !prev)}
-              className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white"
+              className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white shrink-0"
               title="Ask your valet for new outfit ideas (uses AI)"
             >
               <RefreshCw
@@ -802,41 +684,6 @@ export function DailyPull() {
           )}
         </div>
       </section>
-
-      {customInputOpen && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleApplyCustom();
-          }}
-          className="flex items-center gap-2 max-w-xl"
-        >
-          <input
-            type="text"
-            autoFocus
-            value={customNote}
-            onChange={(e) => setCustomNote(e.target.value)}
-            maxLength={200}
-            placeholder="Describe your day (e.g. Kids at home, forest walk, coffee at grandparents)"
-            className="tansu-input flex-1 text-xs bg-white"
-          />
-          <button
-            type="submit"
-            disabled={!customNote.trim()}
-            className="tansu-btn tansu-btn-primary px-3.5 py-2 text-xs shrink-0"
-          >
-            Set day
-          </button>
-          <button
-            type="button"
-            onClick={() => setCustomInputOpen(false)}
-            className="tansu-btn tansu-btn-ghost p-2 shrink-0"
-            aria-label="Cancel custom day"
-          >
-            <X size={14} />
-          </button>
-        </form>
-      )}
 
       {/* Compact 7-day forecast date strip */}
       {dailyForecast.length > 1 && (
