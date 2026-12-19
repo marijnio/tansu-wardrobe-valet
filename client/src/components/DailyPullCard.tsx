@@ -7,6 +7,7 @@ interface DailyPullCardProps {
   recommendation: OutfitRecommendation;
   index: number;
   isSelected?: boolean;
+  isToday?: boolean;
   onToggleSelect?: () => void;
   selecting?: boolean;
 }
@@ -20,6 +21,7 @@ export function DailyPullCard({
   recommendation,
   index,
   isSelected = false,
+  isToday = true,
   onToggleSelect,
   selecting = false,
 }: DailyPullCardProps) {
@@ -42,7 +44,7 @@ export function DailyPullCard({
               </span>
               {isSelected && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent)] text-[var(--accent-ink)]">
-                  <Check size={11} /> Wearing today
+                  <Check size={11} /> {isToday ? 'Wearing today' : 'Planned look'}
                 </span>
               )}
             </div>
@@ -63,12 +65,16 @@ export function DailyPullCard({
               }`}
               title={
                 isSelected
-                  ? 'Unmark this look as today’s pick'
-                  : 'Mark this look as what you are wearing today'
+                  ? isToday
+                    ? 'Unmark this look as today’s pick'
+                    : 'Unmark this planned look'
+                  : isToday
+                  ? 'Mark this look as what you are wearing today'
+                  : 'Save this look as your planned pick for this day'
               }
             >
               <Check size={11} className={isSelected ? 'opacity-100' : 'opacity-60'} />
-              <span>{isSelected ? 'Picked' : 'Wearing this'}</span>
+              <span>{isSelected ? 'Picked' : isToday ? 'Wearing this' : 'Pick this'}</span>
             </button>
           )}
         </div>

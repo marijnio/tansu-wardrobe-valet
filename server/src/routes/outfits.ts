@@ -8,6 +8,7 @@ import {
   RainExposureLevelSchema,
   filterGarmentsForAi,
   isGarmentWearable,
+  isValidIsoDate,
 } from '@tansu/shared';
 import {
   clearDailyPullsForToday,
@@ -27,9 +28,20 @@ import {
   getValetById,
   hasValetId,
 } from '../services/valets.js';
-import { getWeather } from '../services/weather.js';
+import { getWeatherForDate } from '../services/weather.js';
 
 export const outfitRoutes = new Hono();
+
+function formatShortDate(dateKey: string): string {
+  const dt = new Date(`${dateKey}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return dateKey;
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
 function hydrateRecommendations(
   recommendations: Array<{
@@ -66,7 +78,27 @@ outfitRoutes.get('/daily-pull', async (c) => {
       ? reqValet
       : settings.primary_valet_id ?? getDefaultValetId();
   const occasion = (c.req.query('occasion') || 'Everyday').trim();
-  const dateKey = new Date().toISOString().slice(0, 10);
+  const reqDate = c.req.query('date')?.trim();
+  if (reqDate && !isValidIsoDate(reqDate)) {
+    return c.json({ error: 'Invalid date format (expected YYYY-MM-DD)' }, 400);
+  }
+
+  const weather = await getWeatherForDate({
+    locationName: settings.location_name,
+    latitude: settings.latitude,
+    longitude: settings.longitude,
+    unit: settings.temp_unit,
+    date: reqDate || undefined,
+  });
+  if (!weather) {
+    return c.json(
+      { error: 'Requested date is outside the 7-day forecast range' },
+      400
+    );
+  }
+
+  const dateKey = weather.date ?? new Date().toISOString().slice(0, 10);
+  const isToday = weather.is_today ?? true;
 
   const enriched = enrichGarmentsWithCare(listGarments());
   const byId = new Map(enriched.map((g) => [g.id, g]));
@@ -77,13 +109,6 @@ outfitRoutes.get('/daily-pull', async (c) => {
     (g) => g.care_status === 'in_laundry'
   ).length;
   const cachedOccasions = listCachedDailyPullOccasions(dateKey, valetId);
-
-  const weather = await getWeather({
-    locationName: settings.location_name,
-    latitude: settings.latitude,
-    longitude: settings.longitude,
-    unit: settings.temp_unit,
-  });
 
   const cached = getCachedDailyPull(dateKey, valetId, occasion);
   if (cached) {
@@ -122,7 +147,9 @@ outfitRoutes.get('/daily-pull', async (c) => {
       ? valet.microcopy.empty_closet
       : availableCount < 2
       ? valet.microcopy.laundry_alert
-      : `Weather is ${weather.temperature}°${weather.unit} (${weather.condition}). Ready to pull ${occasion} outfits whenever you confirm.`;
+      : isToday
+      ? `Weather is ${weather.temperature}°${weather.unit} (${weather.condition}). Ready to pull ${occasion} outfits whenever you confirm.`
+      : `Forecast for ${formatShortDate(dateKey)}: ${weather.temp_min}–${weather.temp_max}°${weather.unit} (${weather.condition}). Ready to pull ${occasion} outfits whenever you confirm.`;
 
   return c.json({
     date_key: dateKey,
@@ -148,6 +175,10 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     .object({
       valetId: z.string().optional(),
       occasion: z.string().trim().min(1).max(200).default('Everyday'),
+      date: z
+        .string()
+        .refine(isValidIsoDate, 'Date must be a valid YYYY-MM-DD date')
+        .optional(),
       focusGarmentId: z.string().optional(),
       llm_mode: LlmModelModeSchema.optional(),
       outfit_count: OutfitCountSchema.optional(),
@@ -171,12 +202,20 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
   const activeGarments = enriched.filter((g) => !g.archived);
   const totalCount = activeGarments.length;
   const availableCount = activeGarments.filter(isGarmentWearable).length;
-  const weather = await getWeather({
+  const weather = await getWeatherForDate({
     locationName: settings.location_name,
     latitude: settings.latitude,
     longitude: settings.longitude,
     unit: settings.temp_unit,
+    date: parsed.data.date,
   });
+  if (!weather) {
+    return c.json(
+      { error: 'Requested date is outside the 7-day forecast range' },
+      400
+    );
+  }
+  const dateKey = weather.date ?? new Date().toISOString().slice(0, 10);
 
   const effectiveLlmMode = resolveEffectiveLlmMode(
     settings,
@@ -205,6 +244,7 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     occasion: parsed.data.occasion,
     weather,
     garments: aiGarments,
+    dateKey,
     focusGarmentId: parsed.data.focusGarmentId,
     excludedSummary,
     llmMode: effectiveLlmMode,
@@ -234,6 +274,10 @@ outfitRoutes.post('/daily-pull/select', async (c) => {
     .object({
       valetId: z.string().optional(),
       occasion: z.string().trim().min(1).max(200).default('Everyday'),
+      date: z
+        .string()
+        .refine(isValidIsoDate, 'Date must be a valid YYYY-MM-DD date')
+        .optional(),
       recommendationId: z.string().trim().min(1).nullable(),
     })
     .safeParse(body);
@@ -247,7 +291,17 @@ outfitRoutes.post('/daily-pull/select', async (c) => {
     parsed.data.valetId && hasValetId(parsed.data.valetId)
       ? parsed.data.valetId
       : settings.primary_valet_id ?? getDefaultValetId();
-  const dateKey = new Date().toISOString().slice(0, 10);
+
+  let dateKey = parsed.data.date;
+  if (!dateKey) {
+    const weather = await getWeatherForDate({
+      locationName: settings.location_name,
+      latitude: settings.latitude,
+      longitude: settings.longitude,
+      unit: settings.temp_unit,
+    });
+    dateKey = weather?.date ?? new Date().toISOString().slice(0, 10);
+  }
 
   const updated = setDailyPullSelectedRecommendation(
     dateKey,
@@ -257,7 +311,7 @@ outfitRoutes.post('/daily-pull/select', async (c) => {
   );
 
   if (!updated) {
-    return c.json({ error: 'No cached pull found for today' }, 404);
+    return c.json({ error: 'No cached pull found for that date' }, 404);
   }
 
   return c.json({

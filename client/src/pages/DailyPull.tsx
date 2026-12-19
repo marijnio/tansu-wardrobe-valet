@@ -19,6 +19,7 @@ import {
   DEFAULT_OCCASIONS,
   OUTFIT_COUNT_OPTIONS,
   isActiveOccasion,
+  isValidIsoDate,
   summarizeWeatherWindow,
   type DailyPullResponse,
   type DayWindow,
@@ -80,6 +81,63 @@ const RAIN_EXPOSURE_OPTIONS: Array<{
   },
 ];
 
+function parseIsoDateUtc(dateKey: string): Date {
+  return new Date(`${dateKey}T12:00:00Z`);
+}
+
+function formatDayStripLabel(dateKey: string, idx: number): string {
+  if (idx === 0) return 'Today';
+  if (idx === 1) return 'Tomorrow';
+  const dt = parseIsoDateUtc(dateKey);
+  if (Number.isNaN(dt.getTime())) return dateKey;
+  return dt.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' });
+}
+
+function formatDayNumber(dateKey: string): string {
+  const dt = parseIsoDateUtc(dateKey);
+  if (Number.isNaN(dt.getTime())) return '';
+  return String(dt.getUTCDate());
+}
+
+function formatFullDateLabel(dateKey: string): string {
+  const dt = parseIsoDateUtc(dateKey);
+  if (Number.isNaN(dt.getTime())) return dateKey;
+  return dt.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function formatShortDateText(dateKey: string): string {
+  const dt = parseIsoDateUtc(dateKey);
+  if (Number.isNaN(dt.getTime())) return dateKey;
+  return dt.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function formatPossessiveDayTitle(
+  dateKey: string,
+  todayKey: string | undefined,
+  tomorrowKey: string | undefined,
+  noun: 'pull' | 'forecast'
+): string {
+  if (!todayKey || dateKey === todayKey) return `Today’s ${noun}`;
+  if (tomorrowKey && dateKey === tomorrowKey) return `Tomorrow’s ${noun}`;
+  const dt = parseIsoDateUtc(dateKey);
+  if (Number.isNaN(dt.getTime())) return `${noun === 'pull' ? 'Pull' : 'Forecast'} for ${dateKey}`;
+  const weekday = dt.toLocaleDateString(undefined, {
+    weekday: 'long',
+    timeZone: 'UTC',
+  });
+  return `${weekday}’s ${noun}`;
+}
+
 interface PullOptionsControlsProps {
   rainExposure: RainExposureLevel;
   onRainExposureChange: (next: RainExposureLevel) => void;
@@ -88,6 +146,7 @@ interface PullOptionsControlsProps {
   onOutfitCountChange: (next: OutfitCount) => void;
   extraNote: string;
   onExtraNoteChange: (next: string) => void;
+  isToday?: boolean;
   disabled?: boolean;
   align?: 'center' | 'left';
 }
@@ -100,6 +159,7 @@ function PullOptionsControls({
   onOutfitCountChange,
   extraNote,
   onExtraNoteChange,
+  isToday = true,
   disabled = false,
   align = 'center',
 }: PullOptionsControlsProps) {
@@ -139,7 +199,7 @@ function PullOptionsControls({
                   onClick={() => onRainExposureChange(opt.value)}
                   title={
                     opt.value === suggestedExposure
-                      ? `${opt.hint} (Suggested for today)`
+                      ? `${opt.hint} (Suggested for ${isToday ? 'today' : 'this day'})`
                       : opt.hint
                   }
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors border-0 ${
@@ -195,7 +255,7 @@ function PullOptionsControls({
           value={extraNote}
           onChange={(e) => onExtraNoteChange(e.target.value)}
           maxLength={200}
-          placeholder="Optional note for today (e.g. biking 20 min, cold office AC, want to wear boots)"
+          placeholder={`Optional note for ${isToday ? 'today' : 'this day'} (e.g. biking 20 min, cold office AC, want to wear boots)`}
           className="tansu-input px-3 py-1.5 text-xs bg-white"
         />
       </div>
@@ -206,6 +266,10 @@ function PullOptionsControls({
 export function DailyPull() {
   const [searchParams, setSearchParams] = useSearchParams();
   const focusGarmentId = searchParams.get('focus') ?? undefined;
+  const rawDateParam = searchParams.get('date') ?? '';
+  const selectedDateParam = isValidIsoDate(rawDateParam)
+    ? rawDateParam
+    : undefined;
 
   const {
     activeValet,
@@ -287,6 +351,7 @@ export function DailyPull() {
       const res = await api.getDailyPull({
         valetId: activeValet.id,
         occasion,
+        ...(selectedDateParam ? { date: selectedDateParam } : {}),
       });
       if (seq !== loadSeqRef.current) return;
       setPull(res);
@@ -300,7 +365,7 @@ export function DailyPull() {
         setLoading(false);
       }
     }
-  }, [activeValet, occasion, showToast]);
+  }, [activeValet, occasion, selectedDateParam, showToast]);
 
   useEffect(() => {
     void loadPull();
@@ -314,6 +379,7 @@ export function DailyPull() {
       const res = await api.generateDailyPull({
         valetId: activeValet.id,
         occasion,
+        ...(selectedDateParam ? { date: selectedDateParam } : {}),
         focusGarmentId,
         llm_mode: pullLlmMode,
         outfit_count: outfitCount,
@@ -324,7 +390,9 @@ export function DailyPull() {
       setPull(res);
       setConfirmingRefresh(false);
       if (focusGarmentId) {
-        setSearchParams({}, { replace: true });
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete('focus');
+        setSearchParams(nextParams, { replace: true });
       }
     } catch (err) {
       showToast(
@@ -351,6 +419,7 @@ export function DailyPull() {
       await api.selectDailyPullLook({
         valetId: activeValet.id,
         occasion,
+        ...(pull.date_key ? { date: pull.date_key } : {}),
         recommendationId: nextId,
       });
     } catch (err) {
@@ -385,10 +454,37 @@ export function DailyPull() {
   const allPresets = [...OCCASIONS, ...savedOccasions];
   const isCustomActive = !allPresets.includes(occasion);
 
+  const clearFocusParam = () => {
+    if (!focusGarmentId) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('focus');
+    setSearchParams(nextParams);
+  };
+
   const selectOccasion = (next: string) => {
-    if (focusGarmentId) setSearchParams({});
+    clearFocusParam();
     setConfirmingRefresh(false);
     setOccasion(next);
+  };
+
+  const dailyForecast = weather?.daily ?? [];
+  const todayKey = dailyForecast[0]?.date;
+  const tomorrowKey = dailyForecast[1]?.date;
+  const activeDateKey =
+    selectedDateParam ?? weather?.date ?? pull?.date_key ?? todayKey ?? new Date().toISOString().slice(0, 10);
+  const isToday = todayKey ? activeDateKey === todayKey : weather?.is_today ?? true;
+
+  const selectDate = (nextDate: string) => {
+    if (nextDate === activeDateKey) return;
+    setConfirmingRefresh(false);
+    setRainExposureTouched(false);
+    const nextParams = new URLSearchParams(searchParams);
+    if (todayKey && nextDate === todayKey) {
+      nextParams.delete('date');
+    } else {
+      nextParams.set('date', nextDate);
+    }
+    setSearchParams(nextParams, { replace: false });
   };
 
   const handleApplyCustom = () => {
@@ -451,11 +547,20 @@ export function DailyPull() {
     pullLlmMode === 'gemini_neon'
       ? Boolean(settings?.gemini_neon_available)
       : Boolean(settings?.llm_env_configured ?? settings?.llm_configured);
-  const dateLabel = new Date().toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-  });
+  const dateLabel = formatFullDateLabel(activeDateKey);
+  const shortActiveDate = formatShortDateText(activeDateKey);
+  const pageTitle = formatPossessiveDayTitle(
+    activeDateKey,
+    todayKey,
+    tomorrowKey,
+    'pull'
+  );
+  const chartTitle = formatPossessiveDayTitle(
+    activeDateKey,
+    todayKey,
+    tomorrowKey,
+    'forecast'
+  );
 
   const hasPull = Boolean(
     !loading &&
@@ -511,17 +616,21 @@ export function DailyPull() {
         <div>
           <p className="text-xs text-muted m-0">{dateLabel}</p>
           <h1 className="text-2xl font-semibold tracking-tight m-0 mt-0.5">
-            Today’s pull
+            {pageTitle}
           </h1>
           {weather ? (
             <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-sm text-[var(--ink)] tabular-nums">
                 <Thermometer size={15} className="text-muted" />
-                {weather.temperature}°{weather.unit}
+                {isToday
+                  ? `${weather.temperature}°${weather.unit}`
+                  : `${weather.temp_min}–${weather.temp_max}°${weather.unit}`}
               </span>
               <span className="text-muted">
-                {weather.location_name} · {weather.condition} · Low{' '}
-                {weather.temp_min}° / High {weather.temp_max}°
+                {weather.location_name} · {weather.condition}
+                {isToday
+                  ? ` · Low ${weather.temp_min}° / High ${weather.temp_max}°`
+                  : ''}
               </span>
               {weather.is_rainy && (
                 <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--ink)] inline-flex items-center gap-1 font-medium tabular-nums">
@@ -571,7 +680,7 @@ export function DailyPull() {
                   onClick={() => selectOccasion(occ)}
                   title={
                     isCached
-                      ? 'Cached today — no tokens needed'
+                      ? `Cached for ${isToday ? 'today' : shortActiveDate} — no tokens needed`
                       : 'Not generated yet — will ask to confirm'
                   }
                   className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
@@ -613,7 +722,7 @@ export function DailyPull() {
                     onClick={() => selectOccasion(occ)}
                     title={
                       isCached
-                        ? 'Cached today — no tokens needed'
+                        ? `Cached for ${isToday ? 'today' : shortActiveDate} — no tokens needed`
                         : 'Saved custom day — click to select'
                     }
                     className="inline-flex items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0 text-inherit font-inherit"
@@ -729,12 +838,63 @@ export function DailyPull() {
         </form>
       )}
 
+      {/* Compact 7-day forecast date strip */}
+      {dailyForecast.length > 1 && (
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+          role="group"
+          aria-label="Forecast date"
+        >
+          {dailyForecast.slice(0, 7).map((day, idx) => {
+            const active = day.date === activeDateKey;
+            const dayName = formatDayStripLabel(day.date, idx);
+            const dayNum = formatDayNumber(day.date);
+            return (
+              <button
+                key={day.date}
+                type="button"
+                aria-pressed={active}
+                onClick={() => selectDate(day.date)}
+                title={`${formatFullDateLabel(day.date)} · ${day.condition} · ${day.temp_min}° / ${day.temp_max}°`}
+                className={`shrink-0 flex flex-col items-start gap-0.5 px-3 py-2 rounded-xl border text-left cursor-pointer transition-colors min-w-[92px] ${
+                  active
+                    ? 'bg-[var(--ink)] text-white border-[var(--ink)]'
+                    : 'bg-white text-[var(--ink)] border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
+                }`}
+              >
+                <div className="w-full flex items-center justify-between gap-2 text-[11px] font-semibold leading-none">
+                  <span>
+                    {dayName}
+                    {idx >= 2 && dayNum ? ` ${dayNum}` : ''}
+                  </span>
+                  {day.is_rainy && (
+                    <Droplets
+                      size={11}
+                      className={active ? 'text-sky-300' : 'text-sky-600'}
+                    />
+                  )}
+                </div>
+                <div
+                  className={`text-[11px] tabular-nums leading-tight ${
+                    active ? 'text-white/80' : 'text-muted'
+                  }`}
+                >
+                  {day.temp_min}° / {day.temp_max}°
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Hourly Temperature & Precipitation Chart */}
       {weather && chartOpen && hasHourlyForecast && (
         <WeatherForecastChart
           weather={weather}
           dayWindow={dayWindow}
           onDayWindowChange={setDayWindow}
+          title={chartTitle}
+          isToday={isToday}
         />
       )}
 
@@ -791,6 +951,7 @@ export function DailyPull() {
             onOutfitCountChange={handleOutfitCountChange}
             extraNote={extraNote}
             onExtraNoteChange={setExtraNote}
+            isToday={isToday}
             disabled={generating}
             align="center"
           />
@@ -818,7 +979,7 @@ export function DailyPull() {
             <button
               type="button"
               disabled={generating}
-              onClick={() => setSearchParams({})}
+              onClick={clearFocusParam}
               className="tansu-btn tansu-btn-ghost px-3.5 py-2 text-xs"
             >
               Cancel
@@ -833,7 +994,9 @@ export function DailyPull() {
             </h2>
             <p className="text-xs text-muted m-0 leading-relaxed">
               {canGenerateWithSelectedModel
-                ? `No pull is cached for ${activeValet.name} · ${occasion} today. Confirm to send a prompt to ${targetModelName} (${
+                ? `No pull is cached for ${activeValet.name} · ${occasion} ${
+                    isToday ? 'today' : `on ${shortActiveDate}`
+                  }. Confirm to send a prompt to ${targetModelName} (${
                     pullLlmMode === 'gemini_neon'
                       ? 'gemini'
                       : settings?.llm_provider ?? 'AI'
@@ -856,6 +1019,7 @@ export function DailyPull() {
             onOutfitCountChange={handleOutfitCountChange}
             extraNote={extraNote}
             onExtraNoteChange={setExtraNote}
+            isToday={isToday}
             disabled={generating}
             align="center"
           />
@@ -891,7 +1055,7 @@ export function DailyPull() {
                   <p className="text-xs text-[var(--ink)] m-0">
                     {canGenerateWithSelectedModel ? (
                       <>
-                        Replace today’s cached {occasion} pull with a fresh prompt to{' '}
+                        Replace {isToday ? 'today’s' : `${shortActiveDate}’s`} cached {occasion} pull with a fresh prompt to{' '}
                         <strong>{targetModelName}</strong>?
                       </>
                     ) : settings?.gemini_neon_available ? (
@@ -914,6 +1078,7 @@ export function DailyPull() {
                   onOutfitCountChange={handleOutfitCountChange}
                   extraNote={extraNote}
                   onExtraNoteChange={setExtraNote}
+                  isToday={isToday}
                   disabled={generating}
                   align="left"
                 />
@@ -956,6 +1121,7 @@ export function DailyPull() {
                 recommendation={rec}
                 index={idx}
                 isSelected={pull.selected_recommendation_id === rec.id}
+                isToday={isToday}
                 selecting={selectingLookId === rec.id}
                 onToggleSelect={() => void handleToggleSelectLook(rec.id)}
               />

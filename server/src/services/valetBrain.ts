@@ -176,6 +176,7 @@ export async function generateDailyPull(params: {
   occasion: string;
   weather: WeatherSnapshot;
   garments: Garment[];
+  dateKey?: string;
   focusGarmentId?: string;
   excludedSummary?: string;
   llmMode?: LlmModelMode;
@@ -190,7 +191,25 @@ export async function generateDailyPull(params: {
   const valet = getValetById(params.valetId);
   const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
   const availableById = new Map(availableGarments.map((g) => [g.id, g]));
-  const dateKey = new Date().toISOString().slice(0, 10);
+  const todayKey =
+    params.weather.daily?.[0]?.date ?? new Date().toISOString().slice(0, 10);
+  const dateKey = params.dateKey ?? params.weather.date ?? todayKey;
+  const isToday = params.weather.is_today ?? dateKey === todayKey;
+  const tomorrowDate = params.weather.daily?.[1]?.date;
+  const parsedDate = new Date(`${dateKey}T12:00:00Z`);
+  const shortDateText = Number.isNaN(parsedDate.getTime())
+    ? dateKey
+    : parsedDate.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+      });
+  const targetDateLabel = isToday
+    ? `today (${shortDateText})`
+    : dateKey === tomorrowDate
+    ? `tomorrow (${shortDateText})`
+    : shortDateText;
 
   const outfitCount: OutfitCount =
     params.outfitCount === 1 || params.outfitCount === 2 || params.outfitCount === 3
@@ -236,10 +255,10 @@ export async function generateDailyPull(params: {
 
   const systemPrompt = buildSystemPrompt(
     valet.id,
-    `TASK: Curate exactly ${outfitCount} complete, distinct outfit${outfitCount === 1 ? '' : 's'} from AVAILABLE_INVENTORY ONLY for today's weather, time window, and occasion.
+    `TASK: Curate exactly ${outfitCount} complete, distinct outfit${outfitCount === 1 ? '' : 's'} from AVAILABLE_INVENTORY ONLY for ${targetDateLabel}'s weather forecast, time window, and occasion.
 Output strictly valid JSON matching:
 {
-  "summary_line": "1-2 short in-character sentences summarizing today's weather & wardrobe availability.",
+  "summary_line": "1-2 short in-character sentences summarizing ${targetDateLabel}'s forecast & wardrobe availability.",
   "avatar_state": "default | weather_rain | laundry_alert | approved | judging",
   "outfits": [
     {
@@ -263,6 +282,8 @@ ${focusNote}`
 
   const inventorySummary = summarizeInventoryForLlm(availableGarments);
   const userPayload = JSON.stringify({
+    target_date: dateKey,
+    target_date_label: targetDateLabel,
     occasion: params.occasion,
     requested_outfit_count: outfitCount,
     time_window: `${windowInfo.label} (${windowInfo.shortRange})`,
@@ -270,7 +291,9 @@ ${focusNote}`
     ...(extraNote ? { user_extra_note: extraNote } : {}),
     weather: {
       location: params.weather.location_name,
-      current_temp: `${params.weather.temperature}°${params.weather.unit}`,
+      ...(isToday
+        ? { current_temp: `${params.weather.temperature}°${params.weather.unit}` }
+        : {}),
       window_temp_range: `${windowSummary.tempMin}–${windowSummary.tempMax}°${params.weather.unit}`,
       full_day_range: `${params.weather.temp_min}–${params.weather.temp_max}°${params.weather.unit}`,
       condition: params.weather.condition,
@@ -323,7 +346,7 @@ ${focusNote}`
     },
     {
       key: 'weather',
-      label: 'Today’s weather',
+      label: isToday ? 'Today’s weather' : `Forecast (${shortDateText})`,
       summary: `${params.weather.location_name}, ${windowSummary.tempMin}–${windowSummary.tempMax}°${params.weather.unit} (${windowInfo.label}), ${windowSummary.totalMm} mm rain (${windowSummary.maxProb}% max)`,
     },
     {

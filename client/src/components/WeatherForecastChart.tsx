@@ -13,6 +13,8 @@ interface WeatherForecastChartProps {
   weather: WeatherSnapshot;
   dayWindow: DayWindow;
   onDayWindowChange: (next: DayWindow) => void;
+  title?: string;
+  isToday?: boolean;
 }
 
 const VIEW_W = 640;
@@ -50,6 +52,8 @@ export function WeatherForecastChart({
   weather,
   dayWindow,
   onDayWindowChange,
+  title = 'Today’s forecast',
+  isToday = true,
 }: WeatherForecastChartProps) {
   const hourly = weather.hourly ?? [];
   const currentHour = new Date().getHours();
@@ -120,16 +124,24 @@ export function WeatherForecastChart({
   const isHourInWindow = (hour: number) =>
     dayWindow === 'all_day' || (hour >= range.startHour && hour <= range.endHour);
 
+  const defaultHour = isToday
+    ? currentHour
+    : dayWindow === 'all_day'
+    ? 12
+    : Math.round((range.startHour + range.endHour) / 2);
+
   const activePoint: WeatherHourlyPoint =
     (hoveredHour !== null
       ? hourly.find((h) => h.hour === hoveredHour)
-      : hourly.find((h) => h.hour === currentHour)) ?? hourly[0]!;
+      : hourly.find((h) => h.hour === defaultHour)) ?? hourly[0]!;
 
   const activeEntry =
     chartData.points.find((p) => p.pt.hour === activePoint.hour) ??
     chartData.points[0]!;
 
-  const nowEntry = chartData.points.find((p) => p.pt.hour === currentHour);
+  const nowEntry = isToday
+    ? chartData.points.find((p) => p.pt.hour === currentHour)
+    : undefined;
 
   // Highlight band coordinates for sub-day window
   const windowBand = useMemo(() => {
@@ -153,7 +165,7 @@ export function WeatherForecastChart({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="font-semibold text-[var(--ink)] inline-flex items-center gap-1.5">
             <Clock size={13} className="text-muted" />
-            Today’s forecast
+            {title}
           </span>
           <span className="text-muted tabular-nums">
             {range.label}: {windowSummary.tempMin}–{windowSummary.tempMax}°
@@ -407,7 +419,7 @@ export function WeatherForecastChart({
         <div className="flex flex-wrap items-center gap-3 tabular-nums">
           <span className="font-semibold text-[var(--ink)]">
             {formatHourLabel(activePoint.hour)}
-            {hoveredHour === null && activePoint.hour === currentHour
+            {isToday && hoveredHour === null && activePoint.hour === currentHour
               ? ' (now)'
               : ''}
           </span>

@@ -9,10 +9,84 @@ import type {
 interface CacheEntry {
   expiresAt: number;
   data: WeatherSnapshot;
+  hourlyByDate: Record<string, WeatherHourlyPoint[]>;
 }
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const weatherCache = new Map<string, CacheEntry>();
+
+function thresholdsForUnit(unit: TempUnit) {
+  return {
+    cold: unit === 'F' ? 54 : 12,
+    hot: unit === 'F' ? 79 : 26,
+    wind: unit === 'F' ? 16 : 25,
+  };
+}
+
+export function resolveWeatherForDate(
+  snapshot: WeatherSnapshot,
+  hourlyByDate: Record<string, WeatherHourlyPoint[]>,
+  targetDate?: string
+): WeatherSnapshot | null {
+  const daily = snapshot.daily ?? [];
+  const todayDate = daily[0]?.date ?? snapshot.date ?? new Date().toISOString().slice(0, 10);
+  const resolvedDate = targetDate || todayDate;
+
+  if (resolvedDate === todayDate) {
+    const todayHourly = hourlyByDate[todayDate] ?? snapshot.hourly ?? [];
+    return {
+      ...snapshot,
+      date: todayDate,
+      is_today: true,
+      hourly: todayHourly,
+    };
+  }
+
+  const dayEntry = daily.find((d) => d.date === resolvedDate);
+  if (!dayEntry) {
+    return null;
+  }
+
+  const dayHourly = hourlyByDate[resolvedDate] ?? [];
+  const middayPoint =
+    dayHourly.find((h) => h.hour === 13) ??
+    dayHourly.find((h) => h.hour === 12) ??
+    dayHourly.find((h) => h.hour === 14);
+  const estimatedTemp = middayPoint
+    ? Math.round(middayPoint.temperature)
+    : Math.round((dayEntry.temp_min + dayEntry.temp_max) / 2);
+
+  const peakHourlyMm = dayHourly.reduce(
+    (max, h) => (h.precipitation_mm > max ? h.precipitation_mm : max),
+    0
+  );
+  const precipSumMm =
+    dayEntry.precipitation_sum_mm ??
+    Math.round(dayHourly.reduce((acc, h) => acc + h.precipitation_mm, 0) * 10) / 10;
+  const windSpeed = Math.round(dayEntry.wind_speed_max ?? snapshot.wind_speed);
+  const { cold, hot, wind } = thresholdsForUnit(snapshot.unit);
+
+  return {
+    ...snapshot,
+    date: resolvedDate,
+    is_today: false,
+    temperature: estimatedTemp,
+    apparent_temperature: estimatedTemp,
+    temp_min: dayEntry.temp_min,
+    temp_max: dayEntry.temp_max,
+    precipitation_mm: Math.round(peakHourlyMm * 10) / 10,
+    precipitation_prob: dayEntry.precipitation_prob,
+    precipitation_sum_mm: precipSumMm,
+    wind_speed: windSpeed,
+    weather_code: dayEntry.weather_code,
+    condition: dayEntry.condition,
+    is_rainy: dayEntry.is_rainy,
+    is_cold: dayEntry.temp_max <= cold || dayEntry.temp_min <= cold - 3,
+    is_hot: dayEntry.temp_max >= hot,
+    is_windy: windSpeed >= wind,
+    hourly: dayHourly,
+  };
+}
 
 const WMO_LABELS = new Map<number, string>([
   [0, 'Clear sky'],
@@ -104,13 +178,42 @@ export async function getWeather(params: {
   unit: TempUnit;
   forecastDays?: number;
 }): Promise<WeatherSnapshot> {
+  const entry = await fetchWeatherEntry(params);
+  return entry.data;
+}
+
+export async function getWeatherForDate(params: {
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  unit: TempUnit;
+  forecastDays?: number;
+  date?: string;
+}): Promise<WeatherSnapshot | null> {
+  const entry = await fetchWeatherEntry(params);
+  return resolveWeatherForDate(entry.data, entry.hourlyByDate, params.date);
+}
+
+async function fetchWeatherEntry(params: {
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  unit: TempUnit;
+  forecastDays?: number;
+}): Promise<{
+  data: WeatherSnapshot;
+  hourlyByDate: Record<string, WeatherHourlyPoint[]>;
+}> {
   const days = Math.min(Math.max(params.forecastDays ?? 7, 1), 14);
   const cacheKey = `${params.latitude.toFixed(2)}:${params.longitude.toFixed(2)}:${params.unit}:${days}`;
   const cached = weatherCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return {
-      ...cached.data,
-      location_name: params.locationName,
+      data: {
+        ...cached.data,
+        location_name: params.locationName,
+      },
+      hourlyByDate: cached.hourlyByDate,
     };
   }
 
@@ -123,7 +226,7 @@ export async function getWeather(params: {
   );
   url.searchParams.set(
     'daily',
-    'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum'
+    'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max'
   );
   url.searchParams.set(
     'hourly',
@@ -161,6 +264,7 @@ export async function getWeather(params: {
         temperature_2m_min?: number[];
         precipitation_probability_max?: number[];
         precipitation_sum?: number[];
+        wind_speed_10m_max?: number[];
       };
       hourly?: {
         time?: string[];
@@ -182,12 +286,14 @@ export async function getWeather(params: {
         0,
         Math.round(Number(dailyRaw.precipitation_sum?.[idx] ?? 0) * 10) / 10
       );
+      const windMax = Number(dailyRaw.wind_speed_10m_max?.[idx]);
       return {
         date,
         temp_max: Math.round(Number(dailyRaw.temperature_2m_max?.[idx] ?? 20)),
         temp_min: Math.round(Number(dailyRaw.temperature_2m_min?.[idx] ?? 12)),
         precipitation_prob: prob,
         precipitation_sum_mm: sumMm,
+        ...(Number.isFinite(windMax) ? { wind_speed_max: Math.round(windMax) } : {}),
         weather_code: code,
         condition: wmoToCondition(code),
         is_rainy: isRainCode(code) || prob >= 45 || sumMm >= 0.5,
@@ -197,19 +303,17 @@ export async function getWeather(params: {
     const todayDate = daily[0]?.date ?? data.hourly?.time?.[0]?.slice(0, 10);
     const hourlyRaw = data.hourly ?? {};
     const hourlyTimes = hourlyRaw.time ?? [];
-    const hourly: WeatherHourlyPoint[] = [];
+    const hourlyByDate: Record<string, WeatherHourlyPoint[]> = {};
 
     for (let i = 0; i < hourlyTimes.length; i += 1) {
       const t = hourlyTimes[i];
-      if (!t) continue;
-      if (todayDate && !t.startsWith(todayDate)) {
-        if (hourly.length > 0) break;
-        continue;
-      }
+      if (!t || t.length < 10) continue;
+      const datePart = t.slice(0, 10);
       const hourMatch = /T(\d{2}):/.exec(t);
-      const hour = hourMatch ? Number(hourMatch[1]) : hourly.length;
+      const bucket = (hourlyByDate[datePart] ??= []);
+      const hour = hourMatch ? Number(hourMatch[1]) : bucket.length;
       if (hour < 0 || hour > 23) continue;
-      hourly.push({
+      bucket.push({
         time: t,
         hour,
         temperature: Math.round(Number(hourlyRaw.temperature_2m?.[i] ?? 18) * 10) / 10,
@@ -225,6 +329,8 @@ export async function getWeather(params: {
       });
     }
 
+    const hourly: WeatherHourlyPoint[] = (todayDate ? hourlyByDate[todayDate] : undefined) ?? [];
+
     const temp = Math.round(Number(current.temperature_2m ?? daily[0]?.temp_max ?? 18));
     const apparent = Math.round(Number(current.apparent_temperature ?? temp));
     const code = Number(current.weather_code ?? daily[0]?.weather_code ?? 0);
@@ -237,15 +343,16 @@ export async function getWeather(params: {
     const tempMin = daily[0]?.temp_min ?? temp - 4;
     const tempMax = daily[0]?.temp_max ?? temp + 3;
 
-    const coldThreshold = params.unit === 'F' ? 54 : 12;
-    const hotThreshold = params.unit === 'F' ? 79 : 26;
-    const windThreshold = params.unit === 'F' ? 16 : 25;
+    const { cold: coldThreshold, hot: hotThreshold, wind: windThreshold } =
+      thresholdsForUnit(params.unit);
 
     const snapshot: WeatherSnapshot = {
       location_name: params.locationName,
       latitude: params.latitude,
       longitude: params.longitude,
       unit: params.unit,
+      date: todayDate,
+      is_today: true,
       temperature: temp,
       apparent_temperature: apparent,
       temp_min: tempMin,
@@ -269,36 +376,43 @@ export async function getWeather(params: {
     weatherCache.set(cacheKey, {
       expiresAt: Date.now() + CACHE_TTL_MS,
       data: snapshot,
+      hourlyByDate,
     });
 
-    return snapshot;
+    return { data: snapshot, hourlyByDate };
   } catch (err) {
     if (cached) {
-      return cached.data;
+      return { data: cached.data, hourlyByDate: cached.hourlyByDate };
     }
     const fallbackTemp = params.unit === 'F' ? 64 : 18;
+    const fallbackDate = new Date().toISOString().slice(0, 10);
     return {
-      location_name: params.locationName,
-      latitude: params.latitude,
-      longitude: params.longitude,
-      unit: params.unit,
-      temperature: fallbackTemp,
-      apparent_temperature: fallbackTemp,
-      temp_min: fallbackTemp - 4,
-      temp_max: fallbackTemp + 3,
-      precipitation_mm: 0,
-      precipitation_prob: 10,
-      precipitation_sum_mm: 0,
-      wind_speed: 8,
-      weather_code: 2,
-      condition: 'Mild (offline estimate)',
-      is_rainy: false,
-      is_cold: false,
-      is_hot: false,
-      is_windy: false,
-      fetched_at: new Date().toISOString(),
-      daily: [],
-      hourly: [],
+      data: {
+        location_name: params.locationName,
+        latitude: params.latitude,
+        longitude: params.longitude,
+        unit: params.unit,
+        date: fallbackDate,
+        is_today: true,
+        temperature: fallbackTemp,
+        apparent_temperature: fallbackTemp,
+        temp_min: fallbackTemp - 4,
+        temp_max: fallbackTemp + 3,
+        precipitation_mm: 0,
+        precipitation_prob: 10,
+        precipitation_sum_mm: 0,
+        wind_speed: 8,
+        weather_code: 2,
+        condition: 'Mild (offline estimate)',
+        is_rainy: false,
+        is_cold: false,
+        is_hot: false,
+        is_windy: false,
+        fetched_at: new Date().toISOString(),
+        daily: [],
+        hourly: [],
+      },
+      hourlyByDate: {},
     };
   }
 }

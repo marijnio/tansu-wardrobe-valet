@@ -25,6 +25,7 @@ const {
   setDailyPullSelectedRecommendation,
 } = await import('../../db/repositories.js');
 const { generateDailyPull } = await import('../valetBrain.js');
+const { resolveWeatherForDate } = await import('../weather.js');
 
 getDb();
 
@@ -298,4 +299,150 @@ test('generateDailyPull passes outfitCount, rainExposure, dayWindow, and extraNo
   );
   const cleared = getCachedDailyPull(pull.date_key, 'chino', 'Work / Office');
   assert.equal(cleared?.selected_recommendation_id, null);
+});
+
+test('resolveWeatherForDate projects future days and returns null out of range', () => {
+  const todayHourly = makeHourlyDay();
+  const tomorrowHourly: WeatherHourlyPoint[] = Array.from(
+    { length: 24 },
+    (_, hour) => ({
+      time: `2026-12-20T${String(hour).padStart(2, '0')}:00`,
+      hour,
+      temperature: hour === 13 ? 11 : 6,
+      precipitation_mm: hour === 15 ? 1.2 : 0,
+      precipitation_prob: hour === 15 ? 70 : 10,
+      weather_code: hour === 15 ? 61 : 2,
+    })
+  );
+
+  const baseSnapshot: WeatherSnapshot = {
+    ...makeWeather(todayHourly),
+    date: '2026-12-19',
+    is_today: true,
+    daily: [
+      {
+        date: '2026-12-19',
+        temp_max: 14,
+        temp_min: 7,
+        precipitation_prob: 65,
+        precipitation_sum_mm: 1.6,
+        wind_speed_max: 18,
+        weather_code: 61,
+        condition: 'Light rain',
+        is_rainy: true,
+      },
+      {
+        date: '2026-12-20',
+        temp_max: 12,
+        temp_min: 4,
+        precipitation_prob: 70,
+        precipitation_sum_mm: 1.2,
+        wind_speed_max: 28,
+        weather_code: 80,
+        condition: 'Light showers',
+        is_rainy: true,
+      },
+    ],
+  };
+
+  const hourlyByDate = {
+    '2026-12-19': todayHourly,
+    '2026-12-20': tomorrowHourly,
+  };
+
+  const today = resolveWeatherForDate(baseSnapshot, hourlyByDate);
+  assert.equal(today?.date, '2026-12-19');
+  assert.equal(today?.is_today, true);
+  assert.equal(today?.temperature, 11);
+
+  const tomorrow = resolveWeatherForDate(baseSnapshot, hourlyByDate, '2026-12-20');
+  assert.ok(tomorrow);
+  assert.equal(tomorrow.date, '2026-12-20');
+  assert.equal(tomorrow.is_today, false);
+  assert.equal(tomorrow.temp_min, 4);
+  assert.equal(tomorrow.temp_max, 12);
+  assert.equal(tomorrow.temperature, 11); // midday 13:00 estimate
+  assert.equal(tomorrow.precipitation_mm, 1.2);
+  assert.equal(tomorrow.wind_speed, 28);
+  assert.equal(tomorrow.is_windy, true);
+  assert.equal(tomorrow.hourly?.length, 24);
+  assert.equal(tomorrow.hourly?.[15]?.precipitation_mm, 1.2);
+
+  const outOfRange = resolveWeatherForDate(baseSnapshot, hourlyByDate, '2026-12-30');
+  assert.equal(outOfRange, null);
+});
+
+test('generateDailyPull supports future dates and caches separately from today', async () => {
+  let capturedBody: {
+    messages?: Array<{ role: string; content: string }>;
+  } = {};
+
+  const tomorrowWeather: WeatherSnapshot = {
+    ...makeWeather(makeHourlyDay()),
+    date: '2026-12-20',
+    is_today: false,
+    daily: [
+      {
+        date: '2026-12-19',
+        temp_max: 14,
+        temp_min: 7,
+        precipitation_prob: 10,
+        weather_code: 2,
+        condition: 'Partly cloudy',
+        is_rainy: false,
+      },
+      {
+        date: '2026-12-20',
+        temp_max: 12,
+        temp_min: 4,
+        precipitation_prob: 15,
+        weather_code: 1,
+        condition: 'Mainly clear',
+        is_rainy: false,
+      },
+    ],
+  };
+
+  const tomorrowPull = await generateDailyPull({
+    valetId: 'chino',
+    occasion: 'Everyday',
+    dateKey: '2026-12-20',
+    weather: tomorrowWeather,
+    garments: GARMENTS,
+    fetchImpl: async (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}'));
+      return openaiJson({
+        summary_line: 'Cool and clear tomorrow.',
+        avatar_state: 'default',
+        outfits: [
+          {
+            title: 'Tomorrow Layers',
+            garment_ids: ['g-1', 'g-2'],
+            briefing: 'Good for crisp weather.',
+            avatar_state: 'approved',
+          },
+        ],
+      });
+    },
+  });
+
+  assert.equal(tomorrowPull.date_key, '2026-12-20');
+  const systemMsg = capturedBody.messages?.[0]?.content ?? '';
+  const userMsg = JSON.parse(capturedBody.messages?.[1]?.content ?? '{}');
+  assert.ok(systemMsg.includes('tomorrow'));
+  assert.equal(userMsg.target_date, '2026-12-20');
+  assert.equal(userMsg.weather.current_temp, undefined);
+
+  const weatherSection = tomorrowPull.ai_trace?.steps[0]?.context_sections.find(
+    (s) => s.key === 'weather'
+  );
+  assert.ok(weatherSection?.label.startsWith('Forecast ('));
+
+  saveDailyPull(tomorrowPull);
+  const cachedTomorrow = getCachedDailyPull('2026-12-20', 'chino', 'Everyday');
+  assert.equal(cachedTomorrow?.date_key, '2026-12-20');
+  assert.equal(cachedTomorrow?.recommendations[0]?.title, 'Tomorrow Layers');
+
+  const cachedToday = getCachedDailyPull('2026-12-19', 'chino', 'Everyday');
+  assert.equal(cachedToday, null);
 });

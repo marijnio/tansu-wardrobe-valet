@@ -418,10 +418,15 @@ export const api = {
     });
   },
 
-  getDailyPull: (params?: { valetId?: string; occasion?: string }) => {
+  getDailyPull: (params?: {
+    valetId?: string;
+    occasion?: string;
+    date?: string;
+  }) => {
     const sp = new URLSearchParams();
     if (params?.valetId) sp.set('valetId', params.valetId);
     if (params?.occasion) sp.set('occasion', params.occasion);
+    if (params?.date) sp.set('date', params.date);
     const qs = sp.toString();
     return request<DailyPullResponse>(
       `/api/daily-pull${qs ? `?${qs}` : ''}`
@@ -431,6 +436,7 @@ export const api = {
   generateDailyPull: (body: {
     valetId?: string;
     occasion?: string;
+    date?: string;
     focusGarmentId?: string;
     llm_mode?: LlmModelMode;
     outfit_count?: OutfitCount;
@@ -446,6 +452,7 @@ export const api = {
   selectDailyPullLook: (body: {
     valetId?: string;
     occasion: string;
+    date?: string;
     recommendationId: string | null;
   }) =>
     request<{ selected_recommendation_id: string | null }>(
