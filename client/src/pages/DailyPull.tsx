@@ -286,7 +286,7 @@ export function DailyPull() {
   const [generating, setGenerating] = useState(false);
   const [confirmingRefresh, setConfirmingRefresh] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [chartOpen, setChartOpen] = useState(true);
+  const [chartOpen, setChartOpen] = useState(false);
   const [dayWindow, setDayWindow] = useState<DayWindow>('all_day');
   const [rainExposure, setRainExposure] = useState<RainExposureLevel>('avoid');
   const [rainExposureTouched, setRainExposureTouched] = useState(false);
