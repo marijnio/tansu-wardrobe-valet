@@ -127,7 +127,7 @@ export function OccasionSelector({
         <div
           role="dialog"
           aria-label="Choose occasion"
-          className="absolute left-0 lg:left-auto lg:right-0 mt-2 z-40 w-[min(92vw,540px)] max-h-[78vh] overflow-y-auto rounded-2xl bg-white border border-[var(--border)] shadow-xl p-4 space-y-4"
+          className="absolute left-0 mt-2 z-40 w-[min(92vw,540px)] max-h-[78vh] overflow-y-auto rounded-2xl bg-white border border-[var(--border)] shadow-xl p-4 space-y-4"
         >
           {/* Grouped built-in occasions */}
           {OCCASION_GROUPS.map((group) => {

@@ -595,97 +595,16 @@ export function DailyPull() {
       : 'grid grid-cols-1 lg:grid-cols-2 gap-5';
 
   return (
-    <div className="space-y-6">
-      {/* Header & Weather Row */}
-      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs text-muted m-0">{dateLabel}</p>
-          <h1 className="text-2xl font-semibold tracking-tight m-0 mt-0.5">
-            {pageTitle}
-          </h1>
-          {weather ? (
-            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-sm text-[var(--ink)] tabular-nums">
-                <Thermometer size={15} className="text-muted" />
-                {isToday
-                  ? `${weather.temperature}°${weather.unit}`
-                  : `${weather.temp_min}–${weather.temp_max}°${weather.unit}`}
-              </span>
-              <span className="text-muted">
-                {weather.location_name} · {weather.condition}
-                {isToday
-                  ? ` · Low ${weather.temp_min}° / High ${weather.temp_max}°`
-                  : ''}
-              </span>
-              {weather.is_rainy && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--ink)] inline-flex items-center gap-1 font-medium tabular-nums">
-                  <CloudRain size={12} />
-                  {weather.precipitation_sum_mm !== undefined &&
-                  weather.precipitation_sum_mm > 0
-                    ? `${weather.precipitation_sum_mm} mm (${weather.precipitation_prob}%)`
-                    : `${weather.precipitation_prob}% rain`}
-                </span>
-              )}
-              {weather.is_windy && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-muted inline-flex items-center gap-1 tabular-nums">
-                  <Wind size={12} /> {weather.wind_speed}
-                </span>
-              )}
-              {hasHourlyForecast && (
-                <button
-                  type="button"
-                  onClick={() => setChartOpen((prev) => !prev)}
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors border ${
-                    chartOpen
-                      ? 'bg-[var(--ink)] text-white border-transparent'
-                      : 'bg-white text-muted border-[var(--border)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <BarChart3 size={11} />
-                  <span>{chartOpen ? 'Hide chart' : 'Forecast chart'}</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-muted mt-1.5 mb-0">
-              {activeValet.microcopy.loading}
-            </p>
-          )}
-        </div>
-
-        {/* Occasion Selector & Refresh */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <OccasionSelector
-            occasion={occasion}
-            cachedOccasions={pull?.cached_occasions ?? []}
-            savedOccasions={savedOccasions}
-            dateHint={isToday ? 'today' : shortActiveDate}
-            savingPreset={savingPreset}
-            onSelect={selectOccasion}
-            onSavePreset={handleSavePreset}
-            onRemovePreset={handleRemovePreset}
-            onInvalidCustom={showToast}
-          />
-
-          {hasPull && (
-            <button
-              type="button"
-              disabled={generating || loading}
-              onClick={() => setConfirmingRefresh((prev) => !prev)}
-              className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white shrink-0"
-              title="Ask your valet for new outfit ideas (uses AI)"
-            >
-              <RefreshCw
-                size={13}
-                className={generating ? 'animate-spin' : ''}
-              />
-              <span>New outfits</span>
-            </button>
-          )}
-        </div>
+    <div className="space-y-5">
+      {/* 1. Header: Date & Title */}
+      <section>
+        <p className="text-xs text-muted m-0">{dateLabel}</p>
+        <h1 className="text-2xl font-semibold tracking-tight m-0 mt-0.5">
+          {pageTitle}
+        </h1>
       </section>
 
-      {/* Compact 7-day forecast date strip */}
+      {/* 2. Compact 7-day forecast date strip */}
       {dailyForecast.length > 1 && (
         <div
           className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
@@ -734,35 +653,180 @@ export function DailyPull() {
         </div>
       )}
 
-      {/* Hourly Temperature & Precipitation Chart */}
-      {weather && chartOpen && hasHourlyForecast && (
-        <WeatherForecastChart
-          weather={weather}
-          dayWindow={dayWindow}
-          onDayWindowChange={setDayWindow}
-          title={chartTitle}
-          isToday={isToday}
-        />
-      )}
-
-      {/* Active Valet Briefing */}
-      <div className="space-y-2">
-        <ValetAvatarPanel
-          valet={activeValet}
-          state={pull?.avatar_state ?? 'default'}
-          briefing={
-            loading || generating
-              ? activeValet.microcopy.loading
-              : pull?.summary_line ?? activeValet.microcopy.loading
-          }
-          tag={panelTag}
-        />
-        {!loading && !generating && pull?.ai_trace && (
-          <AiRequestInspector trace={pull.ai_trace} className="px-1" />
+      {/* 3. Weather Summary + Forecast Chart (adjacent to its toggle) */}
+      <section className="space-y-3">
+        {weather ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-sm text-[var(--ink)] tabular-nums">
+              <Thermometer size={15} className="text-muted" />
+              {isToday
+                ? `${weather.temperature}°${weather.unit}`
+                : `${weather.temp_min}–${weather.temp_max}°${weather.unit}`}
+            </span>
+            <span className="text-muted">
+              {weather.location_name} · {weather.condition}
+              {isToday
+                ? ` · Low ${weather.temp_min}° / High ${weather.temp_max}°`
+                : ''}
+            </span>
+            {weather.is_rainy && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--ink)] inline-flex items-center gap-1 font-medium tabular-nums">
+                <CloudRain size={12} />
+                {weather.precipitation_sum_mm !== undefined &&
+                weather.precipitation_sum_mm > 0
+                  ? `${weather.precipitation_sum_mm} mm (${weather.precipitation_prob}%)`
+                  : `${weather.precipitation_prob}% rain`}
+              </span>
+            )}
+            {weather.is_windy && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-muted inline-flex items-center gap-1 tabular-nums">
+                <Wind size={12} /> {weather.wind_speed}
+              </span>
+            )}
+            {hasHourlyForecast && (
+              <button
+                type="button"
+                onClick={() => setChartOpen((prev) => !prev)}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors border ${
+                  chartOpen
+                    ? 'bg-[var(--ink)] text-white border-transparent'
+                    : 'bg-white text-muted border-[var(--border)] hover:text-[var(--ink)]'
+                }`}
+              >
+                <BarChart3 size={11} />
+                <span>{chartOpen ? 'Hide chart' : 'Forecast chart'}</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-muted m-0">
+            {activeValet.microcopy.loading}
+          </p>
         )}
-      </div>
 
-      {/* Recommendations / Confirmation / Empty States */}
+        {weather && chartOpen && hasHourlyForecast && (
+          <WeatherForecastChart
+            weather={weather}
+            dayWindow={dayWindow}
+            onDayWindowChange={setDayWindow}
+            title={chartTitle}
+            isToday={isToday}
+          />
+        )}
+      </section>
+
+      {/* 4. Controls Row: Occasion + New outfits (+ inline Confirm AI refresh) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <OccasionSelector
+            occasion={occasion}
+            cachedOccasions={pull?.cached_occasions ?? []}
+            savedOccasions={savedOccasions}
+            dateHint={isToday ? 'today' : shortActiveDate}
+            savingPreset={savingPreset}
+            onSelect={selectOccasion}
+            onSavePreset={handleSavePreset}
+            onRemovePreset={handleRemovePreset}
+            onInvalidCustom={showToast}
+          />
+
+          {hasPull && (
+            <button
+              type="button"
+              disabled={generating || loading}
+              onClick={() => setConfirmingRefresh((prev) => !prev)}
+              className="tansu-btn tansu-btn-secondary px-3.5 py-2 text-xs bg-white shrink-0"
+              title="Ask your valet for new outfit ideas (uses AI)"
+            >
+              <RefreshCw
+                size={13}
+                className={generating ? 'animate-spin' : ''}
+              />
+              <span>New outfits</span>
+            </button>
+          )}
+        </div>
+
+        {hasPull && confirmingRefresh && (
+          <div className="tansu-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[var(--surface)]">
+            <div className="space-y-3 flex-1">
+              <div className="space-y-1">
+                <p className="text-xs text-[var(--ink)] m-0">
+                  {canGenerateWithSelectedModel ? (
+                    <>
+                      Replace {isToday ? 'today’s' : `${shortActiveDate}’s`} cached {occasion} pull with a fresh prompt to{' '}
+                      <strong>{targetModelName}</strong>?
+                    </>
+                  ) : settings?.gemini_neon_available ? (
+                    'Primary .env model is unconfigured — switch to Gemini 4 Neon to refresh with AI.'
+                  ) : (
+                    'Configure an LLM key in .env to refresh with AI.'
+                  )}
+                </p>
+                {canGenerateWithSelectedModel && (
+                  <p className="text-[11px] text-muted m-0">
+                    Will send: {willSendSummary}
+                  </p>
+                )}
+              </div>
+              <PullOptionsControls
+                rainExposure={rainExposure}
+                onRainExposureChange={handleRainExposureChange}
+                suggestedExposure={windowSummary?.suggestedExposure ?? 'avoid'}
+                outfitCount={outfitCount}
+                onOutfitCountChange={handleOutfitCountChange}
+                extraNote={extraNote}
+                onExtraNoteChange={setExtraNote}
+                isToday={isToday}
+                disabled={generating}
+                align="left"
+              />
+              <LlmModelToggle
+                value={pullLlmMode}
+                onChange={setPullLlmMode}
+                disabled={generating}
+                size="sm"
+                showThinkingHint
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
+              <button
+                type="button"
+                disabled={generating || !canGenerateWithSelectedModel}
+                onClick={() => void handleGenerate()}
+                className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
+              >
+                <Sparkles size={13} />
+                <span>
+                  {generating ? 'Refreshing...' : 'Confirm AI refresh'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => setConfirmingRefresh(false)}
+                className="tansu-btn tansu-btn-ghost px-3 py-1.5 text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 5. Active Valet Briefing */}
+      <ValetAvatarPanel
+        valet={activeValet}
+        state={pull?.avatar_state ?? 'default'}
+        briefing={
+          loading || generating
+            ? activeValet.microcopy.loading
+            : pull?.summary_line ?? activeValet.microcopy.loading
+        }
+        tag={panelTag}
+      />
+
+      {/* 6. Recommendations / Confirmation / Empty States */}
       {loading ? (
         <div className="tansu-card p-8 text-center text-sm text-muted">
           {activeValet.microcopy.loading}
@@ -894,87 +958,19 @@ export function DailyPull() {
           </div>
         </section>
       ) : pull && pull.recommendations.length > 0 ? (
-        <div className="space-y-4">
-          {confirmingRefresh && (
-            <div className="tansu-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[var(--surface)]">
-              <div className="space-y-3 flex-1">
-                <div className="space-y-1">
-                  <p className="text-xs text-[var(--ink)] m-0">
-                    {canGenerateWithSelectedModel ? (
-                      <>
-                        Replace {isToday ? 'today’s' : `${shortActiveDate}’s`} cached {occasion} pull with a fresh prompt to{' '}
-                        <strong>{targetModelName}</strong>?
-                      </>
-                    ) : settings?.gemini_neon_available ? (
-                      'Primary .env model is unconfigured — switch to Gemini 4 Neon to refresh with AI.'
-                    ) : (
-                      'Configure an LLM key in .env to refresh with AI.'
-                    )}
-                  </p>
-                  {canGenerateWithSelectedModel && (
-                    <p className="text-[11px] text-muted m-0">
-                      Will send: {willSendSummary}
-                    </p>
-                  )}
-                </div>
-                <PullOptionsControls
-                  rainExposure={rainExposure}
-                  onRainExposureChange={handleRainExposureChange}
-                  suggestedExposure={windowSummary?.suggestedExposure ?? 'avoid'}
-                  outfitCount={outfitCount}
-                  onOutfitCountChange={handleOutfitCountChange}
-                  extraNote={extraNote}
-                  onExtraNoteChange={setExtraNote}
-                  isToday={isToday}
-                  disabled={generating}
-                  align="left"
-                />
-                <LlmModelToggle
-                  value={pullLlmMode}
-                  onChange={setPullLlmMode}
-                  disabled={generating}
-                  size="sm"
-                  showThinkingHint
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
-                <button
-                  type="button"
-                  disabled={generating || !canGenerateWithSelectedModel}
-                  onClick={() => void handleGenerate()}
-                  className="tansu-btn tansu-btn-primary px-3.5 py-1.5 text-xs"
-                >
-                  <Sparkles size={13} />
-                  <span>
-                    {generating ? 'Refreshing...' : 'Confirm AI refresh'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => setConfirmingRefresh(false)}
-                  className="tansu-btn tansu-btn-ghost px-3 py-1.5 text-xs"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-
-          <section className={gridClassName}>
-            {pull.recommendations.map((rec, idx) => (
-              <DailyPullCard
-                key={rec.id}
-                recommendation={rec}
-                index={idx}
-                isSelected={pull.selected_recommendation_id === rec.id}
-                isToday={isToday}
-                selecting={selectingLookId === rec.id}
-                onToggleSelect={() => void handleToggleSelectLook(rec.id)}
-              />
-            ))}
-          </section>
-        </div>
+        <section className={gridClassName}>
+          {pull.recommendations.map((rec, idx) => (
+            <DailyPullCard
+              key={rec.id}
+              recommendation={rec}
+              index={idx}
+              isSelected={pull.selected_recommendation_id === rec.id}
+              isToday={isToday}
+              selecting={selectingLookId === rec.id}
+              onToggleSelect={() => void handleToggleSelectLook(rec.id)}
+            />
+          ))}
+        </section>
       ) : (
         <section className="tansu-card p-8 text-center space-y-4">
           <p className="text-sm text-[var(--ink)] max-w-md mx-auto m-0">
@@ -1004,6 +1000,11 @@ export function DailyPull() {
             </Link>
           </div>
         </section>
+      )}
+
+      {/* 7. AI Request Trace (footer metadata) */}
+      {!loading && !generating && pull?.ai_trace && (
+        <AiRequestInspector trace={pull.ai_trace} className="px-1" />
       )}
 
       {addModalOpen && (
