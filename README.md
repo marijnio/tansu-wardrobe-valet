@@ -158,7 +158,7 @@ Tansu publishes a prebuilt multi-arch (`linux/amd64` and `linux/arm64`) image to
    APP_PASSWORD=your-strong-password
    LLM_PROVIDER=gemini
    LLM_API_KEY=your-api-key
-   LLM_MODEL=gemini-2.5-flash
+   LLM_MODEL=gemini-4-helium
    ```
 2. In Synology **Container Manager → Project → Create**, select `/volume1/docker/tansu` so it reads [`docker-compose.yml`](docker-compose.yml), then start the project.
 3. Access Tansu at `http://<nas-ip>:3000` or point your reverse proxy at port `3000`.
@@ -177,7 +177,7 @@ Tansu publishes a prebuilt multi-arch (`linux/amd64` and `linux/arm64`) image to
 | `LLM_PROVIDER` | Default `LLM_MODEL` | Notes |
 | :--- | :--- | :--- |
 | `openai` | `gpt-4o-mini` | Set `LLM_API_KEY` |
-| `gemini` | `gemini-2.5-flash` | Uses Google's OpenAI-compatible endpoint; set `LLM_API_KEY` (supports `gemini-4-neon` on paid-tier keys) |
+| `gemini` | `gemini-4-helium` | Uses Google's OpenAI-compatible endpoint; set `LLM_API_KEY` (supports `gemini-4-neon` on paid-tier keys) |
 | `anthropic` | `claude-3-5-haiku-latest` | Native Anthropic Messages API; set `LLM_API_KEY` |
 | `ollama` | `llama3.1` | Set `LLM_BASE_URL=http://host.docker.internal:11434/v1` (or LAN IP) |
 | `openai-compatible` | `gpt-4o-mini` | Set `LLM_BASE_URL` and optional `LLM_API_KEY` |

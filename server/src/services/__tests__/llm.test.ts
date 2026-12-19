@@ -65,7 +65,7 @@ test('resolveGeminiRequestOptions disables reasoning for 2.5-flash and budgets t
     omitTemperature: false,
   });
 
-  assert.deepEqual(resolveGeminiRequestOptions('gemini-4-hydrogen', 1100), {
+  assert.deepEqual(resolveGeminiRequestOptions('gemini-4-helium', 1100), {
     reasoningEffort: 'low',
     maxTokens: GEMINI_THINKING_MIN_MAX_TOKENS,
     maxTokensCap: GEMINI_THINKING_MAX_TOKENS_CAP,
@@ -90,7 +90,7 @@ test('callLlmChat retries transient 503 and 429 errors on Gemini and applies thi
     {
       llmProvider: 'gemini',
       llmApiKey: 'test-key',
-      llmModel: 'gemini-4-hydrogen',
+      llmModel: 'gemini-4-helium',
       llmBaseUrl: 'https://example.invalid/v1beta/openai',
     },
     async () => {
@@ -147,7 +147,7 @@ test('callLlmChat does not retry non-retryable 400 or 401 API errors', async () 
       {
         llmProvider: 'gemini',
         llmApiKey: 'test-key',
-        llmModel: 'gemini-4-hydrogen',
+        llmModel: 'gemini-4-helium',
         llmBaseUrl: 'https://example.invalid/v1beta/openai',
       },
       async () => {
@@ -239,7 +239,7 @@ test('callLlmChat maps TimeoutError immediately to 504 LlmError without retrying
     {
       llmProvider: 'gemini',
       llmApiKey: 'test-key',
-      llmModel: 'gemini-4-hydrogen',
+      llmModel: 'gemini-4-helium',
       llmBaseUrl: 'https://example.invalid/v1beta/openai',
     },
     async () => {
@@ -276,7 +276,7 @@ test('callLlmChat retries truncated JSON or empty length-limited responses with 
     {
       llmProvider: 'gemini',
       llmApiKey: 'test-key',
-      llmModel: 'gemini-4-hydrogen',
+      llmModel: 'gemini-4-helium',
       llmBaseUrl: 'https://example.invalid/v1beta/openai',
     },
     async () => {

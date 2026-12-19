@@ -36,7 +36,7 @@ const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529]);
 
 const DEFAULT_MODELS: Record<string, string> = {
   openai: 'gpt-4o-mini',
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-4-helium',
   anthropic: 'claude-3-5-haiku-latest',
   ollama: 'llama3.1',
   'openai-compatible': 'gpt-4o-mini',
