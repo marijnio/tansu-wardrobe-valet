@@ -80,6 +80,7 @@ export function runMigrations(db: DatabaseSync): void {
       summary_line TEXT NOT NULL DEFAULT '',
       llm_model TEXT,
       ai_trace TEXT,
+      selected_recommendation_id TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -168,6 +169,9 @@ export function runMigrations(db: DatabaseSync): void {
   }
   if (!dailyPullCols.some((c) => c.name === 'ai_trace')) {
     db.exec('ALTER TABLE daily_pulls ADD COLUMN ai_trace TEXT;');
+  }
+  if (!dailyPullCols.some((c) => c.name === 'selected_recommendation_id')) {
+    db.exec('ALTER TABLE daily_pulls ADD COLUMN selected_recommendation_id TEXT;');
   }
 
   migrateGarmentColumns(db);

@@ -2,6 +2,7 @@ import type {
   GeocodingResult,
   TempUnit,
   WeatherDailyForecast,
+  WeatherHourlyPoint,
   WeatherSnapshot,
 } from '@tansu/shared';
 
@@ -122,7 +123,11 @@ export async function getWeather(params: {
   );
   url.searchParams.set(
     'daily',
-    'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+    'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum'
+  );
+  url.searchParams.set(
+    'hourly',
+    'temperature_2m,precipitation_probability,precipitation,weather_code'
   );
   url.searchParams.set('forecast_days', String(days));
   url.searchParams.set('timezone', 'auto');
@@ -155,6 +160,14 @@ export async function getWeather(params: {
         temperature_2m_max?: number[];
         temperature_2m_min?: number[];
         precipitation_probability_max?: number[];
+        precipitation_sum?: number[];
+      };
+      hourly?: {
+        time?: string[];
+        temperature_2m?: number[];
+        precipitation_probability?: number[];
+        precipitation?: number[];
+        weather_code?: number[];
       };
     };
 
@@ -165,21 +178,60 @@ export async function getWeather(params: {
     const daily: WeatherDailyForecast[] = times.map((date, idx) => {
       const code = Number(dailyRaw.weather_code?.[idx] ?? 0);
       const prob = Number(dailyRaw.precipitation_probability_max?.[idx] ?? 0);
+      const sumMm = Math.max(
+        0,
+        Math.round(Number(dailyRaw.precipitation_sum?.[idx] ?? 0) * 10) / 10
+      );
       return {
         date,
         temp_max: Math.round(Number(dailyRaw.temperature_2m_max?.[idx] ?? 20)),
         temp_min: Math.round(Number(dailyRaw.temperature_2m_min?.[idx] ?? 12)),
         precipitation_prob: prob,
+        precipitation_sum_mm: sumMm,
         weather_code: code,
         condition: wmoToCondition(code),
-        is_rainy: isRainCode(code) || prob >= 45,
+        is_rainy: isRainCode(code) || prob >= 45 || sumMm >= 0.5,
       };
     });
+
+    const todayDate = daily[0]?.date ?? data.hourly?.time?.[0]?.slice(0, 10);
+    const hourlyRaw = data.hourly ?? {};
+    const hourlyTimes = hourlyRaw.time ?? [];
+    const hourly: WeatherHourlyPoint[] = [];
+
+    for (let i = 0; i < hourlyTimes.length; i += 1) {
+      const t = hourlyTimes[i];
+      if (!t) continue;
+      if (todayDate && !t.startsWith(todayDate)) {
+        if (hourly.length > 0) break;
+        continue;
+      }
+      const hourMatch = /T(\d{2}):/.exec(t);
+      const hour = hourMatch ? Number(hourMatch[1]) : hourly.length;
+      if (hour < 0 || hour > 23) continue;
+      hourly.push({
+        time: t,
+        hour,
+        temperature: Math.round(Number(hourlyRaw.temperature_2m?.[i] ?? 18) * 10) / 10,
+        precipitation_mm: Math.max(
+          0,
+          Math.round(Number(hourlyRaw.precipitation?.[i] ?? 0) * 10) / 10
+        ),
+        precipitation_prob: Math.min(
+          100,
+          Math.max(0, Math.round(Number(hourlyRaw.precipitation_probability?.[i] ?? 0)))
+        ),
+        weather_code: Math.round(Number(hourlyRaw.weather_code?.[i] ?? 0)),
+      });
+    }
 
     const temp = Math.round(Number(current.temperature_2m ?? daily[0]?.temp_max ?? 18));
     const apparent = Math.round(Number(current.apparent_temperature ?? temp));
     const code = Number(current.weather_code ?? daily[0]?.weather_code ?? 0);
     const precipMm = Number(current.precipitation ?? 0);
+    const precipSumMm =
+      daily[0]?.precipitation_sum_mm ??
+      Math.round(hourly.reduce((acc, h) => acc + h.precipitation_mm, 0) * 10) / 10;
     const precipProb = daily[0]?.precipitation_prob ?? (precipMm > 0 ? 80 : 0);
     const windSpeed = Math.round(Number(current.wind_speed_10m ?? 8));
     const tempMin = daily[0]?.temp_min ?? temp - 4;
@@ -200,15 +252,18 @@ export async function getWeather(params: {
       temp_max: tempMax,
       precipitation_mm: precipMm,
       precipitation_prob: precipProb,
+      precipitation_sum_mm: precipSumMm,
       wind_speed: windSpeed,
       weather_code: code,
       condition: wmoToCondition(code),
-      is_rainy: isRainCode(code) || precipMm > 0.2 || precipProb >= 45,
+      is_rainy:
+        isRainCode(code) || precipMm > 0.2 || precipSumMm >= 0.5 || precipProb >= 45,
       is_cold: temp <= coldThreshold || tempMin <= coldThreshold - 3,
       is_hot: temp >= hotThreshold,
       is_windy: windSpeed >= windThreshold,
       fetched_at: new Date().toISOString(),
       daily,
+      hourly,
     };
 
     weatherCache.set(cacheKey, {
@@ -233,6 +288,7 @@ export async function getWeather(params: {
       temp_max: fallbackTemp + 3,
       precipitation_mm: 0,
       precipitation_prob: 10,
+      precipitation_sum_mm: 0,
       wind_speed: 8,
       weather_code: 2,
       condition: 'Mild (offline estimate)',
@@ -242,6 +298,7 @@ export async function getWeather(params: {
       is_windy: false,
       fetched_at: new Date().toISOString(),
       daily: [],
+      hourly: [],
     };
   }
 }

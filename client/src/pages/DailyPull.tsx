@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   CloudRain,
@@ -10,12 +10,21 @@ import {
   Droplets,
   Bookmark,
   X,
+  BarChart3,
+  Umbrella,
 } from 'lucide-react';
 import {
+  DAY_WINDOW_RANGES,
   DEFAULT_AI_EXCLUDED_CATEGORIES,
+  DEFAULT_OCCASIONS,
+  OUTFIT_COUNT_OPTIONS,
   isActiveOccasion,
+  summarizeWeatherWindow,
   type DailyPullResponse,
+  type DayWindow,
   type LlmModelMode,
+  type OutfitCount,
+  type RainExposureLevel,
 } from '@tansu/shared';
 import { api } from '../api/client';
 import { AiRequestInspector } from '../components/AiRequestInspector';
@@ -26,15 +35,173 @@ import {
   getModelLabelForMode,
 } from '../components/LlmModelToggle';
 import { ValetAvatarPanel } from '../components/ValetAvatarPanel';
+import { WeatherForecastChart } from '../components/WeatherForecastChart';
 import { useValet } from '../context/ValetContext';
 
-const OCCASIONS = [
-  'Everyday',
-  'Dinner / Date',
-  'Meeting / Office',
-  'Rainy Commute',
-  'Gym / Errands',
+const OCCASIONS: readonly string[] = DEFAULT_OCCASIONS;
+
+const OUTFIT_COUNT_STORAGE_KEY = 'tansu.dailyPull.outfitCount';
+
+function readStoredOutfitCount(): OutfitCount {
+  try {
+    const raw = window.localStorage.getItem(OUTFIT_COUNT_STORAGE_KEY);
+    if (raw === '1') return 1;
+    if (raw === '2') return 2;
+    if (raw === '3') return 3;
+  } catch {
+    // Ignore storage errors
+  }
+  return 2;
+}
+
+const RAIN_EXPOSURE_OPTIONS: Array<{
+  value: RainExposureLevel;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  {
+    value: 'avoid',
+    label: 'Dodging rain',
+    shortLabel: 'dodging rain',
+    hint: 'Indoors, car, or timing trips between showers — suede & delicate pieces are fine.',
+  },
+  {
+    value: 'light',
+    label: 'Light / brief',
+    shortLabel: 'light rain',
+    hint: 'Quick walk or umbrella — light layering, no full rain gear needed.',
+  },
+  {
+    value: 'heavy',
+    label: 'Out in the rain',
+    shortLabel: 'heavy rain',
+    hint: 'Biking or long walks in rain — prioritize weather-ready layers & avoid delicate fabrics.',
+  },
 ];
+
+interface PullOptionsControlsProps {
+  rainExposure: RainExposureLevel;
+  onRainExposureChange: (next: RainExposureLevel) => void;
+  suggestedExposure: RainExposureLevel;
+  outfitCount: OutfitCount;
+  onOutfitCountChange: (next: OutfitCount) => void;
+  extraNote: string;
+  onExtraNoteChange: (next: string) => void;
+  disabled?: boolean;
+  align?: 'center' | 'left';
+}
+
+function PullOptionsControls({
+  rainExposure,
+  onRainExposureChange,
+  suggestedExposure,
+  outfitCount,
+  onOutfitCountChange,
+  extraNote,
+  onExtraNoteChange,
+  disabled = false,
+  align = 'center',
+}: PullOptionsControlsProps) {
+  const activeRainOption =
+    RAIN_EXPOSURE_OPTIONS.find((o) => o.value === rainExposure) ??
+    RAIN_EXPOSURE_OPTIONS[0]!;
+  const isCentered = align === 'center';
+
+  return (
+    <div
+      className={`space-y-3 ${
+        isCentered ? 'max-w-xl mx-auto text-center' : 'text-left'
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center gap-3 ${
+          isCentered ? 'justify-center' : 'justify-start'
+        }`}
+      >
+        {/* Rain Exposure */}
+        <div className="inline-flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-muted inline-flex items-center gap-1">
+            <Umbrella size={12} /> Rain:
+          </span>
+          <div
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)]"
+            role="group"
+            aria-label="Expected rain exposure"
+          >
+            {RAIN_EXPOSURE_OPTIONS.map((opt) => {
+              const active = rainExposure === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onRainExposureChange(opt.value)}
+                  title={
+                    opt.value === suggestedExposure
+                      ? `${opt.hint} (Suggested for today)`
+                      : opt.hint
+                  }
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors border-0 ${
+                    active
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                      : 'bg-transparent text-muted hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Outfit Count */}
+        <div className="inline-flex items-center gap-1.5">
+          <span className="text-[11px] font-medium text-muted">Outfits:</span>
+          <div
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)]"
+            role="group"
+            aria-label="Number of outfits"
+          >
+            {OUTFIT_COUNT_OPTIONS.map((count) => {
+              const active = outfitCount === count;
+              return (
+                <button
+                  key={count}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onOutfitCountChange(count)}
+                  className={`w-7 py-1 rounded-full text-[11px] font-semibold tabular-nums cursor-pointer transition-colors border-0 ${
+                    active
+                      ? 'bg-[var(--ink)] text-white'
+                      : 'bg-transparent text-muted hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {count}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <p className="text-[11px] text-muted m-0">{activeRainOption.hint}</p>
+
+      {/* Optional 1-line extra note */}
+      <div className={isCentered ? 'max-w-md mx-auto' : 'max-w-lg'}>
+        <input
+          type="text"
+          disabled={disabled}
+          value={extraNote}
+          onChange={(e) => onExtraNoteChange(e.target.value)}
+          maxLength={200}
+          placeholder="Optional note for today (e.g. biking 20 min, cold office AC, want to wear boots)"
+          className="tansu-input px-3 py-1.5 text-xs bg-white"
+        />
+      </div>
+    </div>
+  );
+}
 
 export function DailyPull() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -58,6 +225,15 @@ export function DailyPull() {
   const [generating, setGenerating] = useState(false);
   const [confirmingRefresh, setConfirmingRefresh] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [chartOpen, setChartOpen] = useState(true);
+  const [dayWindow, setDayWindow] = useState<DayWindow>('all_day');
+  const [rainExposure, setRainExposure] = useState<RainExposureLevel>('avoid');
+  const [rainExposureTouched, setRainExposureTouched] = useState(false);
+  const [outfitCount, setOutfitCount] = useState<OutfitCount>(
+    readStoredOutfitCount
+  );
+  const [extraNote, setExtraNote] = useState('');
+  const [selectingLookId, setSelectingLookId] = useState<string | null>(null);
   const [pullLlmMode, setPullLlmMode] = useState<LlmModelMode>(
     settings?.llm_default_mode ?? 'default'
   );
@@ -74,6 +250,33 @@ export function DailyPull() {
       setOccasion(calledInOccasion);
     }
   }, [calledInOccasion]);
+
+  const weather = pull?.weather;
+  const windowSummary = useMemo(
+    () => (weather ? summarizeWeatherWindow(weather, dayWindow) : null),
+    [weather, dayWindow]
+  );
+
+  // Auto-suggest rain exposure from forecast unless the user explicitly picked one
+  useEffect(() => {
+    if (windowSummary && !rainExposureTouched) {
+      setRainExposure(windowSummary.suggestedExposure);
+    }
+  }, [windowSummary, rainExposureTouched]);
+
+  const handleOutfitCountChange = (next: OutfitCount) => {
+    setOutfitCount(next);
+    try {
+      window.localStorage.setItem(OUTFIT_COUNT_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleRainExposureChange = (next: RainExposureLevel) => {
+    setRainExposureTouched(true);
+    setRainExposure(next);
+  };
 
   const loadPull = useCallback(async () => {
     if (!activeValet) return;
@@ -107,11 +310,16 @@ export function DailyPull() {
     if (!activeValet) return;
     setGenerating(true);
     try {
+      const trimmedExtra = extraNote.trim();
       const res = await api.generateDailyPull({
         valetId: activeValet.id,
         occasion,
         focusGarmentId,
         llm_mode: pullLlmMode,
+        outfit_count: outfitCount,
+        rain_exposure: rainExposure,
+        day_window: dayWindow,
+        ...(trimmedExtra ? { extra_note: trimmedExtra } : {}),
       });
       setPull(res);
       setConfirmingRefresh(false);
@@ -124,6 +332,36 @@ export function DailyPull() {
       );
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleToggleSelectLook = async (recommendationId: string) => {
+    if (!activeValet || !pull) return;
+    const nextId =
+      pull.selected_recommendation_id === recommendationId
+        ? null
+        : recommendationId;
+    const prevId = pull.selected_recommendation_id ?? null;
+
+    setSelectingLookId(recommendationId);
+    setPull((prev) =>
+      prev ? { ...prev, selected_recommendation_id: nextId } : prev
+    );
+    try {
+      await api.selectDailyPullLook({
+        valetId: activeValet.id,
+        occasion,
+        recommendationId: nextId,
+      });
+    } catch (err) {
+      setPull((prev) =>
+        prev ? { ...prev, selected_recommendation_id: prevId } : prev
+      );
+      showToast(
+        err instanceof Error ? err.message : 'Failed to save selected look'
+      );
+    } finally {
+      setSelectingLookId(null);
     }
   };
 
@@ -213,8 +451,6 @@ export function DailyPull() {
     pullLlmMode === 'gemini_neon'
       ? Boolean(settings?.gemini_neon_available)
       : Boolean(settings?.llm_env_configured ?? settings?.llm_configured);
-  const llmConfigured = canGenerateWithSelectedModel || Boolean(settings?.llm_configured);
-  const weather = pull?.weather;
   const dateLabel = new Date().toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'short',
@@ -249,6 +485,25 @@ export function DailyPull() {
       ? ` (excl. ${effectiveExcludedCats.join(', ')})`
       : '';
 
+  const activeRainShort =
+    RAIN_EXPOSURE_OPTIONS.find((o) => o.value === rainExposure)?.shortLabel ??
+    rainExposure;
+  const windowLabel = DAY_WINDOW_RANGES[dayWindow].label.toLowerCase();
+  const willSendSummary = `${pull?.available_count ?? 'wearable'} wearable items (text)${aiExclusionNote} · ${outfitCount} ${
+    outfitCount === 1 ? 'outfit' : 'outfits'
+  } · ${windowLabel} · ${activeRainShort}${
+    extraNote.trim() ? ' · +note' : ''
+  } · no photos`;
+
+  const hasHourlyForecast = Boolean(weather?.hourly && weather.hourly.length > 0);
+  const recCount = pull?.recommendations.length ?? 0;
+  const gridClassName =
+    recCount === 1
+      ? 'grid grid-cols-1 max-w-2xl gap-5'
+      : recCount >= 3
+      ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5'
+      : 'grid grid-cols-1 lg:grid-cols-2 gap-5';
+
   return (
     <div className="space-y-6">
       {/* Header & Weather Row */}
@@ -270,13 +525,31 @@ export function DailyPull() {
               </span>
               {weather.is_rainy && (
                 <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--ink)] inline-flex items-center gap-1 font-medium tabular-nums">
-                  <CloudRain size={12} /> {weather.precipitation_prob}% rain
+                  <CloudRain size={12} />
+                  {weather.precipitation_sum_mm !== undefined &&
+                  weather.precipitation_sum_mm > 0
+                    ? `${weather.precipitation_sum_mm} mm (${weather.precipitation_prob}%)`
+                    : `${weather.precipitation_prob}% rain`}
                 </span>
               )}
               {weather.is_windy && (
                 <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] text-muted inline-flex items-center gap-1 tabular-nums">
                   <Wind size={12} /> {weather.wind_speed}
                 </span>
+              )}
+              {hasHourlyForecast && (
+                <button
+                  type="button"
+                  onClick={() => setChartOpen((prev) => !prev)}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors border ${
+                    chartOpen
+                      ? 'bg-[var(--ink)] text-white border-transparent'
+                      : 'bg-white text-muted border-[var(--border)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <BarChart3 size={11} />
+                  <span>{chartOpen ? 'Hide chart' : 'Forecast chart'}</span>
+                </button>
               )}
             </div>
           ) : (
@@ -456,6 +729,15 @@ export function DailyPull() {
         </form>
       )}
 
+      {/* Hourly Temperature & Precipitation Chart */}
+      {weather && chartOpen && hasHourlyForecast && (
+        <WeatherForecastChart
+          weather={weather}
+          dayWindow={dayWindow}
+          onDayWindowChange={setDayWindow}
+        />
+      )}
+
       {/* Active Valet Briefing */}
       <div className="space-y-2">
         <ValetAvatarPanel
@@ -497,11 +779,21 @@ export function DailyPull() {
             </p>
             {canGenerateWithSelectedModel && (
               <p className="text-[11px] text-muted m-0 pt-1">
-                Will send: {pull?.available_count ?? 'wearable'} wearable items
-                (text){aiExclusionNote} · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
+                Will send: {willSendSummary}
               </p>
             )}
           </div>
+          <PullOptionsControls
+            rainExposure={rainExposure}
+            onRainExposureChange={handleRainExposureChange}
+            suggestedExposure={windowSummary?.suggestedExposure ?? 'avoid'}
+            outfitCount={outfitCount}
+            onOutfitCountChange={handleOutfitCountChange}
+            extraNote={extraNote}
+            onExtraNoteChange={setExtraNote}
+            disabled={generating}
+            align="center"
+          />
           <div className="flex justify-center">
             <LlmModelToggle
               value={pullLlmMode}
@@ -552,11 +844,21 @@ export function DailyPull() {
             </p>
             {canGenerateWithSelectedModel && (
               <p className="text-[11px] text-muted m-0 pt-1">
-                Will send: {pull.available_count} wearable items (text){aiExclusionNote} ·{' '}
-                {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
+                Will send: {willSendSummary}
               </p>
             )}
           </div>
+          <PullOptionsControls
+            rainExposure={rainExposure}
+            onRainExposureChange={handleRainExposureChange}
+            suggestedExposure={windowSummary?.suggestedExposure ?? 'avoid'}
+            outfitCount={outfitCount}
+            onOutfitCountChange={handleOutfitCountChange}
+            extraNote={extraNote}
+            onExtraNoteChange={setExtraNote}
+            disabled={generating}
+            align="center"
+          />
           <div className="flex justify-center">
             <LlmModelToggle
               value={pullLlmMode}
@@ -583,26 +885,38 @@ export function DailyPull() {
       ) : pull && pull.recommendations.length > 0 ? (
         <div className="space-y-4">
           {confirmingRefresh && (
-            <div className="tansu-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[var(--surface)]">
-              <div className="space-y-2">
-                <p className="text-xs text-[var(--ink)] m-0">
-                  {canGenerateWithSelectedModel ? (
-                    <>
-                      Replace today’s cached {occasion} pull with a fresh prompt to{' '}
-                      <strong>{targetModelName}</strong>?
-                    </>
-                  ) : settings?.gemini_neon_available ? (
-                    'Primary .env model is unconfigured — switch to Gemini 4 Neon to refresh with AI.'
-                  ) : (
-                    'Configure an LLM key in .env to refresh with AI.'
-                  )}
-                </p>
-                {canGenerateWithSelectedModel && (
-                  <p className="text-[11px] text-muted m-0">
-                    Will send: {pull.available_count ?? 'wearable'} wearable items
-                    (text){aiExclusionNote} · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} · no photos
+            <div className="tansu-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[var(--surface)]">
+              <div className="space-y-3 flex-1">
+                <div className="space-y-1">
+                  <p className="text-xs text-[var(--ink)] m-0">
+                    {canGenerateWithSelectedModel ? (
+                      <>
+                        Replace today’s cached {occasion} pull with a fresh prompt to{' '}
+                        <strong>{targetModelName}</strong>?
+                      </>
+                    ) : settings?.gemini_neon_available ? (
+                      'Primary .env model is unconfigured — switch to Gemini 4 Neon to refresh with AI.'
+                    ) : (
+                      'Configure an LLM key in .env to refresh with AI.'
+                    )}
                   </p>
-                )}
+                  {canGenerateWithSelectedModel && (
+                    <p className="text-[11px] text-muted m-0">
+                      Will send: {willSendSummary}
+                    </p>
+                  )}
+                </div>
+                <PullOptionsControls
+                  rainExposure={rainExposure}
+                  onRainExposureChange={handleRainExposureChange}
+                  suggestedExposure={windowSummary?.suggestedExposure ?? 'avoid'}
+                  outfitCount={outfitCount}
+                  onOutfitCountChange={handleOutfitCountChange}
+                  extraNote={extraNote}
+                  onExtraNoteChange={setExtraNote}
+                  disabled={generating}
+                  align="left"
+                />
                 <LlmModelToggle
                   value={pullLlmMode}
                   onChange={setPullLlmMode}
@@ -611,7 +925,7 @@ export function DailyPull() {
                   showThinkingHint
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
                 <button
                   type="button"
                   disabled={generating || !canGenerateWithSelectedModel}
@@ -635,12 +949,15 @@ export function DailyPull() {
             </div>
           )}
 
-          <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <section className={gridClassName}>
             {pull.recommendations.map((rec, idx) => (
               <DailyPullCard
                 key={rec.id}
                 recommendation={rec}
                 index={idx}
+                isSelected={pull.selected_recommendation_id === rec.id}
+                selecting={selectingLookId === rec.id}
+                onToggleSelect={() => void handleToggleSelectLook(rec.id)}
               />
             ))}
           </section>

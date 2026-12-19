@@ -1,11 +1,14 @@
 import React from 'react';
-import { Wind } from 'lucide-react';
+import { Check, Wind } from 'lucide-react';
 import type { OutfitRecommendation } from '@tansu/shared';
 import { capitalize, swatchHex as swatchHexFromName } from '../utils/garmentDisplay';
 
 interface DailyPullCardProps {
   recommendation: OutfitRecommendation;
   index: number;
+  isSelected?: boolean;
+  onToggleSelect?: () => void;
+  selecting?: boolean;
 }
 
 function swatchHex(colors: string[]): string {
@@ -13,21 +16,61 @@ function swatchHex(colors: string[]): string {
   return first ? swatchHexFromName(first) : '#D9D5CC';
 }
 
-export function DailyPullCard({ recommendation, index }: DailyPullCardProps) {
+export function DailyPullCard({
+  recommendation,
+  index,
+  isSelected = false,
+  onToggleSelect,
+  selecting = false,
+}: DailyPullCardProps) {
   const garments = recommendation.garments ?? [];
 
   return (
-    <article className="tansu-card p-5 flex flex-col justify-between gap-4">
+    <article
+      className={`tansu-card p-5 flex flex-col justify-between gap-4 transition-all ${
+        isSelected
+          ? 'ring-2 ring-[var(--accent)] border-[var(--accent)]'
+          : ''
+      }`}
+    >
       <div>
-        <div className="mb-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted tabular-nums">
-              Look {index + 1} · {garments.length} pieces
-            </span>
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted tabular-nums">
+                Look {index + 1} · {garments.length} pieces
+              </span>
+              {isSelected && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent)] text-[var(--accent-ink)]">
+                  <Check size={11} /> Wearing today
+                </span>
+              )}
+            </div>
+            <h3 className="text-base font-semibold tracking-tight m-0 mt-0.5 text-[var(--ink)]">
+              {recommendation.title}
+            </h3>
           </div>
-          <h3 className="text-base font-semibold tracking-tight m-0 mt-0.5 text-[var(--ink)]">
-            {recommendation.title}
-          </h3>
+
+          {onToggleSelect && (
+            <button
+              type="button"
+              disabled={selecting}
+              onClick={onToggleSelect}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors border ${
+                isSelected
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--ink)]'
+                  : 'bg-[var(--bg)] border-[var(--border)] text-muted hover:text-[var(--ink)] hover:border-[var(--border-strong)]'
+              }`}
+              title={
+                isSelected
+                  ? 'Unmark this look as today’s pick'
+                  : 'Mark this look as what you are wearing today'
+              }
+            >
+              <Check size={11} className={isSelected ? 'opacity-100' : 'opacity-60'} />
+              <span>{isSelected ? 'Picked' : 'Wearing this'}</span>
+            </button>
+          )}
         </div>
 
         {/* Garment rows */}

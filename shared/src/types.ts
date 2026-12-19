@@ -616,11 +616,63 @@ export const UpdateGarmentSchema = CreateGarmentSchema.partial().extend({
 });
 export type UpdateGarmentInput = z.infer<typeof UpdateGarmentSchema>;
 
+export const DEFAULT_OCCASIONS = [
+  'Everyday',
+  'Work / Office',
+  'Dinner / Date',
+  'Formal / Event',
+  'Workout / Gym',
+  'Travel / Outdoors',
+] as const;
+export type DefaultOccasion = (typeof DEFAULT_OCCASIONS)[number];
+
+export const RAIN_EXPOSURE_LEVELS = ['avoid', 'light', 'heavy'] as const;
+export type RainExposureLevel = (typeof RAIN_EXPOSURE_LEVELS)[number];
+export const RainExposureLevelSchema = z.enum(RAIN_EXPOSURE_LEVELS);
+
+export const DAY_WINDOWS = ['all_day', 'morning', 'afternoon', 'evening'] as const;
+export type DayWindow = (typeof DAY_WINDOWS)[number];
+export const DayWindowSchema = z.enum(DAY_WINDOWS);
+
+export const DAY_WINDOW_RANGES: Record<
+  DayWindow,
+  { startHour: number; endHour: number; label: string; shortRange: string }
+> = {
+  all_day: { startHour: 0, endHour: 23, label: 'All day', shortRange: '00–24h' },
+  morning: { startHour: 6, endHour: 12, label: 'Morning', shortRange: '06–12h' },
+  afternoon: {
+    startHour: 12,
+    endHour: 18,
+    label: 'Afternoon',
+    shortRange: '12–18h',
+  },
+  evening: { startHour: 18, endHour: 23, label: 'Evening', shortRange: '18–24h' },
+};
+
+export const OUTFIT_COUNT_OPTIONS = [1, 2, 3] as const;
+export type OutfitCount = (typeof OUTFIT_COUNT_OPTIONS)[number];
+export const OutfitCountSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+]);
+
+export const WeatherHourlyPointSchema = z.object({
+  time: z.string(),
+  hour: z.number().int().min(0).max(23),
+  temperature: z.number(),
+  precipitation_mm: z.number().nonnegative(),
+  precipitation_prob: z.number().min(0).max(100),
+  weather_code: z.number().int(),
+});
+export type WeatherHourlyPoint = z.infer<typeof WeatherHourlyPointSchema>;
+
 export const WeatherDailyForecastSchema = z.object({
   date: z.string(),
   temp_max: z.number(),
   temp_min: z.number(),
   precipitation_prob: z.number(),
+  precipitation_sum_mm: z.number().nonnegative().optional(),
   weather_code: z.number(),
   condition: z.string(),
   is_rainy: z.boolean(),
@@ -638,6 +690,7 @@ export const WeatherSnapshotSchema = z.object({
   temp_max: z.number(),
   precipitation_mm: z.number(),
   precipitation_prob: z.number(),
+  precipitation_sum_mm: z.number().nonnegative().optional(),
   wind_speed: z.number(),
   weather_code: z.number(),
   condition: z.string(),
@@ -647,8 +700,146 @@ export const WeatherSnapshotSchema = z.object({
   is_windy: z.boolean(),
   fetched_at: z.string(),
   daily: z.array(WeatherDailyForecastSchema).optional(),
+  hourly: z.array(WeatherHourlyPointSchema).optional(),
 });
 export type WeatherSnapshot = z.infer<typeof WeatherSnapshotSchema>;
+
+export interface WeatherWindowSummary {
+  dayWindow: DayWindow;
+  tempMin: number;
+  tempMax: number;
+  totalMm: number;
+  peakMm: number;
+  maxProb: number;
+  rainyWindows: string[];
+  hasRain: boolean;
+  suggestedExposure: RainExposureLevel;
+}
+
+function formatHour(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
+export function summarizeWeatherWindow(
+  weather: WeatherSnapshot,
+  dayWindow: DayWindow = 'all_day'
+): WeatherWindowSummary {
+  const range = DAY_WINDOW_RANGES[dayWindow];
+  const points = (weather.hourly ?? []).filter(
+    (p) => p.hour >= range.startHour && p.hour <= range.endHour
+  );
+
+  if (points.length === 0) {
+    const totalMm =
+      Math.round(
+        (weather.precipitation_sum_mm ?? weather.precipitation_mm) * 10
+      ) / 10;
+    const peakMm = Math.round(weather.precipitation_mm * 10) / 10;
+    const maxProb = Math.round(weather.precipitation_prob);
+    const hasRain = weather.is_rainy || totalMm >= 0.2 || maxProb >= 40;
+    const suggestedExposure: RainExposureLevel =
+      peakMm >= 2.0 || totalMm >= 5.0
+        ? 'heavy'
+        : hasRain
+        ? 'light'
+        : 'avoid';
+
+    return {
+      dayWindow,
+      tempMin: weather.temp_min,
+      tempMax: weather.temp_max,
+      totalMm,
+      peakMm,
+      maxProb,
+      rainyWindows: [],
+      hasRain,
+      suggestedExposure,
+    };
+  }
+
+  let tempMin = Infinity;
+  let tempMax = -Infinity;
+  let totalRaw = 0;
+  let peakRaw = 0;
+  let maxProb = 0;
+
+  for (const p of points) {
+    if (p.temperature < tempMin) tempMin = p.temperature;
+    if (p.temperature > tempMax) tempMax = p.temperature;
+    totalRaw += p.precipitation_mm;
+    if (p.precipitation_mm > peakRaw) peakRaw = p.precipitation_mm;
+    if (p.precipitation_prob > maxProb) maxProb = p.precipitation_prob;
+  }
+
+  const totalMm = Math.round(totalRaw * 10) / 10;
+  const peakMm = Math.round(peakRaw * 10) / 10;
+  maxProb = Math.round(maxProb);
+
+  // Group contiguous rainy hours
+  const rainyWindows: string[] = [];
+  let winStart: number | null = null;
+  let winEnd = 0;
+  let winMm = 0;
+  let winMaxProb = 0;
+
+  const flushWindow = () => {
+    if (winStart === null) return;
+    const endLabel = winEnd === 23 ? '24:00' : formatHour(winEnd + 1);
+    const mmRounded = Math.round(winMm * 10) / 10;
+    const mmPart = mmRounded > 0 ? `${mmRounded} mm, ` : '';
+    rainyWindows.push(
+      `${formatHour(winStart)}–${endLabel} (${mmPart}${Math.round(winMaxProb)}%)`
+    );
+    winStart = null;
+    winMm = 0;
+    winMaxProb = 0;
+  };
+
+  for (const p of points) {
+    const isHourRainy = p.precipitation_mm >= 0.2 || p.precipitation_prob >= 40;
+    if (isHourRainy) {
+      if (winStart === null) {
+        winStart = p.hour;
+        winEnd = p.hour;
+        winMm = p.precipitation_mm;
+        winMaxProb = p.precipitation_prob;
+      } else if (p.hour === winEnd + 1) {
+        winEnd = p.hour;
+        winMm += p.precipitation_mm;
+        if (p.precipitation_prob > winMaxProb) winMaxProb = p.precipitation_prob;
+      } else {
+        flushWindow();
+        winStart = p.hour;
+        winEnd = p.hour;
+        winMm = p.precipitation_mm;
+        winMaxProb = p.precipitation_prob;
+      }
+    } else {
+      flushWindow();
+    }
+  }
+  flushWindow();
+
+  const hasRain = totalMm >= 0.2 || maxProb >= 40;
+  const suggestedExposure: RainExposureLevel =
+    peakMm >= 2.0 || totalMm >= 5.0
+      ? 'heavy'
+      : totalMm >= 0.3 || maxProb >= 40
+      ? 'light'
+      : 'avoid';
+
+  return {
+    dayWindow,
+    tempMin: Math.round(tempMin),
+    tempMax: Math.round(tempMax),
+    totalMm,
+    peakMm,
+    maxProb,
+    rainyWindows,
+    hasRain,
+    suggestedExposure,
+  };
+}
 
 export const GeocodingResultSchema = z.object({
   id: z.number(),
@@ -742,6 +933,11 @@ export const DailyPullResponseSchema = z.object({
   cached_occasions: z.array(z.string()).optional(),
   llm_model: z.string().nullable().optional(),
   ai_trace: AiRequestTraceSchema.nullable().optional(),
+  selected_recommendation_id: z.string().nullable().optional(),
+  rain_exposure: RainExposureLevelSchema.optional(),
+  day_window: DayWindowSchema.optional(),
+  outfit_count: OutfitCountSchema.optional(),
+  extra_note: z.string().nullable().optional(),
 });
 export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
 

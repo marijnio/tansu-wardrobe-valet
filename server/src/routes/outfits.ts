@@ -1,8 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  DayWindowSchema,
   GARMENT_CARE_STATUSES,
   LlmModelModeSchema,
+  OutfitCountSchema,
+  RainExposureLevelSchema,
   filterGarmentsForAi,
   isGarmentWearable,
 } from '@tansu/shared';
@@ -13,6 +16,7 @@ import {
   listCachedDailyPullOccasions,
   listGarments,
   saveDailyPull,
+  setDailyPullSelectedRecommendation,
   updateGarmentsCareStatus,
 } from '../db/repositories.js';
 import { resolveEffectiveLlmMode } from '../services/llm.js';
@@ -74,13 +78,27 @@ outfitRoutes.get('/daily-pull', async (c) => {
   ).length;
   const cachedOccasions = listCachedDailyPullOccasions(dateKey, valetId);
 
+  const weather = await getWeather({
+    locationName: settings.location_name,
+    latitude: settings.latitude,
+    longitude: settings.longitude,
+    unit: settings.temp_unit,
+  });
+
   const cached = getCachedDailyPull(dateKey, valetId, occasion);
   if (cached) {
     const hydrated = hydrateRecommendations(cached.recommendations, byId);
     if (hydrated.length > 0) {
+      const validSelectedId =
+        cached.selected_recommendation_id &&
+        hydrated.some((r) => r.id === cached.selected_recommendation_id)
+          ? cached.selected_recommendation_id
+          : null;
       return c.json({
         ...cached,
+        weather,
         recommendations: hydrated,
+        selected_recommendation_id: validSelectedId,
         needs_generation: false,
         available_count: availableCount,
         total_count: totalCount,
@@ -88,13 +106,6 @@ outfitRoutes.get('/daily-pull', async (c) => {
       });
     }
   }
-
-  const weather = await getWeather({
-    locationName: settings.location_name,
-    latitude: settings.latitude,
-    longitude: settings.longitude,
-    unit: settings.temp_unit,
-  });
 
   const valet = getValetById(valetId);
   const avatarState =
@@ -123,6 +134,7 @@ outfitRoutes.get('/daily-pull', async (c) => {
     avatar_state: avatarState,
     summary_line: summaryLine,
     created_at: new Date().toISOString(),
+    selected_recommendation_id: null,
     needs_generation: true,
     available_count: availableCount,
     total_count: totalCount,
@@ -138,6 +150,10 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
       occasion: z.string().trim().min(1).max(200).default('Everyday'),
       focusGarmentId: z.string().optional(),
       llm_mode: LlmModelModeSchema.optional(),
+      outfit_count: OutfitCountSchema.optional(),
+      rain_exposure: RainExposureLevelSchema.optional(),
+      day_window: DayWindowSchema.optional(),
+      extra_note: z.string().trim().max(200).optional(),
     })
     .safeParse(body);
 
@@ -193,6 +209,10 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     excludedSummary,
     llmMode: effectiveLlmMode,
     geminiThinkingLevel: settings.gemini_neon_thinking_level,
+    outfitCount: parsed.data.outfit_count,
+    rainExposure: parsed.data.rain_exposure,
+    dayWindow: parsed.data.day_window,
+    extraNote: parsed.data.extra_note,
   });
 
   if (pull.recommendations.length > 0) {
@@ -205,6 +225,43 @@ outfitRoutes.post('/daily-pull/generate', async (c) => {
     available_count: availableCount,
     total_count: totalCount,
     cached_occasions: cachedOccasions,
+  });
+});
+
+outfitRoutes.post('/daily-pull/select', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = z
+    .object({
+      valetId: z.string().optional(),
+      occasion: z.string().trim().min(1).max(200).default('Everyday'),
+      recommendationId: z.string().trim().min(1).nullable(),
+    })
+    .safeParse(body);
+
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid select payload' }, 400);
+  }
+
+  const settings = getSettings();
+  const valetId =
+    parsed.data.valetId && hasValetId(parsed.data.valetId)
+      ? parsed.data.valetId
+      : settings.primary_valet_id ?? getDefaultValetId();
+  const dateKey = new Date().toISOString().slice(0, 10);
+
+  const updated = setDailyPullSelectedRecommendation(
+    dateKey,
+    valetId,
+    parsed.data.occasion,
+    parsed.data.recommendationId
+  );
+
+  if (!updated) {
+    return c.json({ error: 'No cached pull found for today' }, 404);
+  }
+
+  return c.json({
+    selected_recommendation_id: parsed.data.recommendationId,
   });
 });
 

@@ -3,10 +3,12 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import {
   AVATAR_STATES,
+  DAY_WINDOW_RANGES,
   MAX_CHAT_ATTACHED_GARMENTS,
   MAX_CHAT_PRODUCT_URLS,
   MAX_CHAT_VISION_IMAGES,
   isGarmentWearable,
+  summarizeWeatherWindow,
   type AiRequestContextSection,
   type AiRequestImageTrace,
   type AiRequestStepTrace,
@@ -17,13 +19,16 @@ import {
   type ChatProgressStage,
   type ChatReplyMeta,
   type DailyPullResponse,
+  type DayWindow,
   type Garment,
   type GeminiNeonThinkingLevel,
   type LlmModelMode,
+  type OutfitCount,
   type OutfitRecommendation,
   type PackingResponse,
   type PurchaseCheckRequest,
   type PurchaseCheckResponse,
+  type RainExposureLevel,
   type WeatherSnapshot,
 } from '@tansu/shared';
 import {
@@ -149,6 +154,23 @@ function parseLlmPayload<TSchema extends z.ZodTypeAny>(
   return result.data;
 }
 
+const RAIN_EXPOSURE_LABELS: Record<RainExposureLevel, string> = {
+  avoid: 'Dodging rain (staying indoors / car / timing trips between showers)',
+  light: 'Light / brief rain exposure (short walks or umbrella)',
+  heavy: 'Heavy / extended outdoor rain exposure (biking or long walks in rain)',
+};
+
+function rainGuidanceForPrompt(exposure: RainExposureLevel): string {
+  switch (exposure) {
+    case 'avoid':
+      return 'Rain exposure is "avoid": the user plans to stay dry or time outings around dry windows. Do NOT force rain gear or exclude weather_sensitive pieces (like suede or delicate wool) solely because rain is in the forecast; at most mention timing or carrying an umbrella briefly.';
+    case 'light':
+      return 'Rain exposure is "light": the user expects only brief or light rain (quick walk or umbrella). Favor practical layering and avoid fragile weather_sensitive footwear/outerwear only if noticeable rain falls in their active window; otherwise keep style first.';
+    case 'heavy':
+      return 'Rain exposure is "heavy": the user expects extended outdoor rain exposure. Prioritize weather-ready outerwear and footwear, and strictly avoid weather_sensitive pieces.';
+  }
+}
+
 export async function generateDailyPull(params: {
   valetId: string;
   occasion: string;
@@ -158,6 +180,10 @@ export async function generateDailyPull(params: {
   excludedSummary?: string;
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
+  outfitCount?: OutfitCount;
+  rainExposure?: RainExposureLevel;
+  dayWindow?: DayWindow;
+  extraNote?: string;
   fetchImpl?: typeof fetch;
 }): Promise<DailyPullResponse> {
   const startedAt = Date.now();
@@ -165,6 +191,16 @@ export async function generateDailyPull(params: {
   const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
   const availableById = new Map(availableGarments.map((g) => [g.id, g]));
   const dateKey = new Date().toISOString().slice(0, 10);
+
+  const outfitCount: OutfitCount =
+    params.outfitCount === 1 || params.outfitCount === 2 || params.outfitCount === 3
+      ? params.outfitCount
+      : 2;
+  const dayWindow: DayWindow = params.dayWindow ?? 'all_day';
+  const windowSummary = summarizeWeatherWindow(params.weather, dayWindow);
+  const rainExposure: RainExposureLevel =
+    params.rainExposure ?? windowSummary.suggestedExposure;
+  const extraNote = params.extraNote?.trim() || null;
 
   if (availableGarments.length < 2) {
     return {
@@ -182,6 +218,11 @@ export async function generateDailyPull(params: {
           ? valet.microcopy.empty_closet
           : valet.microcopy.laundry_alert,
       created_at: new Date().toISOString(),
+      selected_recommendation_id: null,
+      rain_exposure: rainExposure,
+      day_window: dayWindow,
+      outfit_count: outfitCount,
+      extra_note: extraNote,
     };
   }
 
@@ -191,10 +232,11 @@ export async function generateDailyPull(params: {
   const focusNote = params.focusGarmentId
     ? `Prioritize including garment id "${params.focusGarmentId}" in Outfit #1 if weather allows.`
     : '';
+  const windowInfo = DAY_WINDOW_RANGES[dayWindow];
 
   const systemPrompt = buildSystemPrompt(
     valet.id,
-    `TASK: Curate 1 to 3 complete outfits from AVAILABLE_INVENTORY ONLY for today's weather and occasion.
+    `TASK: Curate exactly ${outfitCount} complete, distinct outfit${outfitCount === 1 ? '' : 's'} from AVAILABLE_INVENTORY ONLY for today's weather, time window, and occasion.
 Output strictly valid JSON matching:
 {
   "summary_line": "1-2 short in-character sentences summarizing today's weather & wardrobe availability.",
@@ -209,24 +251,39 @@ Output strictly valid JSON matching:
   ]
 }
 Rules:
+- Return exactly ${outfitCount} outfit${outfitCount === 1 ? '' : 's'} in the "outfits" array${outfitCount > 1 ? ', each with a noticeably different styling direction when inventory allows' : ''}.
 - Every id in garment_ids MUST come from AVAILABLE_INVENTORY. Never include in_laundry items or invent IDs.
 - Each outfit should include a complete pairing: e.g. an upper-body piece (t-shirt, casual/dress shirt, or sweater) and lower-body piece (pants/shorts) — or a suit — plus jackets, coats, footwear, and accessories when appropriate.
-- Respect weather_sensitive items when is_rainy is true.
+- Dress for the requested time_window (${windowInfo.label}, ${windowInfo.shortRange}) temperature range rather than unrelated hours of the day.
+- ${rainGuidanceForPrompt(rainExposure)}
 - Items with care_status "needs_refresh" are viable to wear right now (e.g. a quick steam or airing out), though prefer "ready" pieces when equally suitable.
+${extraNote ? '- Respect the user_extra_note when selecting pieces and tone.' : ''}
 ${focusNote}`
   );
 
   const inventorySummary = summarizeInventoryForLlm(availableGarments);
   const userPayload = JSON.stringify({
     occasion: params.occasion,
+    requested_outfit_count: outfitCount,
+    time_window: `${windowInfo.label} (${windowInfo.shortRange})`,
+    user_rain_exposure: rainExposure,
+    ...(extraNote ? { user_extra_note: extraNote } : {}),
     weather: {
       location: params.weather.location_name,
-      temp: `${params.weather.temperature}°${params.weather.unit}`,
-      range: `${params.weather.temp_min}–${params.weather.temp_max}°${params.weather.unit}`,
+      current_temp: `${params.weather.temperature}°${params.weather.unit}`,
+      window_temp_range: `${windowSummary.tempMin}–${windowSummary.tempMax}°${params.weather.unit}`,
+      full_day_range: `${params.weather.temp_min}–${params.weather.temp_max}°${params.weather.unit}`,
       condition: params.weather.condition,
-      is_rainy: params.weather.is_rainy,
+      precipitation_total_mm: windowSummary.totalMm,
+      peak_rain_mm_per_hr: windowSummary.peakMm,
+      max_rain_prob_pct: windowSummary.maxProb,
+      rainy_windows:
+        windowSummary.rainyWindows.length > 0
+          ? windowSummary.rainyWindows
+          : ['Dry in selected window'],
       is_cold: params.weather.is_cold,
       is_hot: params.weather.is_hot,
+      is_windy: params.weather.is_windy,
     },
     in_laundry_count: params.garments.filter(
       (g) => g.care_status === 'in_laundry'
@@ -240,6 +297,7 @@ ${focusNote}`
   const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
   const isNeon = isGeminiNeonModel(llm.model);
   const steps: AiRequestStepTrace[] = [];
+  const maxTokens = outfitCount === 1 ? 750 : outfitCount === 2 ? 1100 : 1450;
 
   const step1StartedAt = Date.now();
   const raw = await callLlmChat({
@@ -248,7 +306,7 @@ ${focusNote}`
     llmMode: params.llmMode,
     geminiThinkingLevel: params.geminiThinkingLevel,
     jsonMode: true,
-    maxTokens: 1100,
+    maxTokens,
     ...(isNeon ? { timeoutMs: 55_000 } : {}),
     fetchImpl: params.fetchImpl,
   });
@@ -266,13 +324,27 @@ ${focusNote}`
     {
       key: 'weather',
       label: 'Today’s weather',
-      summary: `${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit} ${params.weather.condition}`,
+      summary: `${params.weather.location_name}, ${windowSummary.tempMin}–${windowSummary.tempMax}°${params.weather.unit} (${windowInfo.label}), ${windowSummary.totalMm} mm rain (${windowSummary.maxProb}% max)`,
+    },
+    {
+      key: 'rain_exposure',
+      label: 'Rain exposure',
+      summary: RAIN_EXPOSURE_LABELS[rainExposure],
     },
     {
       key: 'occasion',
       label: 'Occasion',
-      summary: params.occasion,
+      summary: `${params.occasion} · ${outfitCount} ${outfitCount === 1 ? 'outfit' : 'outfits'}`,
     },
+    ...(extraNote
+      ? [
+          {
+            key: 'extra_note',
+            label: 'Extra note',
+            summary: extraNote,
+          },
+        ]
+      : []),
     ...(focusGarment
       ? [
           {
@@ -316,6 +388,7 @@ ${focusNote}`
       briefing: o.briefing,
       avatar_state: o.avatar_state,
     });
+    if (recommendations.length >= outfitCount) break;
   }
 
   if (recommendations.length === 0) {
@@ -343,6 +416,11 @@ ${focusNote}`
     llm_model: llm.model,
     created_at: new Date().toISOString(),
     ai_trace: aiTrace,
+    selected_recommendation_id: null,
+    rain_exposure: rainExposure,
+    day_window: dayWindow,
+    outfit_count: outfitCount,
+    extra_note: extraNote,
   };
 }
 

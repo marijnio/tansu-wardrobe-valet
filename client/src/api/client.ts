@@ -13,6 +13,7 @@ import type {
   ChatStreamErrorPayload,
   CreateGarmentInput,
   DailyPullResponse,
+  DayWindow,
   DraftGarmentDescriptionRequest,
   DraftGarmentDescriptionResponse,
   FetchRemoteImageRequest,
@@ -23,10 +24,12 @@ import type {
   ImportGarmentFromUrlRequest,
   ImportGarmentFromUrlResponse,
   LlmModelMode,
+  OutfitCount,
   PackingRequest,
   PackingResponse,
   PurchaseCheckRequest,
   PurchaseCheckResponse,
+  RainExposureLevel,
   ScrapedImageAsset,
   UpdateGarmentInput,
   UpdateSettingsInput,
@@ -430,11 +433,28 @@ export const api = {
     occasion?: string;
     focusGarmentId?: string;
     llm_mode?: LlmModelMode;
+    outfit_count?: OutfitCount;
+    rain_exposure?: RainExposureLevel;
+    day_window?: DayWindow;
+    extra_note?: string;
   }) =>
     request<DailyPullResponse>('/api/daily-pull/generate', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  selectDailyPullLook: (body: {
+    valetId?: string;
+    occasion: string;
+    recommendationId: string | null;
+  }) =>
+    request<{ selected_recommendation_id: string | null }>(
+      '/api/daily-pull/select',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
 
   getCareSummary: () => request<CareSummary>('/api/care/summary'),
 

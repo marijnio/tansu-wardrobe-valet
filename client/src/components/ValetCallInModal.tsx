@@ -1,17 +1,11 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { DEFAULT_OCCASIONS } from '@tansu/shared';
 import { useValet } from '../context/ValetContext';
 import { ValetPortrait } from './ValetPortrait';
 
-const OCCASION_PRESETS = [
-  'Everyday',
-  'Dinner / Date',
-  'Meeting / Office',
-  'Wedding / Formal',
-  'Rainy Commute',
-  'Gym / Errands',
-];
+const OCCASION_PRESETS: readonly string[] = DEFAULT_OCCASIONS;
 
 export function ValetCallInModal() {
   const navigate = useNavigate();

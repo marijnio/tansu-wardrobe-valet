@@ -938,7 +938,7 @@ export function Settings() {
               Excluded from AI analyses by default (click to toggle)
             </p>
             <p className="text-[11px] text-muted m-0 leading-relaxed">
-              Excluded categories stay in your closet and are still auto-included when relevant — sporty occasions (like Gym / Errands), matching Purchase Checks, or pieces you attach in Chat.
+              Excluded categories stay in your closet and are still auto-included when relevant — sporty occasions (like Workout / Gym), matching Purchase Checks, or pieces you attach in Chat.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">

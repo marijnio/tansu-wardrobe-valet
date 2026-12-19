@@ -101,6 +101,7 @@ test('DEFAULT_AI_EXCLUDED_CATEGORIES defaults to activewear and underwear', () =
 
 test('isActiveOccasion detects sporty occasions accurately', () => {
   for (const occ of [
+    'Workout / Gym',
     'Gym / Errands',
     'Morning run',
     'Hiking trip',
@@ -114,7 +115,10 @@ test('isActiveOccasion detects sporty occasions accurately', () => {
 
   for (const occ of [
     'Everyday',
+    'Work / Office',
     'Dinner / Date',
+    'Formal / Event',
+    'Travel / Outdoors',
     'Meeting / Office',
     'City walking & dinners',
     'Rainy Commute',

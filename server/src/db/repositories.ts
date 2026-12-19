@@ -922,6 +922,8 @@ export function getCachedDailyPull(
     summary_line: String(row.summary_line ?? ''),
     llm_model: (row.llm_model as string | null) ?? null,
     ...(aiTrace ? { ai_trace: aiTrace } : {}),
+    selected_recommendation_id:
+      (row.selected_recommendation_id as string | null) ?? null,
     created_at: String(row.created_at),
   };
 }
@@ -945,8 +947,8 @@ export function saveDailyPull(pull: DailyPullResponse): void {
   db.prepare(
     `INSERT INTO daily_pulls (
       id, date_key, valet_id, occasion, weather_snapshot, recommendations,
-      source, avatar_state, summary_line, llm_model, ai_trace, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      source, avatar_state, summary_line, llm_model, ai_trace, selected_recommendation_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(date_key, valet_id, occasion) DO UPDATE SET
       weather_snapshot = excluded.weather_snapshot,
       recommendations = excluded.recommendations,
@@ -955,6 +957,7 @@ export function saveDailyPull(pull: DailyPullResponse): void {
       summary_line = excluded.summary_line,
       llm_model = excluded.llm_model,
       ai_trace = excluded.ai_trace,
+      selected_recommendation_id = excluded.selected_recommendation_id,
       created_at = excluded.created_at`
   ).run(
     id,
@@ -968,8 +971,26 @@ export function saveDailyPull(pull: DailyPullResponse): void {
     pull.summary_line,
     pull.llm_model ?? null,
     pull.ai_trace ? JSON.stringify(pull.ai_trace) : null,
+    pull.selected_recommendation_id ?? null,
     pull.created_at
   );
+}
+
+export function setDailyPullSelectedRecommendation(
+  dateKey: string,
+  valetId: string,
+  occasion: string,
+  recommendationId: string | null
+): boolean {
+  const db = getDb();
+  const res = db
+    .prepare(
+      `UPDATE daily_pulls
+       SET selected_recommendation_id = ?
+       WHERE date_key = ? AND valet_id = ? AND occasion = ?`
+    )
+    .run(recommendationId, dateKey, valetId, occasion);
+  return Number(res.changes) > 0;
 }
 
 export function clearDailyPullsForToday(): void {
