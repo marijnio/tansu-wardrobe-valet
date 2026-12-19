@@ -1,6 +1,6 @@
 # Tansu (箪笥) — Custom AI Wardrobe Valet
 
-A private, single-container capsule wardrobe manager. Instead of a generic assistant, **Tansu** is staffed by a duo of manga-styled, fabric-named wardrobe valets (**Chino** and **Linen**) defined in [`config/valets.json`](config/valets.json).
+A private, single-container capsule wardrobe manager. Instead of a generic assistant, **Tansu** is staffed by a quartet of manga-styled, fabric-named wardrobe valets (**Chino**, **Linen**, **Poplin**, and **Mohair**) defined in [`config/valets.json`](config/valets.json).
 
 <p align="center">
   <img src="docs/images/daily-pull-chino.png" alt="Tansu Today's Pull featuring Chino and weather-aware outfit recommendations" width="100%" />
@@ -37,6 +37,30 @@ Each valet brings a distinct aesthetic lens, voice, microcopy, and UI theme pale
       <code>#F6F2EB</code> · <code>#EBE3D5</code> · <code>#C97A4B</code>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="client/public/assets/valets/poplin/default.webp" alt="Poplin — Tailored Precision & Quiet Polish Valet" width="200" />
+      <br />
+      <strong>Poplin</strong>
+      <br />
+      <em>Tailored Precision &amp; Quiet Polish</em>
+      <br />
+      <sub>Sharp, dry-witted sartorialist. Prioritizes crisp shirts, structured coats and blazers, clean trouser lines, and refined footwear.</sub>
+      <br />
+      <code>#F2F4F7</code> · <code>#E4E8EE</code> · <code>#244A73</code>
+    </td>
+    <td align="center" width="50%">
+      <img src="client/public/assets/valets/mohair/default.webp" alt="Mohair — Playful Contrast & Creative Remix Valet" width="200" />
+      <br />
+      <strong>Mohair</strong>
+      <br />
+      <em>Playful Contrast &amp; Creative Remix</em>
+      <br />
+      <sub>Lively, observant creative director. Prioritizes high-low pairings, texture and color contrast, and spotlighting under-worn pieces.</sub>
+      <br />
+      <code>#F6F3F6</code> · <code>#EBE4EC</code> · <code>#7A3B69</code>
+    </td>
+  </tr>
 </table>
 
 ### Dynamic Valet Reactions
@@ -55,6 +79,18 @@ Valet portraits shift automatically with context—reacting to rainy forecasts, 
     <td align="center"><img src="client/public/assets/valets/linen/laundry_alert.webp" alt="Linen laundry alert" width="135" /><br /><sub><strong>Linen</strong> · Laundry alert</sub></td>
     <td align="center"><img src="client/public/assets/valets/linen/approved.webp" alt="Linen approved look" width="135" /><br /><sub><strong>Linen</strong> · Approved</sub></td>
     <td align="center"><img src="client/public/assets/valets/linen/judging.webp" alt="Linen evaluating a piece" width="135" /><br /><sub><strong>Linen</strong> · Reviewing</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="client/public/assets/valets/poplin/weather_rain.webp" alt="Poplin in rainy weather" width="135" /><br /><sub><strong>Poplin</strong> · Rainy forecast</sub></td>
+    <td align="center"><img src="client/public/assets/valets/poplin/laundry_alert.webp" alt="Poplin laundry alert" width="135" /><br /><sub><strong>Poplin</strong> · Laundry alert</sub></td>
+    <td align="center"><img src="client/public/assets/valets/poplin/approved.webp" alt="Poplin approved look" width="135" /><br /><sub><strong>Poplin</strong> · Approved</sub></td>
+    <td align="center"><img src="client/public/assets/valets/poplin/judging.webp" alt="Poplin evaluating a piece" width="135" /><br /><sub><strong>Poplin</strong> · Reviewing</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="client/public/assets/valets/mohair/weather_rain.webp" alt="Mohair in rainy weather" width="135" /><br /><sub><strong>Mohair</strong> · Rainy forecast</sub></td>
+    <td align="center"><img src="client/public/assets/valets/mohair/laundry_alert.webp" alt="Mohair laundry alert" width="135" /><br /><sub><strong>Mohair</strong> · Laundry alert</sub></td>
+    <td align="center"><img src="client/public/assets/valets/mohair/approved.webp" alt="Mohair approved look" width="135" /><br /><sub><strong>Mohair</strong> · Approved</sub></td>
+    <td align="center"><img src="client/public/assets/valets/mohair/judging.webp" alt="Mohair evaluating a piece" width="135" /><br /><sub><strong>Mohair</strong> · Reviewing</sub></td>
   </tr>
 </table>
 
@@ -92,7 +128,7 @@ Manage two lightweight care queues without tedious wear counting: move unavailab
 
 ### Valet Staff Tuning, Theme Swapping & Settings
 
-Set your primary valet, temporarily **Call In** the other valet for a specific occasion (dynamically swapping palette colors, microcopy, avatar panels, and LLM persona), or **Tune** custom styling direction notes per valet. Includes Open-Meteo city search, live LLM connection testing, sample capsule seeding, and full JSON + photo backup/restore.
+Set your primary valet, temporarily **Call In** another valet for a specific occasion (dynamically swapping palette colors, microcopy, avatar panels, and LLM persona), or **Tune** custom styling direction notes per valet. Includes Open-Meteo city search, live LLM connection testing, sample capsule seeding, and full JSON + photo backup/restore.
 
 <p align="center">
   <img src="docs/images/settings-valets-linen.png" alt="Settings page with Linen active theme, valet tuning controls, weather rules, and backup options" width="100%" />
@@ -109,7 +145,7 @@ Set your primary valet, temporarily **Call In** the other valet for a specific o
   - Grounded chat & wardrobe gap analysis with referenced owned garment chips.
   - **Packing Mode:** Destination-forecast capsule lists with interactive checklist state.
   - **Purchase Check (`Buy check?`):** Duplicate and gap evaluation before buying new pieces.
-- **Valet Call-Ins & Direction Tuning:** Pick a primary valet in Onboarding or Settings, temporarily **Call In** the other valet for an occasion, bench valets you rarely use, or add persistent custom styling direction notes (with quick inspiration chips) per valet.
+- **Valet Call-Ins & Direction Tuning:** Pick a primary valet in Onboarding or Settings, temporarily **Call In** another valet for an occasion, bench valets you rarely use, or add persistent custom styling direction notes (with quick inspiration chips) per valet.
 - **Wardrobe Backup & Restore:** Export and import portable JSON wardrobe backups (optionally embedding garment photos) with merge or replace modes, plus a 13-piece sample capsule seeder.
 
 ---
