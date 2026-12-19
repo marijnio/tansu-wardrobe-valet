@@ -426,6 +426,8 @@ export const ValetMicrocopySchema = z.object({
   call_in_greeting: z.string(),
   packing_intro: z.string(),
   purchase_intro: z.string(),
+  chat_greeting: z.string().optional(),
+  chat_starters: z.array(z.string()).max(4).optional(),
 });
 export type ValetMicrocopy = z.infer<typeof ValetMicrocopySchema>;
 

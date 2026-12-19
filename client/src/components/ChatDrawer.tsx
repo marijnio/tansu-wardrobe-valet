@@ -706,10 +706,16 @@ export function ChatDrawer() {
     );
   }, [historyScope, sessions, valetSessions, searchQuery]);
 
-  const starterPrompts = useMemo(
-    () => buildContextualChatPrompts(pendingAttachedGarments),
-    [pendingAttachedGarments]
-  );
+  const starterPrompts = useMemo(() => {
+    if (
+      pendingAttachedGarments.length === 0 &&
+      activeValet?.microcopy.chat_starters &&
+      activeValet.microcopy.chat_starters.length > 0
+    ) {
+      return activeValet.microcopy.chat_starters;
+    }
+    return buildContextualChatPrompts(pendingAttachedGarments);
+  }, [pendingAttachedGarments, activeValet]);
 
   if (!chatOpen || !activeValet) return null;
 
@@ -1734,7 +1740,8 @@ export function ChatDrawer() {
                         ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}:`
                         : pendingAttachedGarments.length > 1
                         ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces:`
-                        : `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or paste a product link to check:`}
+                        : activeValet.microcopy.chat_greeting ||
+                          `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or paste a product link to check:`}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {starterPrompts.map((prompt) => (

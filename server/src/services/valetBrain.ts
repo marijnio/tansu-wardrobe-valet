@@ -259,13 +259,13 @@ export async function generateDailyPull(params: {
     `TASK: Curate exactly ${outfitCount} complete, distinct outfit${outfitCount === 1 ? '' : 's'} from AVAILABLE_INVENTORY ONLY for ${targetDateLabel}'s weather forecast, time window, and occasion.
 Output strictly valid JSON matching:
 {
-  "summary_line": "1-2 short in-character sentences summarizing ${targetDateLabel}'s forecast & wardrobe availability.",
+  "summary_line": "1-2 short in-character sentences in your signature voice summarizing ${targetDateLabel}'s forecast & wardrobe availability.",
   "avatar_state": "default | weather_rain | laundry_alert | approved | judging",
   "outfits": [
     {
-      "title": "Short editorial title (2-4 words)",
+      "title": "Short editorial title (2-4 words) reflecting your styling lens",
       "garment_ids": ["exact-uuid-from-AVAILABLE_INVENTORY", ...],
-      "briefing": "2-3 concise in-character sentences explaining why these pieces suit the weather and silhouette balance (if picking a needs_refresh piece, briefly mention giving it a quick steam or airing out).",
+      "briefing": "2-3 concise in-character sentences in your distinct voice explaining why these pieces suit the weather, occasion, and your styling philosophy (if picking a needs_refresh piece, briefly mention giving it a quick steam or airing out).",
       "avatar_state": "default | weather_rain | laundry_alert | approved | judging"
     }
   ]
@@ -502,10 +502,10 @@ export async function generatePackingPlan(params: {
     `TASK: Generate a minimal, multi-combination capsule packing list for a ${params.days}-day trip.
 Output strictly valid JSON:
 {
-  "briefing": "2-3 sentences in character introducing the packing strategy.",
+  "briefing": "2-3 sentences in your signature voice introducing the packing strategy through your styling lens.",
   "avatar_state": "approved | weather_rain | default",
   "packing_items": [{ "garment_id": "exact-id", "reason": "short role in capsule" }],
-  "day_plans": [{ "day": 1, "label": "Day 1", "garment_ids": ["exact-id"], "notes": "short styling note" }]
+  "day_plans": [{ "day": 1, "label": "Day 1", "garment_ids": ["exact-id"], "notes": "short in-character styling note" }]
 }
 Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items marked needs_refresh just need a quick steam or airing out before packing, preferring ready items when equivalent). Keep packing minimal by repeating bottoms and outerwear.`
   );
@@ -672,8 +672,8 @@ export async function analyzePurchase(params: {
 Output strictly valid JSON:
 {
   "verdict": "PASS_DUPLICATE | CONSIDER | GENUINE_GAP",
-  "headline": "Short 3-6 word verdict headline",
-  "reasoning": "2-4 concise in-character sentences citing exact existing items by name if overlap exists, or explaining the gap.",
+  "headline": "Short 3-6 word verdict headline in your signature voice",
+  "reasoning": "2-4 concise in-character sentences reflecting your styling lens and cadence, citing exact existing items by name if overlap exists, or explaining the gap.",
   "avatar_state": "judging | approved",
   "similar_garment_ids": ["exact-ids-of-overlapping-closet-items"]
 }
@@ -1150,7 +1150,7 @@ Answer whatever they actually asked — whether it's about specific selected gar
 
 Output strictly valid JSON:
 {
-  "reply": "In-character response tailored to the question. Keep quick answers brief (2-4 sentences); use concise short paragraphs or simple '-' bullet points when recommending multiple wardrobe additions, styling combinations, gap analyses, or multi-step advice.",
+  "reply": "In-character response in your signature voice, cadence, and styling lens. Keep quick answers brief (2-4 sentences); use concise short paragraphs or simple '-' bullet points when recommending multiple wardrobe additions, styling combinations, gap analyses, or multi-step advice.",
   "referenced_garment_ids": ["exact-uuids-from-FOCUSED_GARMENTS-or-CURRENT_INVENTORY-you-mentioned"],
   "suggested_outfit": null,
   "avatar_state": "default | weather_rain | laundry_alert | approved | judging"${titleFieldInstruction}

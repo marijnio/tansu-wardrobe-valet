@@ -21,6 +21,28 @@ function getCharacterFeatures(id, ink, accent, surface, bg) {
         outfit: `<path d="M36 168 L44 114 L64 106 L80 120 L96 106 L116 114 L124 168 Z" fill="${surface}" stroke="${ink}" stroke-width="1.8"/><path d="M64 106 L74 128 L80 120 L86 128 L96 106" fill="${bg}" stroke="${ink}" stroke-width="1.6"/><line x1="80" y1="120" x2="80" y2="168" stroke="${ink}" stroke-width="1.4"/><rect x="92" y="132" width="16" height="18" rx="2" fill="none" stroke="${ink}" stroke-width="1.4"/>`,
         lashes: '',
       };
+    case 'poplin':
+      return {
+        // Sleek chin-length bob behind face
+        backHair: `<path d="M51 64 C49 84, 50 100, 56 108 L62 104 L62 82 Z" fill="${ink}"/><path d="M109 64 C111 84, 110 100, 104 108 L98 104 L98 82 Z" fill="${ink}"/><path d="M52 66 C52 38, 108 38, 108 66 Z" fill="${ink}"/>`,
+        // Crisp side-parted bob bangs
+        hair: `<path d="M54 68 C54 38, 106 38, 106 68 C98 52, 86 48, 72 52 C62 55, 58 60, 54 68 Z" fill="${ink}"/>`,
+        headwear: '',
+        // Structured tailored blazer over crisp collared poplin shirt
+        outfit: `<path d="M36 168 L42 114 L64 106 L80 128 L96 106 L118 114 L124 168 Z" fill="${accent}" stroke="${ink}" stroke-width="1.8"/><path d="M64 106 L74 134 L80 128 L86 134 L96 106 Z" fill="#FFFFFF" stroke="${ink}" stroke-width="1.5"/><path d="M64 106 L58 130 L72 138 L80 128 M96 106 L102 130 L88 138 L80 128" fill="none" stroke="${ink}" stroke-width="1.6" stroke-linejoin="round"/>`,
+        lashes: `<path d="M64 72 L61 70 M96 72 L99 70" stroke="${ink}" stroke-width="1.5" stroke-linecap="round"/>`,
+      };
+    case 'mohair':
+      return {
+        // Tousled wavy hair volume
+        backHair: `<path d="M50 66 C48 40, 112 40, 110 66 C112 76, 108 84, 104 86 L56 86 C52 84, 48 76, 50 66 Z" fill="${ink}"/>`,
+        // Wavy textured bangs
+        hair: `<path d="M54 66 C54 36, 106 36, 106 66 L100 54 Q90 60 82 52 Q72 60 62 52 Z" fill="${ink}"/><path d="M64 46 Q80 42 96 48" fill="none" stroke="${surface}" stroke-width="1.3" stroke-linecap="round" opacity="0.55"/>`,
+        headwear: '',
+        // Textured open mohair cardigan over collared shirt
+        outfit: `<path d="M34 168 L40 116 L64 106 L80 124 L96 106 L120 116 L126 168 Z" fill="${accent}" stroke="${ink}" stroke-width="1.8"/><path d="M64 106 L72 168 L88 168 L96 106 L80 124 Z" fill="${bg}" stroke="${ink}" stroke-width="1.5"/><circle cx="70" cy="138" r="2.2" fill="${surface}" stroke="${ink}" stroke-width="1.2"/><circle cx="70" cy="154" r="2.2" fill="${surface}" stroke="${ink}" stroke-width="1.2"/>`,
+        lashes: '',
+      };
     case 'linen':
     default:
       return {
