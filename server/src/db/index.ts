@@ -78,6 +78,7 @@ export function runMigrations(db: DatabaseSync): void {
       avatar_state TEXT NOT NULL DEFAULT 'default',
       summary_line TEXT NOT NULL DEFAULT '',
       llm_model TEXT,
+      ai_trace TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -155,6 +156,9 @@ export function runMigrations(db: DatabaseSync): void {
     .all() as Array<{ name: string }>;
   if (!dailyPullCols.some((c) => c.name === 'llm_model')) {
     db.exec('ALTER TABLE daily_pulls ADD COLUMN llm_model TEXT;');
+  }
+  if (!dailyPullCols.some((c) => c.name === 'ai_trace')) {
+    db.exec('ALTER TABLE daily_pulls ADD COLUMN ai_trace TEXT;');
   }
 
   migrateGarmentColumns(db);

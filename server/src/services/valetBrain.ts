@@ -7,6 +7,10 @@ import {
   MAX_CHAT_PRODUCT_URLS,
   MAX_CHAT_VISION_IMAGES,
   isGarmentWearable,
+  type AiRequestContextSection,
+  type AiRequestImageTrace,
+  type AiRequestStepTrace,
+  type AiRequestTrace,
   type AvatarState,
   type ChatLinkedProduct,
   type ChatMessage,
@@ -22,6 +26,11 @@ import {
   type PurchaseCheckResponse,
   type WeatherSnapshot,
 } from '@tansu/shared';
+import {
+  buildAiTrace,
+  buildStepTrace,
+  estimateBase64Kb,
+} from './aiTrace.js';
 import {
   LlmError,
   callLlmChat,
@@ -144,7 +153,11 @@ async function prepareCandidateCoverImages(
   garments: Garment[],
   excludeIds: Set<string>,
   limit: number
-): Promise<{ images: LlmImageInput[]; ids: string[] }> {
+): Promise<{
+  images: LlmImageInput[];
+  ids: string[];
+  imageTraces: AiRequestImageTrace[];
+}> {
   const candidates: Garment[] = [];
   const seen = new Set<string>(excludeIds);
   for (const g of garments) {
@@ -155,12 +168,27 @@ async function prepareCandidateCoverImages(
     if (candidates.length >= limit) break;
   }
   if (candidates.length === 0) {
-    return { images: [], ids: [] };
+    return { images: [], ids: [], imageTraces: [] };
   }
   const results = await Promise.all(
     candidates.map(async (g) => {
       const img = await prepareGarmentVisionImage(g);
-      return img ? { id: g.id, img } : null;
+      if (!img) return null;
+      const previewUrl =
+        g.photos[0]?.thumb_path ??
+        g.photos[0]?.image_path ??
+        g.thumb_path ??
+        g.image_path ??
+        undefined;
+      const trace: AiRequestImageTrace = {
+        label: img.label || g.name,
+        source: 'garment_photo',
+        garment_id: g.id,
+        ...(previewUrl ? { preview_url: previewUrl } : {}),
+        mime: img.mime,
+        approx_kb: estimateBase64Kb(img.data),
+      };
+      return { id: g.id, img, trace };
     })
   );
   const loaded = results.filter(
@@ -169,6 +197,7 @@ async function prepareCandidateCoverImages(
   return {
     images: loaded.map((l) => l.img),
     ids: loaded.map((l) => l.id),
+    imageTraces: loaded.map((l) => l.trace),
   };
 }
 
@@ -183,6 +212,7 @@ export async function generateDailyPull(params: {
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   fetchImpl?: typeof fetch;
 }): Promise<DailyPullResponse> {
+  const startedAt = Date.now();
   const valet = getValetById(params.valetId);
   const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
   const availableById = new Map(availableGarments.map((g) => [g.id, g]));
@@ -207,6 +237,9 @@ export async function generateDailyPull(params: {
     };
   }
 
+  const focusGarment = params.focusGarmentId
+    ? availableById.get(params.focusGarmentId)
+    : undefined;
   const focusNote = params.focusGarmentId
     ? `Prioritize including garment id "${params.focusGarmentId}" in Outfit #1 if weather allows.`
     : '';
@@ -235,6 +268,7 @@ Rules:
 ${focusNote}`
   );
 
+  const inventorySummary = summarizeInventoryForLlm(availableGarments);
   const userPayload = JSON.stringify({
     occasion: params.occasion,
     weather: {
@@ -252,12 +286,14 @@ ${focusNote}`
     needs_refresh_count: params.garments.filter(
       (g) => g.care_status === 'needs_refresh'
     ).length,
-    AVAILABLE_INVENTORY: summarizeInventoryForLlm(availableGarments),
+    AVAILABLE_INVENTORY: inventorySummary,
   });
 
   const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
   const isNeon = isGeminiNeonModel(llm.model);
+  const steps: AiRequestStepTrace[] = [];
 
+  const step1StartedAt = Date.now();
   const raw = await callLlmChat({
     systemPrompt,
     messages: [{ role: 'user', content: userPayload }],
@@ -268,6 +304,49 @@ ${focusNote}`
     ...(isNeon ? { timeoutMs: 55_000 } : {}),
     fetchImpl: params.fetchImpl,
   });
+  const step1ElapsedMs = Date.now() - step1StartedAt;
+
+  const step1Sections: AiRequestContextSection[] = [
+    {
+      key: 'inventory',
+      label: 'Wearable closet inventory',
+      summary: `${availableGarments.length} wearable items (text metadata, no photos)`,
+      char_count: JSON.stringify(inventorySummary).length,
+    },
+    {
+      key: 'weather',
+      label: 'Today’s weather',
+      summary: `${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit} ${params.weather.condition}`,
+    },
+    {
+      key: 'occasion',
+      label: 'Occasion',
+      summary: params.occasion,
+    },
+    ...(focusGarment
+      ? [
+          {
+            key: 'focus_garment',
+            label: 'Focus piece',
+            summary: focusGarment.name,
+          },
+        ]
+      : []),
+  ];
+
+  steps.push(
+    buildStepTrace({
+      step: 1,
+      name: 'Outfit selection',
+      provider: llm.provider,
+      model: llm.model,
+      elapsedMs: step1ElapsedMs,
+      images: [],
+      contextSections: step1Sections,
+      systemPrompt,
+      userPayload,
+    })
+  );
 
   let parsed = parseLlmPayload(raw, DailyPullLlmSchema, 'daily pull');
   let recommendations: OutfitRecommendation[] = [];
@@ -304,11 +383,12 @@ ${focusNote}`
       .flatMap((r) => r.garment_ids)
       .map((id) => availableById.get(id))
       .filter((g): g is Garment => Boolean(g));
-    const { images: candidateImages } = await prepareCandidateCoverImages(
-      candidateGarments,
-      new Set(),
-      MAX_CHAT_VISION_IMAGES
-    );
+    const { images: candidateImages, imageTraces: candidateImageTraces } =
+      await prepareCandidateCoverImages(
+        candidateGarments,
+        new Set(),
+        MAX_CHAT_VISION_IMAGES
+      );
 
     if (candidateImages.length > 0) {
       const reviewSystemPrompt = buildSystemPrompt(
@@ -346,9 +426,10 @@ Output strictly valid JSON matching:
           briefing: r.briefing,
           avatar_state: r.avatar_state,
         })),
-        AVAILABLE_INVENTORY: summarizeInventoryForLlm(availableGarments),
+        AVAILABLE_INVENTORY: inventorySummary,
       });
 
+      const step2StartedAt = Date.now();
       try {
         const reviewRaw = await callLlmChat({
           systemPrompt: reviewSystemPrompt,
@@ -394,6 +475,31 @@ Output strictly valid JSON matching:
           recommendations = reviewedRecs;
           visualCheckUsed = true;
           visualCheckImageCount = candidateImages.length;
+          steps.push(
+            buildStepTrace({
+              step: 2,
+              name: 'Candidate visual check',
+              provider: llm.provider,
+              model: llm.model,
+              elapsedMs: Date.now() - step2StartedAt,
+              images: candidateImageTraces,
+              contextSections: [
+                {
+                  key: 'draft_outfits',
+                  label: 'Draft outfits reviewed',
+                  summary: `${reviewedRecs.length} candidate ${reviewedRecs.length === 1 ? 'outfit' : 'outfits'}`,
+                },
+                {
+                  key: 'inventory',
+                  label: 'Swap pool',
+                  summary: `${availableGarments.length} wearable items (text metadata)`,
+                  char_count: JSON.stringify(inventorySummary).length,
+                },
+              ],
+              systemPrompt: reviewSystemPrompt,
+              userPayload: reviewPayload,
+            })
+          );
         }
       } catch (err) {
         console.warn(
@@ -404,6 +510,12 @@ Output strictly valid JSON matching:
       }
     }
   }
+
+  const aiTrace: AiRequestTrace = buildAiTrace({
+    feature: 'daily_pull',
+    totalElapsedMs: Date.now() - startedAt,
+    steps,
+  });
 
   return {
     date_key: dateKey,
@@ -422,6 +534,7 @@ Output strictly valid JSON matching:
           visual_check_image_count: visualCheckImageCount,
         }
       : {}),
+    ai_trace: aiTrace,
   };
 }
 
@@ -453,7 +566,9 @@ export async function generatePackingPlan(params: {
   garments: Garment[];
   llmMode?: LlmModelMode;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
+  fetchImpl?: typeof fetch;
 }): Promise<PackingResponse> {
+  const startedAt = Date.now();
   const valet = getValetById(params.valetId);
   const availableGarments = params.garments.filter((g) => isGarmentWearable(g));
   if (availableGarments.length < 2) {
@@ -484,20 +599,23 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
 
   const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
   const isNeon = isGeminiNeonModel(llm.model);
+  const inventorySummary = summarizeInventoryForLlm(availableGarments);
+  const userPayload = JSON.stringify({
+    destination: params.destination,
+    days: params.days,
+    occasion: params.occasion,
+    weather_summary: weatherSummary,
+    daily_forecast: params.weather.daily?.slice(0, params.days),
+    AVAILABLE_INVENTORY: inventorySummary,
+  });
 
+  const stepStartedAt = Date.now();
   const raw = await callLlmChat({
     systemPrompt,
     messages: [
       {
         role: 'user',
-        content: JSON.stringify({
-          destination: params.destination,
-          days: params.days,
-          occasion: params.occasion,
-          weather_summary: weatherSummary,
-          daily_forecast: params.weather.daily?.slice(0, params.days),
-          AVAILABLE_INVENTORY: summarizeInventoryForLlm(availableGarments),
-        }),
+        content: userPayload,
       },
     ],
     llmMode: params.llmMode,
@@ -505,7 +623,9 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
     jsonMode: true,
     maxTokens: 1300,
     ...(isNeon ? { timeoutMs: 55_000 } : {}),
+    fetchImpl: params.fetchImpl,
   });
+  const stepElapsedMs = Date.now() - stepStartedAt;
 
   const parsed = parseLlmPayload(raw, PackingLlmSchema, 'packing plan');
   const packing_items = parsed.packing_items
@@ -529,6 +649,41 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
     notes: dp.notes,
   }));
 
+  const aiTrace = buildAiTrace({
+    feature: 'packing',
+    totalElapsedMs: Date.now() - startedAt,
+    steps: [
+      buildStepTrace({
+        step: 1,
+        name: 'Packing capsule',
+        provider: llm.provider,
+        model: llm.model,
+        elapsedMs: stepElapsedMs,
+        images: [],
+        contextSections: [
+          {
+            key: 'trip',
+            label: 'Trip details',
+            summary: `${params.destination} · ${params.days} days · ${params.occasion}`,
+          },
+          {
+            key: 'weather',
+            label: 'Destination forecast',
+            summary: weatherSummary,
+          },
+          {
+            key: 'inventory',
+            label: 'Wearable closet inventory',
+            summary: `${availableGarments.length} wearable items (text metadata, no photos)`,
+            char_count: JSON.stringify(inventorySummary).length,
+          },
+        ],
+        systemPrompt,
+        userPayload,
+      }),
+    ],
+  });
+
   return {
     valet_id: valet.id,
     destination: params.destination,
@@ -540,6 +695,7 @@ Only use garment_ids from AVAILABLE_INVENTORY (never in_laundry items; items mar
     day_plans,
     source: 'llm',
     model: llm.model,
+    ai_trace: aiTrace,
   };
 }
 
@@ -612,11 +768,14 @@ Rules:
 
   const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
   const isNeon = isGeminiNeonModel(llm.model);
+  const inventorySummary = summarizeInventoryForLlm(params.garments);
   const textPayload = JSON.stringify({
     PROSPECTIVE_PURCHASE: candidateMeta,
-    INVENTORY: summarizeInventoryForLlm(params.garments),
+    INVENTORY: inventorySummary,
   });
 
+  const stepStartedAt = Date.now();
+  let fellBackToText = false;
   let raw: string;
   if (visionImage) {
     try {
@@ -640,6 +799,7 @@ Rules:
       if (err instanceof LlmError && err.status === 503) {
         throw err;
       }
+      fellBackToText = true;
       raw = await callLlmChat({
         systemPrompt,
         messages: [{ role: 'user', content: textPayload }],
@@ -663,11 +823,65 @@ Rules:
       fetchImpl: params.fetchImpl,
     });
   }
+  const stepElapsedMs = Date.now() - stepStartedAt;
 
   const parsed = parseLlmPayload(raw, PurchaseLlmSchema, 'purchase analysis');
   const similar = parsed.similar_garment_ids
     .map((id) => byId.get(id))
     .filter((g): g is Garment => Boolean(g));
+
+  const purchaseImageTraces: AiRequestImageTrace[] =
+    visionImage && !fellBackToText
+      ? [
+          {
+            label: visionImage.label || candidateMeta.name,
+            source: 'uploaded',
+            mime: visionImage.mime,
+            approx_kb: estimateBase64Kb(visionImage.data),
+          },
+        ]
+      : [];
+
+  const aiTrace = buildAiTrace({
+    feature: 'purchase_check',
+    totalElapsedMs: stepElapsedMs,
+    steps: [
+      buildStepTrace({
+        step: 1,
+        name: fellBackToText
+          ? 'Purchase evaluation (text-only fallback)'
+          : 'Purchase evaluation',
+        provider: llm.provider,
+        model: llm.model,
+        elapsedMs: stepElapsedMs,
+        fellBackToText,
+        images: purchaseImageTraces,
+        contextSections: [
+          {
+            key: 'prospective_purchase',
+            label: 'Prospective item',
+            summary: [
+              candidateMeta.brand,
+              candidateMeta.name,
+              candidateMeta.fabric,
+              candidateMeta.color,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            char_count: JSON.stringify(candidateMeta).length,
+          },
+          {
+            key: 'inventory',
+            label: 'Closet inventory',
+            summary: `${params.garments.length} items (text metadata, no closet photos)`,
+            char_count: JSON.stringify(inventorySummary).length,
+          },
+        ],
+        systemPrompt,
+        userPayload: textPayload,
+      }),
+    ],
+  });
 
   return {
     valet_id: valet.id,
@@ -678,6 +892,7 @@ Rules:
     similar_garments: similar.length > 0 ? similar : sameCategory.slice(0, 3),
     source: 'llm',
     model: llm.model,
+    ai_trace: aiTrace,
   };
 }
 
@@ -800,7 +1015,11 @@ export async function generateChatReply(params: {
     MAX_CHAT_VISION_IMAGES - linkVisionCandidates.length
   );
 
-  const garmentVisionJobs: Array<() => Promise<LlmImageInput | null>> = [];
+  type PreparedVisionItem = {
+    img: LlmImageInput;
+    trace: AiRequestImageTrace;
+  };
+  const garmentVisionJobs: Array<() => Promise<PreparedVisionItem | null>> = [];
   const sentGarmentPhotoIds = new Set<string>();
   if (shouldIncludePhotos && remainingPhotoSlots > 0) {
     if (activeFocusGarments.length === 1) {
@@ -813,17 +1032,47 @@ export async function generateChatReply(params: {
             slice.length === 1
               ? `Garment photo: "${single.name}" (id: ${single.id})`
               : `Garment photo ${idx + 1}${idx === 0 ? ' (cover)' : ''}: "${single.name}" (id: ${single.id})`;
-          garmentVisionJobs.push(() =>
-            prepareGarmentPhotoVisionImage(
+          garmentVisionJobs.push(async () => {
+            const img = await prepareGarmentPhotoVisionImage(
               photo.image_path,
               photo.thumb_path,
               label
-            )
-          );
+            );
+            if (!img) return null;
+            return {
+              img,
+              trace: {
+                label:
+                  slice.length === 1
+                    ? single.name
+                    : `${single.name} · Photo ${idx + 1}${idx === 0 ? ' (cover)' : ''}`,
+                source: 'garment_photo',
+                garment_id: single.id,
+                preview_url: photo.thumb_path || photo.image_path,
+                mime: img.mime,
+                approx_kb: estimateBase64Kb(img.data),
+              },
+            };
+          });
         });
       } else if (single.thumb_path || single.image_path) {
         sentGarmentPhotoIds.add(single.id);
-        garmentVisionJobs.push(() => prepareGarmentVisionImage(single));
+        garmentVisionJobs.push(async () => {
+          const img = await prepareGarmentVisionImage(single);
+          if (!img) return null;
+          const previewUrl = single.thumb_path || single.image_path || undefined;
+          return {
+            img,
+            trace: {
+              label: single.name,
+              source: 'garment_photo',
+              garment_id: single.id,
+              ...(previewUrl ? { preview_url: previewUrl } : {}),
+              mime: img.mime,
+              approx_kb: estimateBase64Kb(img.data),
+            },
+          };
+        });
       }
     } else {
       const garmentVisionCandidates = activeFocusGarments
@@ -833,7 +1082,27 @@ export async function generateChatReply(params: {
         .slice(0, remainingPhotoSlots);
       for (const g of garmentVisionCandidates) {
         sentGarmentPhotoIds.add(g.id);
-        garmentVisionJobs.push(() => prepareGarmentVisionImage(g));
+        garmentVisionJobs.push(async () => {
+          const img = await prepareGarmentVisionImage(g);
+          if (!img) return null;
+          const previewUrl =
+            g.photos[0]?.thumb_path ??
+            g.photos[0]?.image_path ??
+            g.thumb_path ??
+            g.image_path ??
+            undefined;
+          return {
+            img,
+            trace: {
+              label: `${g.name} (cover)`,
+              source: 'garment_photo',
+              garment_id: g.id,
+              ...(previewUrl ? { preview_url: previewUrl } : {}),
+              mime: img.mime,
+              approx_kb: estimateBase64Kb(img.data),
+            },
+          };
+        });
       }
     }
   }
@@ -851,6 +1120,7 @@ export async function generateChatReply(params: {
     (priorLinkVisionCandidate ? 1 : 0);
 
   let visionImages: LlmImageInput[] = [];
+  let visionImageTraces: AiRequestImageTrace[] = [];
   let imagesMs = 0;
   if (totalVisionCandidates > 0) {
     const linkPhotoCount =
@@ -872,20 +1142,36 @@ export async function generateChatReply(params: {
       message: imgMsg,
     });
     const imgStart = Date.now();
-    const [linkImgs, garmentImgs, priorImg] = await Promise.all([
-      Promise.all(
-        linkVisionCandidates.map((p) => prepareChatLinkVisionImage(p))
-      ),
+    const wrapLinkVision = async (
+      p: ChatLinkedProduct
+    ): Promise<PreparedVisionItem | null> => {
+      const img = await prepareChatLinkVisionImage(p);
+      if (!img) return null;
+      return {
+        img,
+        trace: {
+          label: p.title?.trim() || p.hostname,
+          source: 'linked_product',
+          ...(p.image_path ? { preview_url: p.image_path } : {}),
+          mime: img.mime,
+          approx_kb: estimateBase64Kb(img.data),
+        },
+      };
+    };
+    const [linkItems, garmentItems, priorItem] = await Promise.all([
+      Promise.all(linkVisionCandidates.map(wrapLinkVision)),
       Promise.all(garmentVisionJobs.map((fn) => fn())),
       priorLinkVisionCandidate
-        ? prepareChatLinkVisionImage(priorLinkVisionCandidate)
+        ? wrapLinkVision(priorLinkVisionCandidate)
         : Promise.resolve(null),
     ]);
-    visionImages = [
-      ...linkImgs,
-      ...garmentImgs,
-      ...(priorImg ? [priorImg] : []),
-    ].filter((img): img is NonNullable<typeof img> => Boolean(img));
+    const combinedItems = [
+      ...linkItems,
+      ...garmentItems,
+      ...(priorItem ? [priorItem] : []),
+    ].filter((item): item is PreparedVisionItem => Boolean(item));
+    visionImages = combinedItems.map((i) => i.img);
+    visionImageTraces = combinedItems.map((i) => i.trace);
     imagesMs = Date.now() - imgStart;
   }
 
@@ -1007,14 +1293,23 @@ ${JSON.stringify(compactInventory)}`
   const isNeon = isGeminiNeonModel(llm.model);
   let fellBackToText = false;
   let raw: string;
+  const step1StartedAt = Date.now();
 
   if (visionImages.length > 0) {
+    const photoNames = visionImageTraces
+      .map((t) => t.label)
+      .slice(0, 3)
+      .join(', ');
+    const photoSummary =
+      visionImageTraces.length > 3
+        ? `${photoNames} +${visionImageTraces.length - 3} more`
+        : photoNames;
     params.onProgress?.({
       stage: 'llm',
       message: `Asking ${valet.name} via ${llm.model} (with ${
         visionImages.length
       } ${visionImages.length === 1 ? 'photo' : 'photos'})...`,
-      detail: `${params.garments.length} closet pieces · ${llm.provider}`,
+      detail: `${photoSummary} · ${params.garments.length} closet items · ${llm.provider}`,
     });
 
     const visionTimeoutMs = Math.max(
@@ -1116,6 +1411,7 @@ ${JSON.stringify(compactInventory)}`
     });
   }
 
+  const step1ElapsedMs = Date.now() - step1StartedAt;
   const parsed = parseLlmPayload(raw, ChatLlmSchema, 'chat reply');
   const validRefs = Array.from(
     new Set(
@@ -1154,6 +1450,81 @@ ${JSON.stringify(compactInventory)}`
     }
   }
 
+  const chatStep1Sections: AiRequestContextSection[] = [
+    {
+      key: 'inventory',
+      label: 'Closet inventory',
+      summary: `${params.garments.length} items (${
+        params.garments.length > 20 ? 'compact text' : 'text metadata'
+      })`,
+      char_count: compactInventory.length,
+    },
+    {
+      key: 'weather',
+      label: 'Current weather',
+      summary: `${params.weather.location_name}, ${params.weather.temperature}°${params.weather.unit} ${params.weather.condition}`,
+    },
+    ...(activeFocusGarments.length > 0
+      ? [
+          {
+            key: 'focused_garments',
+            label: 'Focused pieces',
+            summary: activeFocusGarments.map((g) => g.name).join(', '),
+            char_count: focusedSection.length,
+          },
+        ]
+      : []),
+    ...(recentHistory.length > 0
+      ? [
+          {
+            key: 'history',
+            label: 'Conversation history',
+            summary: `${recentHistory.length} prior ${
+              recentHistory.length === 1 ? 'message' : 'messages'
+            }`,
+            char_count: recentHistory.reduce((n, m) => n + m.content.length, 0),
+          },
+        ]
+      : []),
+    ...(currentLinked.length > 0
+      ? [
+          {
+            key: 'linked_products',
+            label: 'Linked product pages',
+            summary: currentLinked
+              .map((p) => p.title?.trim() || p.hostname)
+              .join(', '),
+            char_count: linkedSection.length,
+          },
+        ]
+      : []),
+  ];
+
+  const step1UserPayload =
+    recentHistory.length > 0
+      ? [
+          ...recentHistory.map((m) => `[${m.role}] ${m.content}`),
+          `[user] ${params.userMessage}`,
+        ].join('\n\n')
+      : params.userMessage;
+
+  const steps: AiRequestStepTrace[] = [
+    buildStepTrace({
+      step: 1,
+      name: fellBackToText
+        ? 'Primary response (text-only fallback)'
+        : 'Primary response',
+      provider: llm.provider,
+      model: llm.model,
+      elapsedMs: step1ElapsedMs,
+      fellBackToText,
+      images: fellBackToText ? [] : visionImageTraces,
+      contextSections: chatStep1Sections,
+      systemPrompt,
+      userPayload: step1UserPayload,
+    }),
+  ];
+
   let finalReply = parsed.reply;
   let finalRefs = validRefs;
   let finalSuggestedOutfit = suggestedOutfit;
@@ -1172,20 +1543,29 @@ ${JSON.stringify(compactInventory)}`
       if (g && !g.archived) candidateGarments.push(g);
     }
 
-    const { images: candidateImages } = await prepareCandidateCoverImages(
-      candidateGarments,
-      sentGarmentPhotoIds,
-      MAX_CHAT_VISION_IMAGES
-    );
+    const { images: candidateImages, imageTraces: candidateImageTraces } =
+      await prepareCandidateCoverImages(
+        candidateGarments,
+        sentGarmentPhotoIds,
+        MAX_CHAT_VISION_IMAGES
+      );
 
     const remainingMs = totalDeadline - Date.now();
     if (candidateImages.length > 0 && remainingMs > 8_000) {
+      const candidateNames = candidateImageTraces
+        .map((t) => t.label)
+        .slice(0, 3)
+        .join(', ');
       params.onProgress?.({
         stage: 'visual_check',
         message: `Visually checking ${candidateImages.length} candidate ${
           candidateImages.length === 1 ? 'photo' : 'photos'
         }...`,
-        detail: `${llm.model} · step 2`,
+        detail: `${candidateNames}${
+          candidateImageTraces.length > 3
+            ? ` +${candidateImageTraces.length - 3} more`
+            : ''
+        } · ${llm.model} · step 2`,
       });
 
       const reviewSystemPrompt = buildSystemPrompt(
@@ -1217,6 +1597,7 @@ ${compactInventory}`
         draft_suggested_outfit: finalSuggestedOutfit,
       });
 
+      const step2StartedAt = Date.now();
       try {
         const reviewRaw = await callLlmChat({
           systemPrompt: reviewSystemPrompt,
@@ -1284,6 +1665,34 @@ ${compactInventory}`
         }
         visualCheckUsed = true;
         visualCheckImageCount = candidateImages.length;
+        steps.push(
+          buildStepTrace({
+            step: 2,
+            name: 'Candidate visual check',
+            provider: llm.provider,
+            model: llm.model,
+            elapsedMs: Date.now() - step2StartedAt,
+            images: candidateImageTraces,
+            contextSections: [
+              {
+                key: 'draft_reply',
+                label: 'Draft reply reviewed',
+                summary: finalSuggestedOutfit
+                  ? `Draft reply + "${finalSuggestedOutfit.title}" (${finalSuggestedOutfit.garment_ids.length} pieces)`
+                  : `Draft reply + ${finalRefs.length} referenced pieces`,
+                char_count: reviewPayload.length,
+              },
+              {
+                key: 'inventory',
+                label: 'Swap pool',
+                summary: `${params.garments.length} closet items (text metadata)`,
+                char_count: compactInventory.length,
+              },
+            ],
+            systemPrompt: reviewSystemPrompt,
+            userPayload: reviewPayload,
+          })
+        );
       } catch (err) {
         console.warn(
           `[valetBrain] Chat visual check failed (${
@@ -1293,6 +1702,12 @@ ${compactInventory}`
       }
     }
   }
+
+  const aiTrace = buildAiTrace({
+    feature: 'chat',
+    totalElapsedMs: Date.now() - replyStartedAt,
+    steps,
+  });
 
   const meta: ChatReplyMeta = {
     elapsed_ms: Date.now() - replyStartedAt,
@@ -1310,6 +1725,7 @@ ${compactInventory}`
           visual_check_image_count: visualCheckImageCount,
         }
       : {}),
+    ai_trace: aiTrace,
   };
 
   console.log(

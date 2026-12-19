@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { DailyPullResponse, LlmModelMode } from '@tansu/shared';
 import { api } from '../api/client';
+import { AiRequestInspector } from '../components/AiRequestInspector';
 import { DailyPullCard } from '../components/DailyPullCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
 import {
@@ -445,16 +446,21 @@ export function DailyPull() {
       )}
 
       {/* Active Valet Briefing */}
-      <ValetAvatarPanel
-        valet={activeValet}
-        state={pull?.avatar_state ?? 'default'}
-        briefing={
-          loading || generating
-            ? activeValet.microcopy.loading
-            : pull?.summary_line ?? activeValet.microcopy.loading
-        }
-        tag={panelTag}
-      />
+      <div className="space-y-2">
+        <ValetAvatarPanel
+          valet={activeValet}
+          state={pull?.avatar_state ?? 'default'}
+          briefing={
+            loading || generating
+              ? activeValet.microcopy.loading
+              : pull?.summary_line ?? activeValet.microcopy.loading
+          }
+          tag={panelTag}
+        />
+        {!loading && !generating && pull?.ai_trace && (
+          <AiRequestInspector trace={pull.ai_trace} className="px-1" />
+        )}
+      </div>
 
       {/* Recommendations / Confirmation / Empty States */}
       {loading ? (
@@ -478,6 +484,15 @@ export function DailyPull() {
                 ? 'Primary environment LLM key is not configured — switch to Gemini 4 Neon below or add a key in .env.'
                 : 'Configure an LLM provider and API key in .env to generate outfits.'}
             </p>
+            {canGenerateWithSelectedModel && (
+              <p className="text-[11px] text-muted m-0 pt-1">
+                Will send: {pull?.available_count ?? 'wearable'} wearable items
+                (text) · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} ·{' '}
+                {visualCheck
+                  ? 'Step 2 inspects up to 6 outfit cover photos'
+                  : 'no photos'}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <LlmModelToggle
@@ -538,6 +553,15 @@ export function DailyPull() {
                 ? `Primary environment LLM key is not configured — switch to Gemini 4 Neon below to generate ${occasion} outfits.`
                 : `Configure an LLM provider and API key in .env to generate ${occasion} outfits.`}
             </p>
+            {canGenerateWithSelectedModel && (
+              <p className="text-[11px] text-muted m-0 pt-1">
+                Will send: {pull.available_count} wearable items (text) ·{' '}
+                {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} ·{' '}
+                {visualCheck
+                  ? 'Step 2 inspects up to 6 outfit cover photos'
+                  : 'no photos'}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <LlmModelToggle
@@ -590,6 +614,15 @@ export function DailyPull() {
                     'Configure an LLM key in .env to refresh with AI.'
                   )}
                 </p>
+                {canGenerateWithSelectedModel && (
+                  <p className="text-[11px] text-muted m-0">
+                    Will send: {pull.available_count ?? 'wearable'} wearable items
+                    (text) · {weather ? `${weather.location_name} ${weather.temperature}°${weather.unit}` : 'weather'} ·{' '}
+                    {visualCheck
+                      ? 'Step 2 inspects up to 6 outfit cover photos'
+                      : 'no photos'}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-3">
                   <LlmModelToggle
                     value={pullLlmMode}

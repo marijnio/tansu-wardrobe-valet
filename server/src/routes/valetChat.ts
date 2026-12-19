@@ -421,6 +421,7 @@ async function runChatTurn(params: {
     suggestedOutfit: reply.suggestedOutfit,
     avatarState: reply.avatarState,
     model: reply.meta.model,
+    aiTrace: reply.meta.ai_trace ?? null,
   });
 
   const updatedSession = getChatSession(session.id);

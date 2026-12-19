@@ -7,6 +7,8 @@ import {
   getActiveCategories,
   getCategoryLabel,
   normalizeGarmentCategory,
+  type AiRequestImageTrace,
+  type AiRequestTrace,
   type DraftGarmentDescriptionRequest,
   type DraftGarmentDescriptionResponse,
   type GarmentCategory,
@@ -18,6 +20,11 @@ import {
   type ScrapedImageAsset,
 } from '@tansu/shared';
 import { getGarmentById, getSettings } from '../db/repositories.js';
+import {
+  buildAiTrace,
+  buildStepTrace,
+  estimateBase64Kb,
+} from './aiTrace.js';
 import {
   callLlmChat,
   extractJsonObject,
@@ -405,6 +412,7 @@ export async function importGarmentFromUrl(
   let selectedIndex = 0;
   let source: 'llm' | 'local_fallback' = 'local_fallback';
   let modelUsed: string | undefined;
+  let importAiTrace: AiRequestTrace | undefined;
 
   const mightUseLlm =
     input.llm_mode !== undefined
@@ -473,6 +481,8 @@ Rules:
 
     const visionImages = preparedCandidates.map((c) => c.vision);
     let rawLlm: string | null = null;
+    let importFellBackToText = false;
+    const importStepStart = Date.now();
 
     try {
       rawLlm = await callLlmChat({
@@ -494,6 +504,7 @@ Rules:
     } catch (err) {
       if (visionImages.length > 0) {
         try {
+          importFellBackToText = true;
           rawLlm = await callLlmChat({
             systemPrompt,
             messages: [{ role: 'user', content: userPayload }],
@@ -510,6 +521,64 @@ Rules:
       } else {
         console.warn('[garmentImport] LLM extraction failed:', err);
       }
+    }
+    const importStepElapsedMs = Date.now() - importStepStart;
+
+    if (rawLlm) {
+      const importImageTraces: AiRequestImageTrace[] = importFellBackToText
+        ? []
+        : preparedCandidates.map((c, idx) => ({
+            label:
+              c.alt?.trim() ||
+              (c.variantColor
+                ? `Candidate #${idx + 1} (${c.variantColor})`
+                : `Candidate photo #${idx + 1}`),
+            source: 'scraped',
+            mime: c.vision.mime,
+            approx_kb: estimateBase64Kb(c.vision.data),
+          }));
+
+      importAiTrace = buildAiTrace({
+        feature: 'import_url',
+        totalElapsedMs: importStepElapsedMs,
+        steps: [
+          buildStepTrace({
+            step: 1,
+            name: importFellBackToText
+              ? 'Product extraction (text-only fallback)'
+              : 'Product extraction',
+            provider: llm.provider,
+            model: llm.model,
+            elapsedMs: importStepElapsedMs,
+            fellBackToText: importFellBackToText,
+            images: importImageTraces,
+            contextSections: [
+              {
+                key: 'scraped_page',
+                label: sourceUrl ? 'Scraped product page' : 'Pasted product text',
+                summary: scraped.title?.trim() || sourceUrl || 'Raw product details',
+                char_count: scraped.cleanedText.length,
+              },
+              ...(input.color?.trim() || input.size?.trim()
+                ? [
+                    {
+                      key: 'user_overrides',
+                      label: 'User overrides',
+                      summary: [
+                        input.color?.trim() ? `Color: ${input.color.trim()}` : null,
+                        input.size?.trim() ? `Size: ${input.size.trim()}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                    },
+                  ]
+                : []),
+            ],
+            systemPrompt,
+            userPayload,
+          }),
+        ],
+      });
     }
 
     if (rawLlm) {
@@ -637,6 +706,7 @@ Rules:
     source,
     ...(modelUsed ? { model: modelUsed } : {}),
     warnings,
+    ...(importAiTrace ? { ai_trace: importAiTrace } : {}),
   };
 }
 
@@ -799,6 +869,64 @@ Rules:
       return clampString(parsed.description, 800);
     };
 
+    const draftStartedAt = Date.now();
+    const buildDraftTrace = (
+      usedImage: boolean,
+      fellBackToText: boolean
+    ): AiRequestTrace => {
+      const elapsedMs = Date.now() - draftStartedAt;
+      const imageTraces: AiRequestImageTrace[] = usedImage
+        ? visionImages.map((img, idx) => ({
+            label: img.label || `Garment photo #${idx + 1}`,
+            source: input.garment_id ? 'garment_photo' : 'uploaded',
+            ...(input.garment_id ? { garment_id: input.garment_id } : {}),
+            mime: img.mime,
+            approx_kb: estimateBase64Kb(img.data),
+          }))
+        : [];
+      const filledFields = [
+        input.name?.trim() ? 'name' : null,
+        input.brand?.trim() ? 'brand' : null,
+        input.category ? 'category' : null,
+        input.silhouette ? 'fit' : null,
+        input.fabric?.trim() ? 'fabric' : null,
+        input.colors?.filter(Boolean).length ? 'colors' : null,
+        input.size?.trim() ? 'size' : null,
+        input.notes?.trim() ? 'notes' : null,
+      ].filter((f): f is string => Boolean(f));
+
+      return buildAiTrace({
+        feature: 'draft_description',
+        totalElapsedMs: elapsedMs,
+        steps: [
+          buildStepTrace({
+            step: 1,
+            name: fellBackToText
+              ? 'Description draft (text-only fallback)'
+              : 'Description draft',
+            provider: llm.provider,
+            model: llm.model,
+            elapsedMs,
+            fellBackToText,
+            images: imageTraces,
+            contextSections: [
+              {
+                key: 'garment_fields',
+                label: 'Logged garment fields',
+                summary:
+                  filledFields.length > 0
+                    ? filledFields.join(', ')
+                    : 'Basic garment metadata',
+                char_count: metadataPayload.length,
+              },
+            ],
+            systemPrompt,
+            userPayload: metadataPayload,
+          }),
+        ],
+      });
+    };
+
     try {
       const description = await tryDraft(visionImages.length > 0);
       if (description) {
@@ -807,6 +935,7 @@ Rules:
           source: 'llm',
           used_image: visionImages.length > 0,
           model: llm.model,
+          ai_trace: buildDraftTrace(visionImages.length > 0, false),
         };
       }
     } catch (err) {
@@ -819,6 +948,7 @@ Rules:
               source: 'llm',
               used_image: false,
               model: llm.model,
+              ai_trace: buildDraftTrace(false, true),
             };
           }
         } catch (retryErr) {

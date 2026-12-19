@@ -56,6 +56,7 @@ import {
   COMPACT_VIEWPORT_HEIGHT,
   VERY_SHORT_VIEWPORT_HEIGHT,
 } from '../utils/visualViewport';
+import { AiRequestInspector } from './AiRequestInspector';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
 import { GarmentFormModal } from './GarmentFormModal';
 import { LlmModelToggle } from './LlmModelToggle';
@@ -2038,6 +2039,15 @@ export function ChatDrawer() {
                     {m.role === 'assistant' &&
                       (() => {
                         const meta = replyMetaById[m.id];
+                        const trace = m.ai_trace ?? meta?.ai_trace;
+                        if (trace) {
+                          return (
+                            <AiRequestInspector
+                              trace={trace}
+                              className="mt-1.5 px-1 max-w-[92%]"
+                            />
+                          );
+                        }
                         if (meta) {
                           const modeLabel = meta.fell_back_to_text
                             ? 'text-only fallback'
@@ -2397,6 +2407,52 @@ export function ChatDrawer() {
                   </span>
                 </div>
               )}
+
+              {(() => {
+                const combinedFocusMap = new Map<string, Garment>();
+                for (const g of [
+                  ...pendingAttachedGarments,
+                  ...(activeSession?.focus_garments ?? []),
+                ]) {
+                  if (!combinedFocusMap.has(g.id)) combinedFocusMap.set(g.id, g);
+                }
+                const combinedFocus = Array.from(combinedFocusMap.values());
+                let focusPhotoCount = 0;
+                if (combinedFocus.length === 1) {
+                  const single = combinedFocus[0]!;
+                  focusPhotoCount =
+                    single.photos.length > 0
+                      ? Math.min(3, single.photos.length)
+                      : single.thumb_path || single.image_path
+                      ? 1
+                      : 0;
+                } else {
+                  focusPhotoCount = combinedFocus.filter((g) =>
+                    Boolean(g.photos.length > 0 || g.thumb_path || g.image_path)
+                  ).length;
+                }
+                const urlCount = activeComposerUrls.length;
+                const parts: string[] = [
+                  'Closet (text)',
+                  'weather',
+                  ...(focusPhotoCount > 0
+                    ? [
+                        `${focusPhotoCount} focused ${
+                          focusPhotoCount === 1 ? 'photo' : 'photos'
+                        }`,
+                      ]
+                    : ['no closet photos']),
+                  ...(urlCount > 0
+                    ? [`${urlCount} product ${urlCount === 1 ? 'link' : 'links'}`]
+                    : []),
+                  ...(visualCheck ? ['Step 2 visual check ON'] : []),
+                ];
+                return (
+                  <div className="px-3.5 pt-1.5 text-[10px] text-muted truncate">
+                    Next send: {parts.join(' · ')}
+                  </div>
+                );
+              })()}
 
               <form
                 onSubmit={handleSend}
@@ -2873,26 +2929,37 @@ export function ChatDrawer() {
               >
                 {packingBusy ? activeValet.microcopy.loading : 'Build capsule list'}
               </button>
+              <p className="text-[11px] text-muted text-center m-0">
+                Will send: wearable closet items (text) · destination forecast · no photos
+              </p>
             </form>
 
             {packingResult && (
               <div className="space-y-4">
-                <ValetAvatarPanel
-                  valet={activeValet}
-                  state={packingResult.avatar_state}
-                  briefing={packingResult.briefing}
-                  tag={`${packingResult.days}d capsule`}
-                  compact
-                >
-                  <p className="text-xs text-muted mt-2 mb-0">
-                    {packingResult.weather_summary}
-                  </p>
-                  {packingResult.model && (
-                    <p className="text-[11px] text-muted mt-1 mb-0">
-                      Model: {packingResult.model}
+                <div className="space-y-2">
+                  <ValetAvatarPanel
+                    valet={activeValet}
+                    state={packingResult.avatar_state}
+                    briefing={packingResult.briefing}
+                    tag={`${packingResult.days}d capsule`}
+                    compact
+                  >
+                    <p className="text-xs text-muted mt-2 mb-0">
+                      {packingResult.weather_summary}
                     </p>
+                    {!packingResult.ai_trace && packingResult.model && (
+                      <p className="text-[11px] text-muted mt-1 mb-0">
+                        Model: {packingResult.model}
+                      </p>
+                    )}
+                  </ValetAvatarPanel>
+                  {packingResult.ai_trace && (
+                    <AiRequestInspector
+                      trace={packingResult.ai_trace}
+                      className="px-1"
+                    />
                   )}
-                </ValetAvatarPanel>
+                </div>
 
                 <div>
                   <h4 className="text-xs font-semibold text-muted mb-2 tabular-nums">
@@ -3225,38 +3292,49 @@ export function ChatDrawer() {
                   ? activeValet.microcopy.loading
                   : 'Check against my closet'}
               </button>
+              <p className="text-[11px] text-muted text-center m-0">
+                Will send: item details{purchaseImage ? ' + 1 product photo' : ''} · full closet (text, no closet photos)
+              </p>
             </form>
 
             {purchaseResult && (
               <div className="space-y-3">
-                <ValetAvatarPanel
-                  valet={activeValet}
-                  state={purchaseResult.avatar_state}
-                  briefing={purchaseResult.reasoning}
-                  tag={VERDICT_LABELS[purchaseResult.verdict]}
-                  compact
-                >
-                  <p className="font-semibold text-sm mt-2 mb-0">
-                    {purchaseResult.headline}
-                  </p>
-                  {purchaseResult.model && (
-                    <p className="text-[11px] text-muted mt-1 mb-0">
-                      Model: {purchaseResult.model}
+                <div className="space-y-2">
+                  <ValetAvatarPanel
+                    valet={activeValet}
+                    state={purchaseResult.avatar_state}
+                    briefing={purchaseResult.reasoning}
+                    tag={VERDICT_LABELS[purchaseResult.verdict]}
+                    compact
+                  >
+                    <p className="font-semibold text-sm mt-2 mb-0">
+                      {purchaseResult.headline}
                     </p>
+                    {!purchaseResult.ai_trace && purchaseResult.model && (
+                      <p className="text-[11px] text-muted mt-1 mb-0">
+                        Model: {purchaseResult.model}
+                      </p>
+                    )}
+                    {purchaseStoreUrl && (
+                      <div className="mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setImportModalUrl(purchaseStoreUrl)}
+                          className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs"
+                        >
+                          <Plus size={12} />
+                          <span>Add to wardrobe</span>
+                        </button>
+                      </div>
+                    )}
+                  </ValetAvatarPanel>
+                  {purchaseResult.ai_trace && (
+                    <AiRequestInspector
+                      trace={purchaseResult.ai_trace}
+                      className="px-1"
+                    />
                   )}
-                  {purchaseStoreUrl && (
-                    <div className="mt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setImportModalUrl(purchaseStoreUrl)}
-                        className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs"
-                      >
-                        <Plus size={12} />
-                        <span>Add to wardrobe</span>
-                      </button>
-                    </div>
-                  )}
-                </ValetAvatarPanel>
+                </div>
 
                 {purchaseResult.similar_garments.length > 0 && (
                   <div>

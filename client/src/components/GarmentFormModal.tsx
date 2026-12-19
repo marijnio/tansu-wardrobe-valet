@@ -31,6 +31,7 @@ import {
   getActiveCategories,
   getCategoryLabel,
   getCategorySizePlaceholder,
+  type AiRequestTrace,
   type BackupImage,
   type CreateGarmentInput,
   type Garment,
@@ -54,6 +55,7 @@ import {
   isLowResPhoto,
   triggerBlobDownload,
 } from '../utils/garmentDisplay';
+import { AiRequestInspector } from './AiRequestInspector';
 import {
   GarmentPhotoLightbox,
   type LightboxPhotoItem,
@@ -329,6 +331,8 @@ export function GarmentFormModal({
   // Description drafting state
   const [draftingDescription, setDraftingDescription] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [importTrace, setImportTrace] = useState<AiRequestTrace | null>(null);
+  const [draftTrace, setDraftTrace] = useState<AiRequestTrace | null>(null);
   const [llmMode, setLlmMode] = useState<LlmModelMode>(
     settings?.llm_default_mode ?? 'default'
   );
@@ -613,6 +617,7 @@ export function GarmentFormModal({
     setImportError(null);
     setImportWarnings([]);
     setImportSuccessNote(null);
+    setImportTrace(null);
     setDraftNotice(null);
 
     try {
@@ -624,6 +629,7 @@ export function GarmentFormModal({
         skip_images: skipImages,
         llm_mode: llmMode,
       });
+      setImportTrace(res.ai_trace ?? null);
 
       const d = res.draft;
       setName(d.name);
@@ -867,6 +873,7 @@ export function GarmentFormModal({
       });
 
       setDescription(res.description);
+      setDraftTrace(res.ai_trace ?? null);
       const modelSuffix = res.model ? ` (${res.model})` : '';
       setDraftNotice(
         res.source === 'llm'
@@ -1256,6 +1263,21 @@ export function GarmentFormModal({
                   </p>
                 )}
 
+                {(settings?.llm_configured || settings?.gemini_neon_available) && (
+                  <p className="text-[11px] text-muted m-0">
+                    Will send:{' '}
+                    {rawTextOpen
+                      ? 'pasted product text'
+                      : 'scraped page text'}
+                    {skipImages
+                      ? ' · no photos'
+                      : ' + up to 4 candidate product photos'}
+                    {importColor.trim() || importSize.trim()
+                      ? ' · color/size overrides'
+                      : ''}
+                  </p>
+                )}
+
                 {importError && (
                   <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
                     <AlertCircle size={14} className="shrink-0 mt-0.5" />
@@ -1264,15 +1286,16 @@ export function GarmentFormModal({
                 )}
 
                 {importSuccessNote && (
-                  <div className="px-3 py-2 rounded-xl bg-white border border-[var(--border)] text-xs text-[var(--ink)]">
+                  <div className="px-3 py-2 rounded-xl bg-white border border-[var(--border)] text-xs text-[var(--ink)] space-y-1.5">
                     <p className="m-0 font-medium">{importSuccessNote}</p>
                     {importWarnings.length > 0 && (
-                      <ul className="m-0 mt-1 pl-4 text-muted space-y-0.5">
+                      <ul className="m-0 pl-4 text-muted space-y-0.5">
                         {importWarnings.map((w, i) => (
                           <li key={i}>{w}</li>
                         ))}
                       </ul>
                     )}
+                    {importTrace && <AiRequestInspector trace={importTrace} />}
                   </div>
                 )}
               </div>
@@ -1892,6 +1915,13 @@ export function GarmentFormModal({
                     type="button"
                     onClick={() => void handleDraftDescription()}
                     disabled={draftingDescription || saving}
+                    title={`Sends logged garment fields${
+                      stagedPhotos.length > 0
+                        ? ` + up to ${Math.min(3, stagedPhotos.length)} photo${
+                            Math.min(3, stagedPhotos.length) === 1 ? '' : 's'
+                          }`
+                        : ' (no photos)'
+                    } to AI`}
                     className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:opacity-80 cursor-pointer bg-transparent border-0 p-0 disabled:opacity-50"
                   >
                     {draftingDescription ? (
@@ -1917,6 +1947,9 @@ export function GarmentFormModal({
               />
               {draftNotice && (
                 <p className="text-[11px] text-muted mt-1 mb-0">{draftNotice}</p>
+              )}
+              {draftTrace && (
+                <AiRequestInspector trace={draftTrace} className="mt-1" />
               )}
             </div>
 

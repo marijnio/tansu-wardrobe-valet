@@ -577,6 +577,60 @@ export const OutfitRecommendationSchema = z.object({
 });
 export type OutfitRecommendation = z.infer<typeof OutfitRecommendationSchema>;
 
+export const AI_TRACE_FEATURES = [
+  'chat',
+  'daily_pull',
+  'packing',
+  'purchase_check',
+  'import_url',
+  'draft_description',
+] as const;
+export type AiTraceFeature = (typeof AI_TRACE_FEATURES)[number];
+
+export const AiRequestImageTraceSchema = z.object({
+  label: z.string(),
+  source: z.enum(['garment_photo', 'linked_product', 'uploaded', 'scraped']),
+  garment_id: z.string().optional(),
+  preview_url: z.string().optional(),
+  mime: z.string(),
+  approx_kb: z.number().nonnegative(),
+});
+export type AiRequestImageTrace = z.infer<typeof AiRequestImageTraceSchema>;
+
+export const AiRequestContextSectionSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  summary: z.string(),
+  char_count: z.number().int().nonnegative().optional(),
+});
+export type AiRequestContextSection = z.infer<
+  typeof AiRequestContextSectionSchema
+>;
+
+export const AiRequestStepTraceSchema = z.object({
+  step: z.number().int().positive(),
+  name: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  elapsed_ms: z.number().int().nonnegative(),
+  fell_back_to_text: z.boolean().optional(),
+  images: z.array(AiRequestImageTraceSchema),
+  context_sections: z.array(AiRequestContextSectionSchema),
+  system_prompt_chars: z.number().int().nonnegative(),
+  user_payload_chars: z.number().int().nonnegative(),
+  system_prompt: z.string().optional(),
+  user_payload: z.string().optional(),
+});
+export type AiRequestStepTrace = z.infer<typeof AiRequestStepTraceSchema>;
+
+export const AiRequestTraceSchema = z.object({
+  feature: z.enum(AI_TRACE_FEATURES),
+  total_elapsed_ms: z.number().int().nonnegative(),
+  total_images: z.number().int().nonnegative(),
+  steps: z.array(AiRequestStepTraceSchema),
+});
+export type AiRequestTrace = z.infer<typeof AiRequestTraceSchema>;
+
 export const DailyPullResponseSchema = z.object({
   date_key: z.string(),
   valet_id: z.string(),
@@ -594,6 +648,7 @@ export const DailyPullResponseSchema = z.object({
   llm_model: z.string().nullable().optional(),
   visual_check_used: z.boolean().optional(),
   visual_check_image_count: z.number().int().nonnegative().optional(),
+  ai_trace: AiRequestTraceSchema.nullable().optional(),
 });
 export type DailyPullResponse = z.infer<typeof DailyPullResponseSchema>;
 
@@ -680,6 +735,7 @@ export const PackingResponseSchema = z.object({
   ),
   source: z.enum(['llm', 'local_fallback']),
   model: z.string().optional(),
+  ai_trace: AiRequestTraceSchema.nullable().optional(),
 });
 export type PackingResponse = z.infer<typeof PackingResponseSchema>;
 
@@ -716,6 +772,7 @@ export const PurchaseCheckResponseSchema = z.object({
   similar_garments: z.array(GarmentSchema),
   source: z.enum(['llm', 'local_fallback']),
   model: z.string().optional(),
+  ai_trace: AiRequestTraceSchema.nullable().optional(),
 });
 export type PurchaseCheckResponse = z.infer<typeof PurchaseCheckResponseSchema>;
 
@@ -899,6 +956,7 @@ export const ChatMessageSchema = z.object({
   suggested_outfit: ChatSuggestedOutfitSchema.nullable().optional(),
   avatar_state: z.enum(AVATAR_STATES).nullable().optional(),
   model: z.string().nullable().optional(),
+  ai_trace: AiRequestTraceSchema.nullable().optional(),
   created_at: z.string(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
@@ -930,6 +988,7 @@ export interface ChatReplyMeta {
   linked_product_count?: number;
   visual_check_used?: boolean;
   visual_check_image_count?: number;
+  ai_trace?: AiRequestTrace;
 }
 
 export interface ChatStreamDonePayload {
@@ -1071,6 +1130,7 @@ export const ImportGarmentFromUrlResponseSchema = z.object({
   source: z.enum(['llm', 'local_fallback']),
   model: z.string().optional(),
   warnings: z.array(z.string()),
+  ai_trace: AiRequestTraceSchema.nullable().optional(),
 });
 export type ImportGarmentFromUrlResponse = z.infer<
   typeof ImportGarmentFromUrlResponseSchema
@@ -1115,6 +1175,7 @@ export const DraftGarmentDescriptionResponseSchema = z.object({
   source: z.enum(['llm', 'local_fallback']),
   used_image: z.boolean(),
   model: z.string().optional(),
+  ai_trace: AiRequestTraceSchema.nullable().optional(),
 });
 export type DraftGarmentDescriptionResponse = z.infer<
   typeof DraftGarmentDescriptionResponseSchema
