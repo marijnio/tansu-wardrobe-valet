@@ -43,7 +43,9 @@ import {
   extractJsonObject,
   getResolvedLlmSettings,
   isGeminiNeonModel,
+  looksLikeBrokenJson,
   type LlmImageInput,
+  type LlmJsonSchemaOption,
 } from './llm.js';
 import { SHARP_UPLOAD_INPUT_OPTIONS } from './sharpConfig.js';
 import {
@@ -818,7 +820,14 @@ const ChatSuggestedOutfitLlmSchema = z.object({
   title: z.string().trim().min(1).max(120),
   occasion: z.string().trim().min(1).max(120).catch('Everyday'),
   garment_ids: z.array(z.string()).min(2),
-  briefing: z.string().trim().max(600).optional().catch(undefined),
+  briefing: z
+    .string()
+    .trim()
+    .max(600)
+    .nullable()
+    .optional()
+    .transform((v) => v || undefined)
+    .catch(undefined),
 });
 
 const ChatLlmSchema = z.object({
@@ -828,6 +837,192 @@ const ChatLlmSchema = z.object({
   avatar_state: z.enum(AVATAR_STATES).catch('default'),
   session_title: z.string().optional().catch(undefined),
 });
+
+function buildChatResponseJsonSchema(needsTitle: boolean): LlmJsonSchemaOption {
+  return {
+    name: 'tansu_chat_reply',
+    strict: true,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        reply: { type: 'string' },
+        referenced_garment_ids: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        suggested_outfit: {
+          anyOf: [
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                title: { type: 'string' },
+                occasion: { type: 'string' },
+                garment_ids: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+                briefing: {
+                  anyOf: [{ type: 'string' }, { type: 'null' }],
+                },
+              },
+              required: ['title', 'occasion', 'garment_ids', 'briefing'],
+            },
+            { type: 'null' },
+          ],
+        },
+        avatar_state: {
+          type: 'string',
+          enum: [...AVATAR_STATES],
+        },
+        ...(needsTitle ? { session_title: { type: 'string' } } : {}),
+      },
+      required: [
+        'reply',
+        'referenced_garment_ids',
+        'suggested_outfit',
+        'avatar_state',
+        ...(needsTitle ? ['session_title'] : []),
+      ],
+    },
+  };
+}
+
+function serializeAssistantHistoryMessage(m: ChatMessage): string {
+  return JSON.stringify({
+    reply: m.content,
+    referenced_garment_ids: m.referenced_garment_ids ?? [],
+    suggested_outfit: m.suggested_outfit ?? null,
+    avatar_state: m.avatar_state ?? 'default',
+  });
+}
+
+function normalizeChatHistoryForLlm(
+  historyWindow: ChatMessage[],
+  currentUserMessage: string
+): Array<{ role: 'user' | 'assistant'; content: string; traceContent: string }> {
+  const mapped = historyWindow.map((m) => {
+    if (m.role !== 'user') {
+      return {
+        role: 'assistant' as const,
+        content: serializeAssistantHistoryMessage(m),
+        traceContent: m.content,
+      };
+    }
+    const prefixes: string[] = [];
+    if (m.attached_garments && m.attached_garments.length > 0) {
+      const labels = m.attached_garments
+        .map((g) => `${g.name} (id: ${g.id})`)
+        .join(', ');
+      prefixes.push(`[Attached pieces: ${labels}]`);
+    }
+    if (m.linked_products && m.linked_products.length > 0) {
+      for (const p of m.linked_products) {
+        if (p.status === 'ok') {
+          const titlePart = p.title ? `"${p.title}"` : p.hostname;
+          const brandPart = p.brand ? ` by ${p.brand}` : '';
+          const pricePart =
+            p.price !== null && p.price !== undefined
+              ? ` (${p.currency ? `${p.currency} ` : ''}${p.price})`
+              : '';
+          prefixes.push(
+            `[Linked product: ${titlePart}${brandPart}${pricePart} — ${
+              p.final_url || p.url
+            }]`
+          );
+        } else {
+          prefixes.push(
+            `[Linked product (unreadable: ${p.error_code ?? p.status}): ${p.url}]`
+          );
+        }
+      }
+    }
+    const content =
+      prefixes.length > 0 ? `${prefixes.join('\n')}\n${m.content}` : m.content;
+    return {
+      role: 'user' as const,
+      content,
+      traceContent: content,
+    };
+  });
+
+  // Drop leading assistant messages so the conversation always begins with a user turn.
+  let startIdx = 0;
+  while (startIdx < mapped.length && mapped[startIdx]!.role !== 'user') {
+    startIdx += 1;
+  }
+
+  const normalized: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    traceContent: string;
+  }> = [];
+
+  for (let i = startIdx; i < mapped.length; i++) {
+    const entry = mapped[i]!;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === entry.role) {
+      if (entry.role === 'user') {
+        if (prev.content.trim() === entry.content.trim()) {
+          continue;
+        }
+        prev.content = `${prev.content}\n\n${entry.content}`;
+        prev.traceContent = `${prev.traceContent}\n\n${entry.traceContent}`;
+      } else {
+        // Keep the latest assistant turn if two appear consecutively.
+        normalized[normalized.length - 1] = entry;
+      }
+    } else {
+      normalized.push({ ...entry });
+    }
+  }
+
+  const last = normalized[normalized.length - 1];
+  if (
+    last &&
+    last.role === 'user' &&
+    last.content.trim() === currentUserMessage.trim()
+  ) {
+    normalized.pop();
+  }
+
+  return normalized;
+}
+
+function parseChatLlmReply(raw: string): z.infer<typeof ChatLlmSchema> {
+  let json: unknown;
+  try {
+    json = extractJsonObject(raw);
+  } catch (err) {
+    if (!looksLikeBrokenJson(raw) && raw.trim().length > 0) {
+      console.warn(
+        '[valetBrain] Recovering plain-text chat reply after JSON extraction failed'
+      );
+      return {
+        reply: raw.trim(),
+        referenced_garment_ids: [],
+        suggested_outfit: null,
+        avatar_state: 'default',
+        session_title: undefined,
+      };
+    }
+    throw err;
+  }
+
+  const result = ChatLlmSchema.safeParse(json);
+  if (!result.success) {
+    const firstIssue = result.error.issues[0];
+    const detail = firstIssue
+      ? `${firstIssue.path.join('.') || 'root'}: ${firstIssue.message}`
+      : 'unexpected structure';
+    throw new LlmError(
+      `LLM returned an invalid chat reply format (${detail})`,
+      502
+    );
+  }
+  return result.data;
+}
 
 function formatLinkedProductForPrompt(
   p: ChatLinkedProduct,
@@ -1161,47 +1356,15 @@ CURRENT_INVENTORY:
 ${JSON.stringify(compactInventory)}`
   );
 
-  const recentHistory = historyWindow.map((m) => {
-    if (m.role !== 'user') {
-      return {
-        role: m.role,
-        content: m.content,
-      };
-    }
-    const prefixes: string[] = [];
-    if (m.attached_garments && m.attached_garments.length > 0) {
-      const labels = m.attached_garments
-        .map((g) => `${g.name} (id: ${g.id})`)
-        .join(', ');
-      prefixes.push(`[Attached pieces: ${labels}]`);
-    }
-    if (m.linked_products && m.linked_products.length > 0) {
-      for (const p of m.linked_products) {
-        if (p.status === 'ok') {
-          const titlePart = p.title ? `"${p.title}"` : p.hostname;
-          const brandPart = p.brand ? ` by ${p.brand}` : '';
-          const pricePart =
-            p.price !== null && p.price !== undefined
-              ? ` (${p.currency ? `${p.currency} ` : ''}${p.price})`
-              : '';
-          prefixes.push(
-            `[Linked product: ${titlePart}${brandPart}${pricePart} — ${
-              p.final_url || p.url
-            }]`
-          );
-        } else {
-          prefixes.push(
-            `[Linked product (unreadable: ${p.error_code ?? p.status}): ${p.url}]`
-          );
-        }
-      }
-    }
-    return {
-      role: m.role,
-      content:
-        prefixes.length > 0 ? `${prefixes.join('\n')}\n${m.content}` : m.content,
-    };
-  });
+  const normalizedHistory = normalizeChatHistoryForLlm(
+    historyWindow,
+    params.userMessage
+  );
+  const llmHistory = normalizedHistory.map(({ role, content }) => ({
+    role,
+    content,
+  }));
+  const chatJsonSchema = buildChatResponseJsonSchema(Boolean(params.needsTitle));
 
   const llm = getResolvedLlmSettings({ llmMode: params.llmMode });
   const isNeon = isGeminiNeonModel(llm.model);
@@ -1235,7 +1398,7 @@ ${JSON.stringify(compactInventory)}`
       raw = await callLlmChat({
         systemPrompt,
         messages: [
-          ...recentHistory,
+          ...llmHistory,
           {
             role: 'user',
             content: params.userMessage,
@@ -1245,6 +1408,8 @@ ${JSON.stringify(compactInventory)}`
         llmMode: params.llmMode,
         geminiThinkingLevel: params.geminiThinkingLevel,
         jsonMode: true,
+        jsonSchema: chatJsonSchema,
+        allowPlainTextFallback: true,
         maxTokens: 1200,
         timeoutMs: visionTimeoutMs,
         maxRetries: 1,
@@ -1286,12 +1451,14 @@ ${JSON.stringify(compactInventory)}`
       raw = await callLlmChat({
         systemPrompt,
         messages: [
-          ...recentHistory,
+          ...llmHistory,
           { role: 'user', content: params.userMessage },
         ],
         llmMode: params.llmMode,
         geminiThinkingLevel: params.geminiThinkingLevel,
         jsonMode: true,
+        jsonSchema: chatJsonSchema,
+        allowPlainTextFallback: true,
         maxTokens: 1200,
         timeoutMs: Math.min(isNeon ? 50_000 : 35_000, remainingMs),
         maxRetries: 1,
@@ -1309,12 +1476,14 @@ ${JSON.stringify(compactInventory)}`
     raw = await callLlmChat({
       systemPrompt,
       messages: [
-        ...recentHistory,
+        ...llmHistory,
         { role: 'user', content: params.userMessage },
       ],
       llmMode: params.llmMode,
       geminiThinkingLevel: params.geminiThinkingLevel,
       jsonMode: true,
+      jsonSchema: chatJsonSchema,
+      allowPlainTextFallback: true,
       maxTokens: 1200,
       timeoutMs: Math.max(
         10_000,
@@ -1326,7 +1495,7 @@ ${JSON.stringify(compactInventory)}`
   }
 
   const step1ElapsedMs = Date.now() - step1StartedAt;
-  const parsed = parseLlmPayload(raw, ChatLlmSchema, 'chat reply');
+  const parsed = parseChatLlmReply(raw);
   const validRefs = Array.from(
     new Set(
       parsed.referenced_garment_ids.filter((id) => {
@@ -1388,15 +1557,18 @@ ${JSON.stringify(compactInventory)}`
           },
         ]
       : []),
-    ...(recentHistory.length > 0
+    ...(normalizedHistory.length > 0
       ? [
           {
             key: 'history',
             label: 'Conversation history',
-            summary: `${recentHistory.length} prior ${
-              recentHistory.length === 1 ? 'message' : 'messages'
+            summary: `${normalizedHistory.length} prior ${
+              normalizedHistory.length === 1 ? 'message' : 'messages'
             }`,
-            char_count: recentHistory.reduce((n, m) => n + m.content.length, 0),
+            char_count: normalizedHistory.reduce(
+              (n, m) => n + m.traceContent.length,
+              0
+            ),
           },
         ]
       : []),
@@ -1415,9 +1587,9 @@ ${JSON.stringify(compactInventory)}`
   ];
 
   const step1UserPayload =
-    recentHistory.length > 0
+    normalizedHistory.length > 0
       ? [
-          ...recentHistory.map((m) => `[${m.role}] ${m.content}`),
+          ...normalizedHistory.map((m) => `[${m.role}] ${m.traceContent}`),
           `[user] ${params.userMessage}`,
         ].join('\n\n')
       : params.userMessage;

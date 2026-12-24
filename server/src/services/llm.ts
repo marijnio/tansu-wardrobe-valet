@@ -28,6 +28,12 @@ export interface LlmMessage {
   content: string;
 }
 
+export interface LlmJsonSchemaOption {
+  name: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
 export const GEMINI_THINKING_MIN_MAX_TOKENS = 8192;
 export const GEMINI_THINKING_MAX_TOKENS_CAP = 16384;
 export const GEMINI_NEON_MAX_TOKENS_CAP = 65_536;
@@ -409,6 +415,8 @@ export async function callLlmChat(params: {
   llmModel?: string | null;
   geminiThinkingLevel?: GeminiNeonThinkingLevel;
   jsonMode?: boolean;
+  jsonSchema?: LlmJsonSchemaOption;
+  allowPlainTextFallback?: boolean;
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
@@ -455,6 +463,13 @@ export async function callLlmChat(params: {
     ? geminiOpts.maxTokensCap
     : GEMINI_THINKING_MAX_TOKENS_CAP;
   let currentMaxTokens = geminiOpts ? geminiOpts.maxTokens : maxTokens;
+  let useJsonSchema = Boolean(
+    params.jsonMode &&
+      params.jsonSchema &&
+      (provider === 'gemini' || provider === 'openai')
+  );
+  let didJsonSchemaFallback = false;
+  let jsonCorrectionReminder = false;
   let lastError: LlmError | null = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -474,6 +489,10 @@ export async function callLlmChat(params: {
         ? `${baseUrl}/messages`
         : `${baseUrl}/chat/completions`;
 
+    const effectiveSystemPrompt = jsonCorrectionReminder
+      ? `${params.systemPrompt}\n\nIMPORTANT: Your previous response was not valid JSON. Respond ONLY with a single valid JSON object matching the requested schema—no prose or markdown outside the JSON object.`
+      : params.systemPrompt;
+
     let headers: Record<string, string>;
     let requestBody: Record<string, unknown>;
 
@@ -487,7 +506,7 @@ export async function callLlmChat(params: {
         model,
         max_tokens: currentMaxTokens,
         temperature,
-        system: params.systemPrompt,
+        system: effectiveSystemPrompt,
         messages: params.messages.map((m) => {
           if (!m.images || m.images.length === 0) {
             return { role: m.role, content: m.content };
@@ -525,7 +544,7 @@ export async function callLlmChat(params: {
         ...(geminiOpts?.omitTemperature ? {} : { temperature }),
         max_tokens: currentMaxTokens,
         messages: [
-          { role: 'system', content: params.systemPrompt },
+          { role: 'system', content: effectiveSystemPrompt },
           ...params.messages.map((m) => {
             if (!m.images || m.images.length === 0) {
               return { role: m.role, content: m.content };
@@ -550,7 +569,18 @@ export async function callLlmChat(params: {
       };
 
       if (params.jsonMode && provider !== 'ollama') {
-        requestBody.response_format = { type: 'json_object' };
+        if (useJsonSchema && params.jsonSchema) {
+          requestBody.response_format = {
+            type: 'json_schema',
+            json_schema: {
+              name: params.jsonSchema.name,
+              strict: params.jsonSchema.strict ?? true,
+              schema: params.jsonSchema.schema,
+            },
+          };
+        } else {
+          requestBody.response_format = { type: 'json_object' };
+        }
       }
 
       if (geminiOpts) {
@@ -598,6 +628,29 @@ export async function callLlmChat(params: {
         502
       );
       lastError = apiErr;
+
+      const looksLikeJsonSchemaRejection =
+        /json_schema|response_format|schema|structured/i.test(errText);
+      if (
+        res.status === 400 &&
+        useJsonSchema &&
+        !didJsonSchemaFallback &&
+        looksLikeJsonSchemaRejection &&
+        deadline - Date.now() > minRemainingForRetryMs
+      ) {
+        useJsonSchema = false;
+        didJsonSchemaFallback = true;
+        attempt -= 1;
+        console.warn(
+          `[tansu-llm] Endpoint rejected json_schema with HTTP 400 (${provider}/${model}); falling back to json_object: ${errText.slice(0, 200)}`
+        );
+        params.onProgress?.({
+          stage: 'retry',
+          message: 'Switching to standard JSON mode — retrying...',
+          detail: `${provider}/${model}`,
+        });
+        continue;
+      }
 
       if (RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxRetries) {
         const backoffMs = retryBaseDelayMs * 2 ** attempt;
@@ -728,11 +781,14 @@ export async function callLlmChat(params: {
           ? err
           : new LlmError('Could not parse JSON from LLM output', 502);
         lastError = jsonErr;
+        const preview = text.slice(0, 160).replace(/\s+/g, ' ');
         if (truncated) {
           currentMaxTokens = Math.min(
             Math.max(currentMaxTokens * 2, 4096),
             maxTokensCap
           );
+        } else {
+          jsonCorrectionReminder = true;
         }
         const waitMs = Math.min(retryBaseDelayMs * 2 ** attempt, 3000);
         if (
@@ -740,17 +796,27 @@ export async function callLlmChat(params: {
           deadline - Date.now() > waitMs + minRemainingForRetryMs
         ) {
           console.warn(
-            `[tansu-llm] Unparseable JSON output (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}): ${jsonErr.message}`
+            `[tansu-llm] Unparseable JSON output (${provider}/${model}, attempt ${attempt + 1}/${maxRetries + 1}, finish=${finishReason ?? 'ok'}): ${jsonErr.message} | preview="${preview}"`
           );
           params.onProgress?.({
             stage: 'retry',
-            message: `Incomplete JSON output — retrying${
-              truncated ? ' with more output budget' : ''
-            } (attempt ${attempt + 2}/${maxRetries + 1})...`,
+            message: truncated
+              ? `Incomplete JSON output — retrying with more output budget (attempt ${attempt + 2}/${maxRetries + 1})...`
+              : `Unexpected response format — retrying (attempt ${attempt + 2}/${maxRetries + 1})...`,
             detail: finishReason ? `finish_reason=${finishReason}` : undefined,
           });
           await sleep(waitMs);
           continue;
+        }
+        if (
+          params.allowPlainTextFallback &&
+          !truncated &&
+          !looksLikeBrokenJson(text)
+        ) {
+          console.warn(
+            `[tansu-llm] Falling back to plain-text response after JSON retries (${provider}/${model}, finish=${finishReason ?? 'ok'})`
+          );
+          return text;
         }
         throw jsonErr;
       }
@@ -768,6 +834,15 @@ export async function callLlmChat(params: {
   );
 }
 
+export function looksLikeBrokenJson(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (/^(?:\{|\[|```json\b)/i.test(trimmed)) return true;
+  return /"(?:reply|referenced_garment_ids|suggested_outfit|avatar_state|session_title)"\s*:/.test(
+    trimmed
+  );
+}
+
 export function extractJsonObject(raw: string): unknown {
   const cleaned = raw
     .trim()
@@ -778,15 +853,53 @@ export function extractJsonObject(raw: string): unknown {
   try {
     return JSON.parse(cleaned);
   } catch {
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const fencedMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fencedMatch?.[1]) {
       try {
-        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+        return JSON.parse(fencedMatch[1].trim());
       } catch {
-        throw new LlmError('Could not parse JSON from LLM output', 502);
+        // Fall through to balanced-brace scanner
       }
     }
+
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let startIdx = -1;
+
+    for (let i = 0; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        if (depth > 0) inString = true;
+        continue;
+      }
+
+      if (ch === '{') {
+        if (depth === 0) startIdx = i;
+        depth += 1;
+      } else if (ch === '}' && depth > 0) {
+        depth -= 1;
+        if (depth === 0 && startIdx !== -1) {
+          try {
+            return JSON.parse(cleaned.slice(startIdx, i + 1));
+          } catch {
+            startIdx = -1;
+          }
+        }
+      }
+    }
+
     throw new LlmError('Could not parse JSON from LLM output', 502);
   }
 }

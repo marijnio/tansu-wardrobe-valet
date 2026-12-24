@@ -1357,3 +1357,238 @@ test('chat and request schemas accept llm_mode, PATCH preserves session metadata
   }
 });
 
+test('generateChatReply serializes assistant history as JSON, normalizes roles/duplicates, sends json_schema, and recovers clean prose', async () => {
+  ensureTestDataDir();
+  const { config } = await import('../../config.js');
+  const { generateChatReply } = await import('../valetBrain.js');
+
+  const prevLlm = {
+    llmProvider: config.llmProvider,
+    llmApiKey: config.llmApiKey,
+    llmModel: config.llmModel,
+    llmBaseUrl: config.llmBaseUrl,
+    geminiApiKey: config.geminiApiKey,
+    geminiBaseUrl: config.geminiBaseUrl,
+  };
+  Object.assign(config, {
+    llmProvider: 'gemini',
+    llmApiKey: 'test-gemini-key',
+    llmModel: 'gemini-4-helium',
+    llmBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+    geminiApiKey: 'test-gemini-key',
+    geminiBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+  });
+
+  const weather: WeatherSnapshot = {
+    location_name: 'Tilburg',
+    latitude: 51.5555,
+    longitude: 5.0913,
+    unit: 'C',
+    temperature: 9,
+    apparent_temperature: 7,
+    temp_min: 5,
+    temp_max: 11,
+    precipitation_mm: 0,
+    precipitation_prob: 10,
+    wind_speed: 10,
+    weather_code: 3,
+    condition: 'Cloudy',
+    is_rainy: false,
+    is_cold: false,
+    is_hot: false,
+    is_windy: false,
+    fetched_at: new Date().toISOString(),
+  };
+
+  const jacket = {
+    id: 'garment-jkt-1',
+    name: 'Olive Chore Jacket',
+    brand: null,
+    category: 'jackets' as const,
+    silhouette: 'boxy' as const,
+    fabric: 'cotton twill',
+    warmth: 'mid' as const,
+    weather_sensitive: false,
+    colors: ['olive'],
+    size: 'M',
+    store_url: null,
+    purchase_date: null,
+    purchase_price: null,
+    condition: null,
+    image_path: null,
+    thumb_path: null,
+    photos: [],
+    care_status: 'ready' as const,
+    notes: null,
+    description: null,
+    archived: false,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+
+  try {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const jsonFetch: typeof fetch = async (_input, init) => {
+      capturedBodies.push(
+        JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      );
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  reply: 'Use a cedar brush and sweater stone.',
+                  referenced_garment_ids: [jacket.id],
+                  suggested_outfit: null,
+                  avatar_state: 'default',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    };
+
+    const history: ChatMessage[] = [
+      {
+        id: 'lead-assistant',
+        session_id: 's1',
+        role: 'assistant',
+        content: 'Leading assistant turn that should be dropped.',
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: 'u1',
+        session_id: 's1',
+        role: 'user',
+        content: 'How about this knit?',
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: 'a1',
+        session_id: 's1',
+        role: 'assistant',
+        content: 'Fifty percent polyester will pill fast.',
+        referenced_garment_ids: [jacket.id],
+        suggested_outfit: null,
+        avatar_state: 'judging',
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: 'u2-dup-1',
+        session_id: 's1',
+        role: 'user',
+        content: 'its 56 euros. how do I remove pilling?',
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: 'u2-dup-2',
+        session_id: 's1',
+        role: 'user',
+        content: 'its 56 euros. how do I remove pilling?',
+        created_at: new Date().toISOString(),
+      },
+    ];
+
+    const res = await generateChatReply({
+      valetId: 'chino',
+      history,
+      userMessage: 'its 56 euros. how do I remove pilling?',
+      garments: [jacket],
+      weather,
+      needsTitle: false,
+      fetchImpl: jsonFetch,
+    });
+
+    assert.equal(res.content, 'Use a cedar brush and sweater stone.');
+    assert.deepEqual(res.referencedGarmentIds, [jacket.id]);
+
+    const body = capturedBodies[0]!;
+    const responseFormat = body.response_format as {
+      type: string;
+      json_schema?: { name: string; strict: boolean; schema: Record<string, unknown> };
+    };
+    assert.equal(responseFormat.type, 'json_schema');
+    assert.equal(responseFormat.json_schema?.name, 'tansu_chat_reply');
+    assert.equal(responseFormat.json_schema?.strict, true);
+
+    const msgs = body.messages as Array<{ role: string; content: string }>;
+    // system + u1 + a1 + current user (leading assistant dropped, trailing dup user dropped)
+    assert.equal(msgs.length, 4);
+    assert.equal(msgs[1]?.role, 'user');
+    assert.equal(msgs[1]?.content, 'How about this knit?');
+    assert.equal(msgs[2]?.role, 'assistant');
+    assert.deepEqual(JSON.parse(msgs[2]!.content), {
+      reply: 'Fifty percent polyester will pill fast.',
+      referenced_garment_ids: [jacket.id],
+      suggested_outfit: null,
+      avatar_state: 'judging',
+    });
+    assert.equal(msgs[3]?.role, 'user');
+    assert.equal(msgs[3]?.content, 'its 56 euros. how do I remove pilling?');
+
+    // ai_trace keeps human-readable plain text for assistant history
+    const tracePayload = res.meta.ai_trace?.steps[0]?.user_payload ?? '';
+    assert.ok(tracePayload.includes('[assistant] Fifty percent polyester will pill fast.'));
+    assert.ok(!tracePayload.includes('"referenced_garment_ids"'));
+
+    // Recover clean plain-text prose if model never emits JSON on finish_reason=stop
+    const proseFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: 'Air it out and use a gentle fabric shaver.' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const recovered = await generateChatReply({
+      valetId: 'chino',
+      history: [],
+      userMessage: 'Care tip?',
+      garments: [jacket],
+      weather,
+      fetchImpl: proseFetch,
+    });
+    assert.equal(recovered.content, 'Air it out and use a gentle fabric shaver.');
+    assert.deepEqual(recovered.referencedGarmentIds, []);
+    assert.equal(recovered.suggestedOutfit, null);
+    assert.equal(recovered.avatarState, 'default');
+
+    // Still reject truncated/broken JSON
+    const brokenFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '{"reply": "truncated' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    await assert.rejects(() =>
+      generateChatReply({
+        valetId: 'chino',
+        history: [],
+        userMessage: 'Care tip?',
+        garments: [jacket],
+        weather,
+        fetchImpl: brokenFetch,
+      })
+    );
+  } finally {
+    Object.assign(config, prevLlm);
+  }
+});
+
+

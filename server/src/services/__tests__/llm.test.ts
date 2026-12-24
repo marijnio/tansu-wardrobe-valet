@@ -7,7 +7,9 @@ import {
   GEMINI_THINKING_MIN_MAX_TOKENS,
   LlmError,
   callLlmChat,
+  extractJsonObject,
   getAvailableLlmModelOptions,
+  looksLikeBrokenJson,
   resolveGeminiRequestOptions,
 } from '../llm.js';
 
@@ -676,5 +678,249 @@ test('callLlmChat routes explicit llmModel override to Gemini endpoint when sele
     }
   );
 });
+
+test('callLlmChat sends json_schema response_format and falls back to json_object on HTTP 400 without consuming retry budget', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'gemini',
+      llmApiKey: 'gem-key',
+      llmModel: 'gemini-4-helium',
+      llmBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+    },
+    async () => {
+      const seenFormats: unknown[] = [];
+      const progressMessages: string[] = [];
+      let attempts = 0;
+
+      const fetchMock: typeof fetch = async (_input, init) => {
+        attempts += 1;
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          response_format?: unknown;
+        };
+        seenFormats.push(body.response_format);
+        if (attempts === 1) {
+          return new Response('json_schema unsupported', { status: 400 });
+        }
+        return makeJsonResponse({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '{"reply":"All set."}' },
+            },
+          ],
+        });
+      };
+
+      const schema = {
+        name: 'test_schema',
+        strict: true,
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { reply: { type: 'string' } },
+          required: ['reply'],
+        },
+      };
+
+      const res = await callLlmChat({
+        systemPrompt: 'Respond with JSON.',
+        messages: [{ role: 'user', content: 'Hi' }],
+        jsonMode: true,
+        jsonSchema: schema,
+        maxRetries: 0,
+        retryBaseDelayMs: 0,
+        onProgress: (info) => progressMessages.push(info.message),
+        fetchImpl: fetchMock,
+      });
+
+      assert.equal(res, '{"reply":"All set."}');
+      assert.equal(attempts, 2);
+      assert.deepEqual(seenFormats[0], {
+        type: 'json_schema',
+        json_schema: schema,
+      });
+      assert.deepEqual(seenFormats[1], { type: 'json_object' });
+      assert.ok(
+        progressMessages.some((m) => m.includes('standard JSON mode'))
+      );
+    }
+  );
+});
+
+test('callLlmChat sends corrective JSON reminder and accurate progress message on non-truncated format failures', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'gemini',
+      llmApiKey: 'gem-key',
+      llmModel: 'gemini-4-helium',
+      llmBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+    },
+    async () => {
+      const systemPrompts: string[] = [];
+      const progressMessages: string[] = [];
+      let attempts = 0;
+
+      const fetchMock: typeof fetch = async (_input, init) => {
+        attempts += 1;
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          messages?: Array<{ role: string; content: string }>;
+        };
+        systemPrompts.push(String(body.messages?.[0]?.content ?? ''));
+        if (attempts === 1) {
+          return makeJsonResponse({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: 'Brush it gently with a sweater comb.' },
+              },
+            ],
+          });
+        }
+        return makeJsonResponse({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: '{"reply":"Brush it gently with a sweater comb."}',
+              },
+            },
+          ],
+        });
+      };
+
+      const res = await callLlmChat({
+        systemPrompt: 'Return JSON.',
+        messages: [{ role: 'user', content: 'Care tip?' }],
+        jsonMode: true,
+        maxRetries: 2,
+        retryBaseDelayMs: 0,
+        onProgress: (info) => progressMessages.push(info.message),
+        fetchImpl: fetchMock,
+      });
+
+      assert.equal(res, '{"reply":"Brush it gently with a sweater comb."}');
+      assert.equal(attempts, 2);
+      assert.equal(systemPrompts[0], 'Return JSON.');
+      assert.ok(
+        systemPrompts[1]?.includes('Your previous response was not valid JSON')
+      );
+      assert.ok(
+        progressMessages.some((m) => m.includes('Unexpected response format'))
+      );
+      assert.ok(
+        progressMessages.every((m) => !m.includes('Incomplete JSON output'))
+      );
+    }
+  );
+});
+
+test('callLlmChat allowPlainTextFallback returns clean prose after retries but rejects truncated or broken JSON', async () => {
+  await withLlmConfig(
+    {
+      llmProvider: 'gemini',
+      llmApiKey: 'gem-key',
+      llmModel: 'gemini-4-helium',
+      llmBaseUrl: 'https://gemini.example.invalid/v1beta/openai',
+    },
+    async () => {
+      const proseFetch: typeof fetch = async () =>
+        makeJsonResponse({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: 'Use a fabric shaver gently on a flat surface.',
+              },
+            },
+          ],
+        });
+
+      const proseResult = await callLlmChat({
+        systemPrompt: 'Return JSON.',
+        messages: [{ role: 'user', content: 'How to remove pilling?' }],
+        jsonMode: true,
+        allowPlainTextFallback: true,
+        maxRetries: 1,
+        retryBaseDelayMs: 0,
+        fetchImpl: proseFetch,
+      });
+      assert.equal(
+        proseResult,
+        'Use a fabric shaver gently on a flat surface.'
+      );
+
+      const truncatedFetch: typeof fetch = async () =>
+        makeJsonResponse({
+          choices: [
+            {
+              finish_reason: 'length',
+              message: { content: 'Use a fabric shaver gently' },
+            },
+          ],
+        });
+
+      await assert.rejects(
+        () =>
+          callLlmChat({
+            systemPrompt: 'Return JSON.',
+            messages: [{ role: 'user', content: 'How to remove pilling?' }],
+            jsonMode: true,
+            allowPlainTextFallback: true,
+            maxRetries: 1,
+            retryBaseDelayMs: 0,
+            fetchImpl: truncatedFetch,
+          }),
+        (err: unknown) =>
+          err instanceof LlmError && err.message.includes('finish_reason=length')
+      );
+
+      const brokenJsonFetch: typeof fetch = async () =>
+        makeJsonResponse({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '{"reply": "cut off here' },
+            },
+          ],
+        });
+
+      await assert.rejects(
+        () =>
+          callLlmChat({
+            systemPrompt: 'Return JSON.',
+            messages: [{ role: 'user', content: 'How to remove pilling?' }],
+            jsonMode: true,
+            allowPlainTextFallback: true,
+            maxRetries: 1,
+            retryBaseDelayMs: 0,
+            fetchImpl: brokenJsonFetch,
+          }),
+        (err: unknown) => err instanceof LlmError && err.status === 502
+      );
+    }
+  );
+});
+
+test('extractJsonObject handles fenced JSON inside prose and stray braces, and looksLikeBrokenJson detects partial JSON', () => {
+  const embeddedFence =
+    'Sure, here is the response:\n```json\n{"reply":"Keep it simple."}\n```\nHope that helps!';
+  assert.deepEqual(extractJsonObject(embeddedFence), {
+    reply: 'Keep it simple.',
+  });
+
+  const strayBraces =
+    'Note {size: M} — result: {"reply":"Try {braced} text inside!"} done.';
+  assert.deepEqual(extractJsonObject(strayBraces), {
+    reply: 'Try {braced} text inside!',
+  });
+
+  assert.equal(looksLikeBrokenJson(''), false);
+  assert.equal(looksLikeBrokenJson('Just normal styling advice.'), false);
+  assert.equal(looksLikeBrokenJson('{"reply": "cut off'), true);
+  assert.equal(looksLikeBrokenJson('["a", "b"'), true);
+  assert.equal(looksLikeBrokenJson('```json\n{"reply": "oops"'), true);
+  assert.equal(looksLikeBrokenJson('Here is "reply": "partial"'), true);
+});
+
 
 
