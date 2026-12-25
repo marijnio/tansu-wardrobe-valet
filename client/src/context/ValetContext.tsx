@@ -12,6 +12,7 @@ import {
   type AppSettings,
   type AuthStatus,
   type AvatarState,
+  type ChatOutfitContext,
   type Garment,
   type UpdateSettingsInput,
   type ValetPublicConfig,
@@ -47,6 +48,7 @@ export interface ChatLaunchIntent {
   id: number;
   garments: Garment[];
   initialPrompt?: string;
+  outfitContext?: ChatOutfitContext;
 }
 
 export interface PortraitLightboxTarget {
@@ -72,7 +74,7 @@ interface ValetContextValue {
   chatLaunchIntent: ChatLaunchIntent | null;
   openChatWithGarments: (
     garments: Garment[],
-    options?: { initialPrompt?: string }
+    options?: { initialPrompt?: string; outfitContext?: ChatOutfitContext }
   ) => void;
   consumeChatLaunchIntent: (intentId: number) => void;
   callInModalOpen: boolean;
@@ -288,7 +290,10 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
   );
 
   const openChatWithGarments = useCallback(
-    (garments: Garment[], options?: { initialPrompt?: string }) => {
+    (
+      garments: Garment[],
+      options?: { initialPrompt?: string; outfitContext?: ChatOutfitContext }
+    ) => {
       const seen = new Set<string>();
       const deduped: Garment[] = [];
       for (const g of garments) {
@@ -314,6 +319,9 @@ export function ValetProvider({ children }: { children: React.ReactNode }) {
         id: chatIntentSeqRef.current,
         garments: capped,
         initialPrompt: options?.initialPrompt,
+        ...(options?.outfitContext
+          ? { outfitContext: options.outfitContext }
+          : {}),
       });
       setChatOpen(true);
     },

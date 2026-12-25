@@ -6,6 +6,7 @@ import type {
   BulkUpdateGarmentsResponse,
   CareSummary,
   ChatMessage,
+  ChatOutfitContext,
   ChatProgressEvent,
   ChatReplyMeta,
   ChatSession,
@@ -486,6 +487,7 @@ export const api = {
     title?: string;
     llm_mode?: LlmModelMode;
     focus_garment_ids?: string[];
+    outfit_context?: ChatOutfitContext;
   }) =>
     request<{ session: ChatSession }>('/api/chat/sessions', {
       method: 'POST',

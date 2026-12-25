@@ -38,6 +38,7 @@ import {
   type BackupImage,
   type ChatLinkedProduct,
   type ChatMessage,
+  type ChatOutfitContext,
   type ChatProgressEvent,
   type ChatReplyMeta,
   type ChatSession,
@@ -163,7 +164,8 @@ function renderUserMessageContent(content: string): React.ReactNode {
 function deriveLocalTitle(
   text: string,
   maxLength = 48,
-  focusedGarmentNames?: string[]
+  focusedGarmentNames?: string[],
+  outfitTitle?: string
 ): string {
   const urlMatch = /https?:\/\/([^\s/<>?#]+)/i.exec(text);
   const strippedRaw = urlMatch
@@ -176,6 +178,28 @@ function deriveLocalTitle(
   const names = (focusedGarmentNames ?? [])
     .map((n) => n.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
+  const cleanedOutfitTitle = outfitTitle
+    ? outfitTitle.replace(/\s+/g, ' ').trim()
+    : '';
+
+  if (cleanedOutfitTitle) {
+    const lower = cleaned.toLowerCase();
+    const mentionsOutfit = lower.includes(cleanedOutfitTitle.toLowerCase());
+    if (
+      !mentionsOutfit &&
+      (!cleaned ||
+        cleaned.length <= 72 ||
+        /\b(this|these|outfit|look|warm|swap|pick|rain|wind|layer)\b/i.test(
+          cleaned
+        ))
+    ) {
+      if (cleanedOutfitTitle.length <= maxLength) return cleanedOutfitTitle;
+      const sliced = cleanedOutfitTitle.slice(0, maxLength);
+      const lastSpace = sliced.lastIndexOf(' ');
+      const base = lastSpace >= 20 ? sliced.slice(0, lastSpace) : sliced;
+      return `${base.trimEnd()}…`;
+    }
+  }
 
   if (names.length > 0) {
     const lower = cleaned.toLowerCase();
@@ -306,6 +330,8 @@ export function ChatDrawer() {
   const [pendingAttachedGarments, setPendingAttachedGarments] = useState<
     Garment[]
   >([]);
+  const [pendingOutfitContext, setPendingOutfitContext] =
+    useState<ChatOutfitContext | null>(null);
   const [pendingAttachedForBubble, setPendingAttachedForBubble] = useState<
     Garment[]
   >([]);
@@ -470,6 +496,7 @@ export function ChatDrawer() {
     setPendingAttachedForBubble([]);
     setFailedTurn(null);
     setPendingAttachedGarments(chatLaunchIntent.garments);
+    setPendingOutfitContext(chatLaunchIntent.outfitContext ?? null);
     setInput(chatLaunchIntent.initialPrompt ?? '');
     setPickerMode(null);
     setEditingSessionId(null);
@@ -484,6 +511,7 @@ export function ChatDrawer() {
       setPickerMode(null);
       setCachedWardrobeGarments(null);
       setPendingAttachedGarments([]);
+      setPendingOutfitContext(null);
       setPendingAttachedForBubble([]);
       setPendingLinkHosts([]);
       setIgnoredComposerUrls([]);
@@ -504,6 +532,7 @@ export function ChatDrawer() {
 
     if (!launchedWithIntent && !preserveUnsentDraft) {
       setPendingAttachedGarments([]);
+      setPendingOutfitContext(null);
       setPendingAttachedForBubble([]);
       setPendingLinkHosts([]);
       setIgnoredComposerUrls([]);
@@ -707,6 +736,12 @@ export function ChatDrawer() {
   }, [historyScope, sessions, valetSessions, searchQuery]);
 
   const starterPrompts = useMemo(() => {
+    if (pendingOutfitContext) {
+      return buildContextualChatPrompts(
+        pendingAttachedGarments,
+        pendingOutfitContext
+      );
+    }
     if (
       pendingAttachedGarments.length === 0 &&
       activeValet?.microcopy.chat_starters &&
@@ -715,7 +750,7 @@ export function ChatDrawer() {
       return activeValet.microcopy.chat_starters;
     }
     return buildContextualChatPrompts(pendingAttachedGarments);
-  }, [pendingAttachedGarments, activeValet]);
+  }, [pendingAttachedGarments, pendingOutfitContext, activeValet]);
 
   if (!chatOpen || !activeValet) return null;
 
@@ -793,6 +828,7 @@ export function ChatDrawer() {
     setPendingLinkHosts([]);
     setIgnoredComposerUrls([]);
     setPendingAttachedGarments([]);
+    setPendingOutfitContext(null);
     setPendingAttachedForBubble([]);
     setFailedTurn(null);
     setPickerMode(null);
@@ -991,11 +1027,16 @@ export function ChatDrawer() {
       elapsed_ms: 0,
     });
 
+    const outfitContextForTurn = existingSess
+      ? existingSess.outfit_context ?? null
+      : pendingOutfitContext;
+
     if (!isReusingUserMessage) {
       setPendingUserText(text);
       setPendingLinkHosts(hostsForTurn);
       setPendingAttachedForBubble(attachedForTurn);
       setPendingAttachedGarments([]);
+      setPendingOutfitContext(null);
       setIgnoredComposerUrls([]);
       setInput('');
     }
@@ -1017,9 +1058,13 @@ export function ChatDrawer() {
           title: deriveLocalTitle(
             text,
             48,
-            attachedForTurn.map((g) => g.name)
+            attachedForTurn.map((g) => g.name),
+            outfitContextForTurn?.title
           ),
           ...(attachedIds.length > 0 ? { focus_garment_ids: attachedIds } : {}),
+          ...(outfitContextForTurn
+            ? { outfit_context: outfitContextForTurn }
+            : {}),
           llm_mode: chatLlmMode,
         });
         sess = created.session;
@@ -1658,13 +1703,31 @@ export function ChatDrawer() {
 
             {/* Session Focus Strip */}
             {activeSession &&
-              activeSession.focus_garments &&
-              activeSession.focus_garments.length > 0 && (
+              ((activeSession.focus_garments &&
+                activeSession.focus_garments.length > 0) ||
+                activeSession.outfit_context) && (
                 <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--bg)]/70 flex items-center gap-1.5 overflow-x-auto shrink-0">
+                  {activeSession.outfit_context && (
+                    <span
+                      title={[
+                        activeSession.outfit_context.occasion,
+                        activeSession.outfit_context.date_key,
+                        activeSession.outfit_context.weather_summary,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[11px] font-medium text-[var(--ink)] shrink-0 max-w-[190px]"
+                    >
+                      <Sparkles size={10} className="shrink-0" />
+                      <span className="truncate">
+                        Look: {activeSession.outfit_context.title}
+                      </span>
+                    </span>
+                  )}
                   <span className="text-[11px] font-medium text-muted shrink-0 mr-0.5">
                     Focused:
                   </span>
-                  {activeSession.focus_garments.map((g) => {
+                  {(activeSession.focus_garments ?? []).map((g) => {
                     const swatch = g.colors[0]?.trim()
                       ? swatchHex(g.colors[0])
                       : '#EAE8E1';
@@ -1735,14 +1798,29 @@ export function ChatDrawer() {
                 messages.length === 0 &&
                 !pendingUserText && (
                   <div className="tansu-card p-4 text-sm space-y-3">
-                    <p className="m-0 font-medium text-[var(--ink)]">
-                      {pendingAttachedGarments.length === 1
-                        ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}:`
-                        : pendingAttachedGarments.length > 1
-                        ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces:`
-                        : activeValet.microcopy.chat_greeting ||
-                          `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or paste a product link to check:`}
-                    </p>
+                    <div className="space-y-1">
+                      <p className="m-0 font-medium text-[var(--ink)]">
+                        {pendingOutfitContext
+                          ? `Ask ${activeValet.name} about “${pendingOutfitContext.title}”:`
+                          : pendingAttachedGarments.length === 1
+                          ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}:`
+                          : pendingAttachedGarments.length > 1
+                          ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces:`
+                          : activeValet.microcopy.chat_greeting ||
+                            `Ask ${activeValet.name} anything — outfit ideas, wardrobe gaps, or paste a product link to check:`}
+                      </p>
+                      {pendingOutfitContext && (
+                        <p className="m-0 text-xs text-muted">
+                          {[
+                            pendingOutfitContext.occasion,
+                            pendingOutfitContext.date_key,
+                            `${pendingAttachedGarments.length} pieces`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
                       {starterPrompts.map((prompt) => (
                         <button
@@ -2494,7 +2572,9 @@ export function ChatDrawer() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   placeholder={
-                    pendingAttachedGarments.length === 1
+                    pendingOutfitContext || activeSession?.outfit_context
+                      ? `Ask ${activeValet.name} about this outfit...`
+                      : pendingAttachedGarments.length === 1
                       ? `Ask ${activeValet.name} about ${pendingAttachedGarments[0]!.name}...`
                       : pendingAttachedGarments.length > 1
                       ? `Ask ${activeValet.name} about these ${pendingAttachedGarments.length} pieces...`

@@ -1,6 +1,6 @@
 import React from 'react';
-import { Check, Wind } from 'lucide-react';
-import type { OutfitRecommendation } from '@tansu/shared';
+import { Check, MessageSquare, Wind } from 'lucide-react';
+import type { Garment, OutfitRecommendation } from '@tansu/shared';
 import { capitalize, swatchHex as swatchHexFromName } from '../utils/garmentDisplay';
 
 interface DailyPullCardProps {
@@ -10,6 +10,8 @@ interface DailyPullCardProps {
   isToday?: boolean;
   onToggleSelect?: () => void;
   selecting?: boolean;
+  onAskAboutOutfit?: () => void;
+  onAskAboutGarment?: (garment: Garment) => void;
 }
 
 function swatchHex(colors: string[]): string {
@@ -24,6 +26,8 @@ export function DailyPullCard({
   isToday = true,
   onToggleSelect,
   selecting = false,
+  onAskAboutOutfit,
+  onAskAboutGarment,
 }: DailyPullCardProps) {
   const garments = recommendation.garments ?? [];
 
@@ -116,6 +120,17 @@ export function DailyPullCard({
                   <Wind size={11} /> Needs refreshing
                 </span>
               )}
+              {onAskAboutGarment && (
+                <button
+                  type="button"
+                  onClick={() => onAskAboutGarment(g)}
+                  title={`Ask valet about ${g.name}`}
+                  aria-label={`Ask valet about ${g.name}`}
+                  className="shrink-0 p-1.5 rounded-full text-muted hover:text-[var(--ink)] hover:bg-[var(--surface)] transition-colors cursor-pointer border-0 bg-transparent"
+                >
+                  <MessageSquare size={13} />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -124,6 +139,20 @@ export function DailyPullCard({
           {recommendation.briefing}
         </p>
       </div>
+
+      {onAskAboutOutfit && (
+        <div className="pt-3 border-t border-[var(--border)] flex items-center justify-end">
+          <button
+            type="button"
+            onClick={onAskAboutOutfit}
+            className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white inline-flex items-center gap-1.5"
+            title={`Ask your valet about ${recommendation.title} in chat`}
+          >
+            <MessageSquare size={13} />
+            <span>Ask in chat</span>
+          </button>
+        </div>
+      )}
     </article>
   );
 }

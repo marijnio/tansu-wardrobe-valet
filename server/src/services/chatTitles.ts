@@ -44,7 +44,8 @@ export function deriveChatTitleFromMessage(
   message: string,
   maxLength = 48,
   focusedGarmentNames?: string[],
-  linkedProductLabels?: string[]
+  linkedProductLabels?: string[],
+  outfitTitle?: string
 ): string {
   const urlMatch = /https?:\/\/([^\s/<>?#]+)/i.exec(message);
   const hasUrl = Boolean(urlMatch);
@@ -64,6 +65,7 @@ export function deriveChatTitleFromMessage(
   const productLabels = (linkedProductLabels ?? [])
     .map((label) => collapseWhitespace(label))
     .filter(Boolean);
+  const cleanedOutfitTitle = outfitTitle ? collapseWhitespace(outfitTitle) : '';
 
   if (productLabels.length > 0) {
     const lowerMsg = cleaned.toLowerCase();
@@ -89,6 +91,21 @@ export function deriveChatTitleFromMessage(
         } more`;
       }
       return truncateAtWordBoundary(linkedTitle, maxLength);
+    }
+  }
+
+  if (cleanedOutfitTitle) {
+    const lowerMsg = cleaned.toLowerCase();
+    const mentionsOutfit = lowerMsg.includes(cleanedOutfitTitle.toLowerCase());
+    if (
+      !mentionsOutfit &&
+      (!cleaned ||
+        cleaned.length <= 72 ||
+        /\b(this|these|outfit|look|warm|swap|pick|rain|wind|layer)\b/i.test(
+          cleaned
+        ))
+    ) {
+      return truncateAtWordBoundary(cleanedOutfitTitle, maxLength);
     }
   }
 
@@ -129,14 +146,16 @@ export function sanitizeSessionTitle(
   raw: string | undefined,
   fallbackMessage: string,
   focusedGarmentNames?: string[],
-  linkedProductLabels?: string[]
+  linkedProductLabels?: string[],
+  outfitTitle?: string
 ): string {
   if (!raw) {
     return deriveChatTitleFromMessage(
       fallbackMessage,
       48,
       focusedGarmentNames,
-      linkedProductLabels
+      linkedProductLabels,
+      outfitTitle
     );
   }
   const cleaned = stripWrappingQuotes(collapseWhitespace(raw))
@@ -147,7 +166,8 @@ export function sanitizeSessionTitle(
       fallbackMessage,
       48,
       focusedGarmentNames,
-      linkedProductLabels
+      linkedProductLabels,
+      outfitTitle
     );
   }
   return truncateAtWordBoundary(cleaned, 60);

@@ -276,6 +276,7 @@ export function DailyPull() {
     settings,
     updateAppSettings,
     refreshCareBadge,
+    openChatWithGarments,
     showToast,
   } = useValet();
 
@@ -959,17 +960,50 @@ export function DailyPull() {
         </section>
       ) : pull && pull.recommendations.length > 0 ? (
         <section className={gridClassName}>
-          {pull.recommendations.map((rec, idx) => (
-            <DailyPullCard
-              key={rec.id}
-              recommendation={rec}
-              index={idx}
-              isSelected={pull.selected_recommendation_id === rec.id}
-              isToday={isToday}
-              selecting={selectingLookId === rec.id}
-              onToggleSelect={() => void handleToggleSelectLook(rec.id)}
-            />
-          ))}
+          {pull.recommendations.map((rec, idx) => {
+            const targetWeather = pull.weather ?? weather;
+            const weatherSummary = targetWeather
+              ? `${targetWeather.location_name}, ${targetWeather.temp_min}–${targetWeather.temp_max}°${targetWeather.unit}, ${targetWeather.condition}${
+                  targetWeather.precipitation_prob > 0
+                    ? ` (${targetWeather.precipitation_prob}% rain)`
+                    : ''
+                }`
+              : undefined;
+            return (
+              <DailyPullCard
+                key={rec.id}
+                recommendation={rec}
+                index={idx}
+                isSelected={pull.selected_recommendation_id === rec.id}
+                isToday={isToday}
+                selecting={selectingLookId === rec.id}
+                onToggleSelect={() => void handleToggleSelectLook(rec.id)}
+                onAskAboutOutfit={() =>
+                  openChatWithGarments(rec.garments ?? [], {
+                    outfitContext: {
+                      recommendation_id: rec.id,
+                      title: rec.title,
+                      occasion: rec.occasion || pull.occasion,
+                      date_key: pull.date_key ?? activeDateKey,
+                      ...(rec.briefing ? { briefing: rec.briefing } : {}),
+                      ...(weatherSummary ? { weather_summary: weatherSummary } : {}),
+                      ...(pull.day_window || dayWindow
+                        ? { day_window: pull.day_window ?? dayWindow }
+                        : {}),
+                      ...(pull.rain_exposure || rainExposure
+                        ? { rain_exposure: pull.rain_exposure ?? rainExposure }
+                        : {}),
+                      ...(pull.extra_note
+                        ? { extra_note: pull.extra_note }
+                        : {}),
+                      source_valet_id: pull.valet_id,
+                    },
+                  })
+                }
+                onAskAboutGarment={(garment) => openChatWithGarments([garment])}
+              />
+            );
+          })}
         </section>
       ) : (
         <section className="tansu-card p-8 text-center space-y-4">

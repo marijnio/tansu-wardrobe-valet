@@ -1274,6 +1274,23 @@ export const ChatSuggestedOutfitSchema = z.object({
 });
 export type ChatSuggestedOutfit = z.infer<typeof ChatSuggestedOutfitSchema>;
 
+export const ChatOutfitContextSchema = z.object({
+  recommendation_id: z.string().trim().min(1).max(120).optional(),
+  title: z.string().trim().min(1).max(120),
+  occasion: z.string().trim().min(1).max(120),
+  date_key: z
+    .string()
+    .refine(isValidIsoDate, 'Date must be a valid YYYY-MM-DD date')
+    .optional(),
+  briefing: z.string().trim().max(1200).optional(),
+  weather_summary: z.string().trim().max(300).optional(),
+  day_window: DayWindowSchema.optional(),
+  rain_exposure: RainExposureLevelSchema.optional(),
+  extra_note: z.string().trim().max(240).optional(),
+  source_valet_id: z.string().trim().min(1).max(80).optional(),
+});
+export type ChatOutfitContext = z.infer<typeof ChatOutfitContextSchema>;
+
 export const ChatSessionSchema = z.object({
   id: z.string(),
   valet_id: z.string(),
@@ -1283,6 +1300,7 @@ export const ChatSessionSchema = z.object({
   llm_mode: LlmModelModeSchema.nullable().optional(),
   focus_garment_ids: z.array(z.string()).optional(),
   focus_garments: z.array(GarmentSchema).optional(),
+  outfit_context: ChatOutfitContextSchema.nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
   message_count: z.number().int().nonnegative().optional(),
@@ -1299,6 +1317,7 @@ export const CreateChatSessionRequestSchema = z.object({
     .array(z.string().trim().min(1).max(120))
     .max(MAX_CHAT_ATTACHED_GARMENTS)
     .optional(),
+  outfit_context: ChatOutfitContextSchema.nullable().optional(),
 });
 export type CreateChatSessionRequest = z.infer<
   typeof CreateChatSessionRequestSchema
@@ -1691,8 +1710,24 @@ export type ContextualChatGarmentInput = Pick<
 >;
 
 export function buildContextualChatPrompts(
-  attachedGarments: readonly ContextualChatGarmentInput[]
+  attachedGarments: readonly ContextualChatGarmentInput[],
+  outfitContext?: Pick<ChatOutfitContext, 'date_key' | 'rain_exposure'> | null
 ): string[] {
+  if (outfitContext) {
+    const rainOrLayerPrompt =
+      outfitContext.rain_exposure === 'heavy' ||
+      outfitContext.rain_exposure === 'light'
+        ? 'How does this handle rain or wind?'
+        : 'Any layering tips for indoor vs outdoor temps?';
+
+    return [
+      'Is this warm enough for the forecast?',
+      'Can I swap any specific item here?',
+      rainOrLayerPrompt,
+      'Why did you pick this combination?',
+    ];
+  }
+
   if (attachedGarments.length === 0) {
     return [
       'What’s in laundry or needs refreshing?',

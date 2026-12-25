@@ -12,6 +12,7 @@ import {
   filterGarmentsForAi,
   type ChatLinkedProduct,
   type ChatMessage,
+  type ChatOutfitContext,
   type ChatProgressEvent,
   type ChatProgressStage,
   type ChatSession,
@@ -52,7 +53,7 @@ import {
   generatePackingPlan,
 } from '../services/valetBrain.js';
 import { getDefaultValetId, hasValetId } from '../services/valets.js';
-import { getWeather, searchLocations } from '../services/weather.js';
+import { getWeather, getWeatherForDate, searchLocations } from '../services/weather.js';
 
 export const valetChatRoutes = new Hono();
 
@@ -76,7 +77,11 @@ function filterActiveGarmentIds(
 
 function mergeSessionMetadata(
   existingMetadata: Record<string, unknown> | null,
-  patch: { focusIds?: string[]; llmMode?: LlmModelMode | null }
+  patch: {
+    focusIds?: string[];
+    llmMode?: LlmModelMode | null;
+    outfitContext?: ChatOutfitContext | null;
+  }
 ): Record<string, unknown> | null {
   const next: Record<string, unknown> = { ...(existingMetadata ?? {}) };
   if (patch.focusIds !== undefined) {
@@ -91,6 +96,13 @@ function mergeSessionMetadata(
       delete next.llm_mode;
     } else {
       next.llm_mode = patch.llmMode;
+    }
+  }
+  if (patch.outfitContext !== undefined) {
+    if (patch.outfitContext === null) {
+      delete next.outfit_context;
+    } else {
+      next.outfit_context = patch.outfitContext;
     }
   }
   return Object.keys(next).length > 0 ? next : null;
@@ -137,11 +149,16 @@ valetChatRoutes.post('/chat/sessions', async (c) => {
   if (parsed.data.llm_mode) {
     metadata = mergeSessionMetadata(metadata, { llmMode: parsed.data.llm_mode });
   }
+  if (parsed.data.outfit_context) {
+    metadata = mergeSessionMetadata(metadata, {
+      outfitContext: parsed.data.outfit_context,
+    });
+  }
 
   const session = createChatSession({
     valet_id: valetId,
     mode: parsed.data.mode,
-    title: parsed.data.title ?? 'New chat',
+    title: parsed.data.title ?? parsed.data.outfit_context?.title ?? 'New chat',
     metadata,
   });
   return c.json({ session }, 201);
@@ -306,7 +323,9 @@ async function runChatTurn(params: {
       title: deriveChatTitleFromMessage(
         effectiveContent,
         48,
-        focusedGarmentNames
+        focusedGarmentNames,
+        undefined,
+        session.outfit_context?.title
       ),
     });
   }
@@ -374,12 +393,22 @@ async function runChatTurn(params: {
     message: `Checking weather for ${settings.location_name}...`,
   });
 
-  const weather = await getWeather({
-    locationName: settings.location_name,
-    latitude: settings.latitude,
-    longitude: settings.longitude,
-    unit: settings.temp_unit,
-  });
+  const weather =
+    (session.outfit_context?.date_key
+      ? await getWeatherForDate({
+          locationName: settings.location_name,
+          latitude: settings.latitude,
+          longitude: settings.longitude,
+          unit: settings.temp_unit,
+          date: session.outfit_context.date_key,
+        })
+      : null) ??
+    (await getWeather({
+      locationName: settings.location_name,
+      latitude: settings.latitude,
+      longitude: settings.longitude,
+      unit: settings.temp_unit,
+    }));
 
   const alwaysIncludeIds = new Set<string>([
     ...effectiveAttachedIds,
@@ -407,6 +436,7 @@ async function runChatTurn(params: {
     needsTitle: shouldAutoTitle,
     attachedGarmentIds: effectiveAttachedIds,
     focusGarmentIds: nextFocusIds,
+    outfitContext: session.outfit_context ?? undefined,
     linkedProducts,
     includePhotos: payload.include_photos,
     excludedSummary,
@@ -426,7 +456,8 @@ async function runChatTurn(params: {
       reply.sessionTitle,
       effectiveContent,
       focusedGarmentNames,
-      linkedProductLabels
+      linkedProductLabels,
+      session.outfit_context?.title
     );
     updateChatSession(session.id, { title: nextTitle });
   }

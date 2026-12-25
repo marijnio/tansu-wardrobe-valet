@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   AiRequestTraceSchema,
   CURRENCY_CODES,
+  ChatOutfitContextSchema,
   DEFAULT_AI_EXCLUDED_CATEGORIES,
   GEMINI_NEON_THINKING_LEVELS,
   LLM_MODEL_MODES,
@@ -1151,6 +1152,13 @@ function mapChatSessionRow(
       ? rawLlmMode
       : null;
 
+  const parsedOutfitContext = metadata?.outfit_context
+    ? ChatOutfitContextSchema.safeParse(metadata.outfit_context)
+    : null;
+  const outfitContext = parsedOutfitContext?.success
+    ? parsedOutfitContext.data
+    : null;
+
   return {
     id: String(r.id),
     valet_id: String(r.valet_id),
@@ -1160,6 +1168,7 @@ function mapChatSessionRow(
     llm_mode: llmMode,
     focus_garment_ids: focusGarmentIds,
     focus_garments: focusGarments,
+    outfit_context: outfitContext,
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
     message_count: Number(r.message_count ?? 0),
