@@ -29,6 +29,7 @@ import { api } from '../api/client';
 import { AiRequestInspector } from '../components/AiRequestInspector';
 import { DailyPullCard } from '../components/DailyPullCard';
 import { GarmentFormModal } from '../components/GarmentFormModal';
+import { OutfitShareModal } from '../components/OutfitShareModal';
 import {
   LlmModelToggle,
   getModelLabelForMode,
@@ -37,6 +38,7 @@ import { OccasionSelector } from '../components/OccasionSelector';
 import { ValetAvatarPanel } from '../components/ValetAvatarPanel';
 import { WeatherForecastChart } from '../components/WeatherForecastChart';
 import { useValet } from '../context/ValetContext';
+import type { ShareableOutfit } from '../utils/outfitShareImage';
 
 const OCCASIONS: readonly string[] = DEFAULT_OCCASIONS;
 
@@ -287,6 +289,7 @@ export function DailyPull() {
   const [generating, setGenerating] = useState(false);
   const [confirmingRefresh, setConfirmingRefresh] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [shareTarget, setShareTarget] = useState<ShareableOutfit | null>(null);
   const [chartOpen, setChartOpen] = useState(false);
   const [dayWindow, setDayWindow] = useState<DayWindow>('all_day');
   const [rainExposure, setRainExposure] = useState<RainExposureLevel>('avoid');
@@ -1001,6 +1004,19 @@ export function DailyPull() {
                   })
                 }
                 onAskAboutGarment={(garment) => openChatWithGarments([garment])}
+                onShareOutfit={() =>
+                  setShareTarget({
+                    title: rec.title,
+                    occasion: rec.occasion || pull.occasion,
+                    dateKey: pull.date_key ?? activeDateKey,
+                    dateLabel: shortActiveDate,
+                    ...(weatherSummary ? { weatherSummary } : {}),
+                    ...(rec.briefing ? { briefing: rec.briefing } : {}),
+                    garments: rec.garments ?? [],
+                    valet: activeValet,
+                    avatarState: rec.avatar_state,
+                  })
+                }
               />
             );
           })}
@@ -1049,6 +1065,13 @@ export function DailyPull() {
             void loadPull();
             void refreshCareBadge();
           }}
+        />
+      )}
+
+      {shareTarget && (
+        <OutfitShareModal
+          outfit={shareTarget}
+          onClose={() => setShareTarget(null)}
         />
       )}
     </div>

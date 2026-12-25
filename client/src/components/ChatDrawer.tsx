@@ -25,6 +25,7 @@ import {
   Link2,
   ExternalLink,
   FileText,
+  Share2,
 } from 'lucide-react';
 import {
   GARMENT_SILHOUETTES,
@@ -58,11 +59,13 @@ import {
   COMPACT_VIEWPORT_HEIGHT,
   VERY_SHORT_VIEWPORT_HEIGHT,
 } from '../utils/visualViewport';
+import type { ShareableOutfit } from '../utils/outfitShareImage';
 import { AiRequestInspector } from './AiRequestInspector';
 import { ChatGarmentPicker } from './ChatGarmentPicker';
 import { GarmentFormModal } from './GarmentFormModal';
 import { LlmModelToggle } from './LlmModelToggle';
 import { MarkdownMessage } from './MarkdownMessage';
+import { OutfitShareModal } from './OutfitShareModal';
 import { ValetAvatarPanel } from './ValetAvatarPanel';
 import { ValetPortrait } from './ValetPortrait';
 
@@ -342,6 +345,7 @@ export function ChatDrawer() {
   >(null);
   const [updatingFocus, setUpdatingFocus] = useState(false);
   const [importModalUrl, setImportModalUrl] = useState<string | null>(null);
+  const [shareOutfit, setShareOutfit] = useState<ShareableOutfit | null>(null);
 
   const detectedComposerUrls = useMemo(
     () => extractUrlsFromText(input, 10),
@@ -595,7 +599,13 @@ export function ChatDrawer() {
 
   // Escape key closes piece picker first, then delete confirm, then drawer
   useEffect(() => {
-    if (!chatOpen || callInModalOpen || portraitLightbox || importModalUrl) {
+    if (
+      !chatOpen ||
+      callInModalOpen ||
+      portraitLightbox ||
+      importModalUrl ||
+      shareOutfit
+    ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2042,6 +2052,27 @@ export function ChatDrawer() {
                                   {outfit.title}
                                 </h4>
                               </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShareOutfit({
+                                    title: outfit.title,
+                                    occasion: outfit.occasion,
+                                    ...(outfit.briefing
+                                      ? { briefing: outfit.briefing }
+                                      : {}),
+                                    garments: outfitGarments,
+                                    valet: activeValet,
+                                    avatarState: m.avatar_state ?? 'default',
+                                  })
+                                }
+                                title={`Share ${outfit.title} as an image`}
+                                aria-label={`Share ${outfit.title} as an image`}
+                                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--border)] bg-white hover:bg-[var(--surface)] text-[11px] font-medium text-muted hover:text-[var(--ink)] cursor-pointer transition-colors"
+                              >
+                                <Share2 size={11} />
+                                <span>Share</span>
+                              </button>
                             </div>
 
                             <div className="space-y-1.5">
@@ -3507,6 +3538,13 @@ export function ChatDrawer() {
             notifyWardrobeChanged();
             showToast('Added to wardrobe.');
           }}
+        />
+      )}
+
+      {shareOutfit && (
+        <OutfitShareModal
+          outfit={shareOutfit}
+          onClose={() => setShareOutfit(null)}
         />
       )}
     </>

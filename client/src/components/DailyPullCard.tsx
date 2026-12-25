@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, MessageSquare, Wind } from 'lucide-react';
+import { Check, MessageSquare, Share2, Wind } from 'lucide-react';
 import type { Garment, OutfitRecommendation } from '@tansu/shared';
 import { capitalize, swatchHex as swatchHexFromName } from '../utils/garmentDisplay';
 
@@ -12,6 +12,7 @@ interface DailyPullCardProps {
   selecting?: boolean;
   onAskAboutOutfit?: () => void;
   onAskAboutGarment?: (garment: Garment) => void;
+  onShareOutfit?: () => void;
 }
 
 function swatchHex(colors: string[]): string {
@@ -28,6 +29,7 @@ export function DailyPullCard({
   selecting = false,
   onAskAboutOutfit,
   onAskAboutGarment,
+  onShareOutfit,
 }: DailyPullCardProps) {
   const garments = recommendation.garments ?? [];
 
@@ -140,17 +142,30 @@ export function DailyPullCard({
         </p>
       </div>
 
-      {onAskAboutOutfit && (
-        <div className="pt-3 border-t border-[var(--border)] flex items-center justify-end">
-          <button
-            type="button"
-            onClick={onAskAboutOutfit}
-            className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white inline-flex items-center gap-1.5"
-            title={`Ask your valet about ${recommendation.title} in chat`}
-          >
-            <MessageSquare size={13} />
-            <span>Ask in chat</span>
-          </button>
+      {(onShareOutfit || onAskAboutOutfit) && (
+        <div className="pt-3 border-t border-[var(--border)] flex items-center justify-end gap-2">
+          {onShareOutfit && (
+            <button
+              type="button"
+              onClick={onShareOutfit}
+              className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white inline-flex items-center gap-1.5"
+              title={`Share ${recommendation.title} as an image`}
+            >
+              <Share2 size={13} />
+              <span>Share</span>
+            </button>
+          )}
+          {onAskAboutOutfit && (
+            <button
+              type="button"
+              onClick={onAskAboutOutfit}
+              className="tansu-btn tansu-btn-secondary px-3 py-1.5 text-xs bg-white inline-flex items-center gap-1.5"
+              title={`Ask your valet about ${recommendation.title} in chat`}
+            >
+              <MessageSquare size={13} />
+              <span>Ask in chat</span>
+            </button>
+          )}
         </div>
       )}
     </article>
